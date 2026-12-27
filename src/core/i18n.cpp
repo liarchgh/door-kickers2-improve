@@ -272,6 +272,16 @@ const Entry kEntries[] = {
     {"tooltip_label_distance", "Distance", "距离"},
     {"tooltip_label_eta", "Estimated ETA", "预计耗时"},
 
+    // ---- v1.1.2 Throw/Aim Target Picker & Map Red-X Delete ----
+    {"pick_target_banner", "Left-click map to set throw/aim target (Right-click / Esc to cancel)", "左键点击地图选择投掷/瞄准落点（右键 / Esc 取消）"},
+    {"toast_throw_target_set", "Throw/aim target set and queued.", "已设定投掷/瞄准落点并加入队列。"},
+    {"toast_throw_target_updated", "Throw/aim target updated.", "已更新投掷/瞄准落点。"},
+    {"toast_throw_target_cancelled", "Target selection cancelled.", "已取消落点选择。"},
+    {"toast_action_removed", "Action removed from queue.", "已从行为队列移除该动作。"},
+    {"ma_btn_pick_target", "Pick Target", "选落点"},
+    {"ma_tip_remove_item", "Click to remove action", "点击删除该行为"},
+    {"ma_tip_reaim_item", "Click icon to re-aim target", "点击图标重选投掷落点"},
+
     // ---- Per-waypoint action labels (game eActionType ordinals) ----
     {"action_ignore", "None", "无"},
     {"action_reload_weapon", "Reload", "换弹"},

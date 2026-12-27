@@ -5,8 +5,8 @@
 	tags="UI,Other,Native DLL code"
 	ugcId="3864232066"
 	languageMod=""
-	changeNotes="v1.1.1：1) 组队行动时队长路线变动（含拖拽过程实时联动、中段改线、清空路线及局中暂停/行进改线）自动实时更新所有队员路线，且规划期支持 Ctrl+Z 一键原子回退；2) 彻底修复单点多顺序操作队列仅执行第 1 项的问题（含冲刺连续动作无缝放行），所有排队动作逐一真实执行；3) 修复拖线穿过门时反复自动生成破门队列的问题；4) 修复干员经过行为节点或清空/缩短路径后队列图标仍残留的问题；5) 修复打开 Esc 菜单与确认弹窗时仍显示队伍标记、行为队列与 HUD 条的问题，并支持在 F9 面板内按 Esc 直接关闭。&#10;v1.1.1: 1) Real-time squad follower path sync whenever the leader&apos;s route changes (live while dragging, mid-segment re-routing, path clearing, and mid-mission paused/live edits) with atomic Ctrl+Z undo; 2) Fixed multi-action queue only executing item #1 (verified full sequential execution including Sprint handoff); 3) Fixed dragging paths across doors spawning phantom breach queues; 4) Auto-hide/prune action queue badges after troopers pass the node or clear/shorten paths; 5) Hide all squad rings, action badges, sync lines, HUD bar, and tooltips while in the Esc menu or modal dialogs (and Esc closes the F9 panel)."
-	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.1.1)[/h1]
+	changeNotes="v1.1.2：1) 新增投掷物与瞄准类动作（手雷/闪光弹/烟雾弹/榴弹/火箭筒/压制）的场内落点选择器：在已有动作节点追加投掷物时自动显示橙色弹道线与落点范围圈，左键点击地图确认落点、右键/Esc 取消，悬停队列图标可预览落点并点击重选；2) 为地图上行为队列的每个行为图标（含第 1 项与所有后续项）右上角添加红色 × 删除按钮，支持直接点击删除与 Ctrl+Z 回退；3) 彻底修复门前/提前触发节点（curIdx 与 wpIndex 偏差）漏挂后续动作以及并发多干员执行时 NetBus 回环干扰的问题，确保每一项排队动作均稳定按序真实执行。&#10;v1.1.2: 1) Added interactive in-world throw/aim target picker for queued grenades, flashbangs, launchers &amp; suppression (live orange trajectory &amp; blast ring, left-click to confirm, right-click/Esc to cancel, hover to preview &amp; click icon to re-aim); 2) Added clickable top-right red X delete buttons on every action icon in the map queue (including Action #1 with automatic promotion &amp; Ctrl+Z undo); 3) Fixed early-triggered doorway/proximity waypoint handoff, m_actionWaypoints[0] priority sorting, and singleplayer NetBus loopback interference so every queued action executes reliably in sequence."
+	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.1.2)[/h1]
 面向《破门而入2》（Door Kickers 2）的全方位战术规划与操作优化 Mod，全面支持联机同步与中英双语界面。
 
 [h2]核心功能[/h2]
@@ -41,7 +41,7 @@ https://github.com/gabrweu/doorkickers-modloader
 
 [hr][/hr]
 
-[h1]Tactical Planning Suite (English, v1.1.1)[/h1]
+[h1]Tactical Planning Suite (English, v1.1.2)[/h1]
 Comprehensive tactical planning and control enhancements for Door Kickers 2: Task Force North (v1.16+), with full Co-op Multiplayer synchronization and Bilingual UI (Simplified Chinese / English).
 
 [h2]Features[/h2]

@@ -291,7 +291,18 @@ bool ScreenToMap(float screenX, float screenY, Vec3& outWorld) {
         !sym::GameClient_ConvertScreenToMapCoords.Resolved()) {
         return false;
     }
-    sym::GameClient_ConvertScreenToMapCoords(*sym::g_pGameClient, &outWorld, screenX, screenY);
+    void* client = *sym::g_pGameClient;
+    const int32_t* vp = &dk2ml::At<int32_t>(client, sym::GameClient_m_viewport.Offset());
+    float glX = screenX;
+    float glY = screenY;
+    ImVec2 mousePos{}, disp{};
+    if (vp[2] > 0 && vp[3] > 0 && sym::GetImGuiMousePos(mousePos, disp) && disp.x > 0.0f && disp.y > 0.0f) {
+        // Convert ImGui top-down DisplaySize coords into OpenGL bottom-up viewport coords
+        // (exact inverse of WorldToScreen, verified via GameClient::ConvertScreenToMapCoords 0x1401a2c50).
+        glX = static_cast<float>(vp[0]) + (screenX / disp.x) * static_cast<float>(vp[2]);
+        glY = static_cast<float>(vp[1]) + (1.0f - (screenY / disp.y)) * static_cast<float>(vp[3]);
+    }
+    sym::GameClient_ConvertScreenToMapCoords(client, &outWorld, glX, glY);
     return std::isfinite(outWorld.x) && std::isfinite(outWorld.y) && std::isfinite(outWorld.z);
 }
 
@@ -457,16 +468,13 @@ void* MountAndTriggerServerAction(uint32_t trooperId, const RawActionWP& action,
     // Verified via disassembly:
     // - arg4 (isBranch) MUST be false so the action enters Human_Server::m_actionWaypoints (+0x1528),
     //   which Human_Server::Update() actually executes via DoAction().
-    // - Snap wpIndex to server's current waypoint index so it sorts to m_actionWaypoints[0].
+    // - Set wpIndex = 0 so OnPlayerRequestedWaypointCreation always inserts this immediately-triggered
+    //   action at m_actionWaypoints[0] ahead of any pending future waypoints or LookAt actions.
     RawActionWP localCopy = action;
     localCopy.ownerId = trooperId;
     localCopy.flags = 0;
     localCopy.state = 0;
-    int wpOff = sym::Human_Server_m_waypoints.Offset();
-    int32_t curIdx = dk2ml::At<int32_t>(hs, wpOff + sym::Waypoints_m_iCurrentIndex.Offset());
-    if (curIdx >= 0) {
-        localCopy.wpIndex = curIdx;
-    }
+    localCopy.wpIndex = 0;
     localCopy.origin = sym::Entity_Common_m_origin(hs);
 
     void* created = sym::Human_Server_OnPlayerRequestedWaypointCreation(hs, mask, &localCopy, false, false);
@@ -762,6 +770,40 @@ GameIconInfo GetStatusIcon(StatusIconKind kind) {
         default:
             return out;
     }
+}
+
+int32_t FindTrooperInventorySlotForAction(uint32_t trooperId, int32_t actionType) {
+    void* h = FindClientTrooperPtr(trooperId);
+    const uint32_t eqStride = sym::Equipment_Client_size.Get();
+    if (!h || eqStride < 16) return 0;
+    const uint8_t* invBase = static_cast<const uint8_t*>(h) + sym::Human_Client_m_inventory.Offset();
+    int32_t fallbackUtility = 0;
+    for (int slot = 0; slot < kInventorySlotCount; ++slot) {
+        const uint8_t* eqPtr = invBase + static_cast<size_t>(slot) * eqStride;
+        void* tmpl = dk2ml::At<void*>(eqPtr, sym::Equipment_Client_pItem.Offset());
+        int32_t qty = dk2ml::At<int32_t>(eqPtr, sym::Equipment_Client_quantity.Offset());
+        if (!tmpl || qty <= 0) continue;
+        int strOff = sym::Equipment_Template_name.Offset() + sym::HashedString_m_pString.Offset();
+        const char* eqName = dk2ml::At<const char*>(tmpl, strOff);
+        std::string lower = ToLowerAscii(ReadCStringSafe(eqName, 64));
+        if (actionType == 23) {
+            if (lower.find("flash") != std::string::npos || lower.find("bang") != std::string::npos ||
+                lower.find("grenade") != std::string::npos || lower.find("frag") != std::string::npos ||
+                lower.find("smoke") != std::string::npos || lower.find("stinger") != std::string::npos ||
+                lower.find("molotov") != std::string::npos || lower.find("m67") != std::string::npos ||
+                lower.find("m84") != std::string::npos) {
+                return slot;
+            }
+            if (slot >= 6 && slot <= 15 && fallbackUtility == 0) fallbackUtility = slot;
+        } else if (actionType == 15 || actionType == 16) {
+            if (lower.find("launcher") != std::string::npos || lower.find("m320") != std::string::npos ||
+                lower.find("m203") != std::string::npos || lower.find("at4") != std::string::npos ||
+                lower.find("rpg") != std::string::npos || lower.find("law") != std::string::npos) {
+                return slot;
+            }
+        }
+    }
+    return fallbackUtility;
 }
 
 bool DetectChineseGameLocale() {

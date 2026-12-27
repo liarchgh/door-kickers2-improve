@@ -27,7 +27,7 @@
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION,
                       "Tactical Planning Suite",
-                      "1.1.1",
+                      "1.1.2",
                       "TacticalOps",
                       "https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066",
                       116);
@@ -43,6 +43,7 @@ bool g_modMountingAction = false;
 int g_planMutateDepth = 0;
 using SteadyClock = std::chrono::steady_clock;
 SteadyClock::time_point g_planningSettleUntil{};
+tps::Vec3 g_lastDisableOrigin{};
 
 void BeginPlanningSettleWindow(int ms = 350) {
     g_planningSettleUntil = SteadyClock::now() + std::chrono::milliseconds(ms);
@@ -508,9 +509,10 @@ void PruneOrphanedAndPassedMultiActions(const std::vector<tps::TrooperSnapshot>&
                 if (tps::multi_action::ClearQueue(q.trooperId, q.wpIndex)) changed = true;
             }
         } else if (owner) {
-            // Runtime: if trooper has walked well past this node and no mounted action is active, mark done
+            // Runtime: NEVER mark a queue done while it is actively triggered/executing its follow-ups!
             bool hasActive = (g_activeMultiActionPtrs.find(MakeMultiActionKey(q.trooperId, q.wpIndex)) !=
-                              g_activeMultiActionPtrs.end());
+                              g_activeMultiActionPtrs.end()) ||
+                             tps::multi_action::IsQueueTriggered(q.trooperId, q.wpIndex);
             if (!hasActive && q.wpIndex >= 0 && owner->currentWpIndex > q.wpIndex + 2) {
                 const float dx = owner->origin.x - q.anchorPos.x;
                 const float dz = owner->origin.z - q.anchorPos.z;
@@ -612,6 +614,14 @@ int Pre_ActionWPClientOnChangeAction(DK2ML_Regs* regs, void*) {
     const auto& existing = tps::sym::ActionWP_Client_m_action(awpClient);
     if (existing.ownerId == 0 || !IsQueueableRealActionType(existing.type)) {
         return DK2ML_CALL_ORIGINAL;
+    }
+
+    // For aimed / throwable actions (Grenade=23, GrenadeLauncher=15, Rocket=16, Suppress=17),
+    // open the interactive in-world target picker instead of appending with (0,0,0)!
+    if (tps::multi_action::IsAimedActionType(newType)) {
+        tps::ui::BeginTargetPicker(existing.ownerId, existing.wpIndex, existing.origin,
+                                   newType, invItem, targetId, /*appendAfterNative=*/true, 0);
+        return DK2ML_SKIP_ORIGINAL;
     }
 
     auto troopers = tps::bridge::CollectClientTroopers();
@@ -829,27 +839,25 @@ int Pre_GameServerUpdate(DK2ML_Regs* regs, void*) {
                             }
                         }
                         if (!hasAnyActiveForTrooper && !HasAnyDisabledServerActionForTrooper(id)) {
-                            const int32_t candidateIdxs[2] = {curIdx, curIdx - 1};
-                            for (int32_t candWp : candidateIdxs) {
-                                if (candWp < 0) continue;
-                                // Fallback: if native Action #1 disappeared without hitting Disable hook
-                                const auto* q = tps::multi_action::FindQueue(id, candWp);
-                                if (q && q->hasNativeFirst && !q->completed) {
-                                    float dx = origin.x - q->anchorPos.x;
-                                    float dz = origin.z - q->anchorPos.z;
-                                    if ((dx * dx + dz * dz) <= (0.60f * 0.60f) &&
-                                        !HasActiveOrPendingNativeServerAction(id, candWp, q->anchorPos)) {
-                                        if (tps::multi_action::MarkNativeFirstFinished(id, candWp)) {
-                                            tps::net::Broadcast(tps::net::MsgType::MultiActionSync,
-                                                                tps::multi_action::EncodeAllQueues());
-                                        }
+                            // Fallback: if native Action #1 disappeared without hitting Disable hook
+                            auto allQ = tps::multi_action::GetAllQueues();
+                            for (const auto& q : allQ) {
+                                if (q.trooperId != id || !q.hasNativeFirst || q.completed) continue;
+                                float dx = origin.x - q.anchorPos.x;
+                                float dz = origin.z - q.anchorPos.z;
+                                if ((dx * dx + dz * dz) <= (1.25f * 1.25f) &&
+                                    !HasActiveOrPendingNativeServerAction(id, q.wpIndex, q.anchorPos)) {
+                                    if (tps::multi_action::MarkNativeFirstFinished(id, q.wpIndex)) {
+                                        tps::net::Broadcast(tps::net::MsgType::MultiActionSync,
+                                                            tps::multi_action::EncodeAllQueues());
                                     }
                                 }
-                                tps::RawActionWP nextAction{};
-                                if (tps::multi_action::TryConsumePendingMount(id, candWp, origin, nextAction, 0.65f)) {
-                                    MountSingleQueuedAction(id, candWp, nextAction);
-                                    break;
-                                }
+                            }
+                            int32_t matchedWp = -1;
+                            tps::RawActionWP nextAction{};
+                            if (tps::multi_action::TryConsumeNextPendingMountForTrooper(
+                                    id, curIdx, origin, matchedWp, nextAction, 0.75f)) {
+                                MountSingleQueuedAction(id, matchedWp, nextAction);
                             }
                         }
                     }
@@ -894,8 +902,7 @@ int Pre_HumanServerUpdateWaypointsMove(DK2ML_Regs* regs, void*) {
                 return DK2ML_SKIP_ORIGINAL;
             }
         }
-        if (tps::multi_action::ShouldHoldTrooperAtWaypoint(id, curIdx, origin, 0.65f) ||
-            (curIdx > 0 && tps::multi_action::ShouldHoldTrooperAtWaypoint(id, curIdx - 1, origin, 0.65f))) {
+        if (tps::multi_action::ShouldHoldTrooper(id, curIdx, origin, 0.75f)) {
             return DK2ML_SKIP_ORIGINAL;
         }
     }
@@ -923,6 +930,7 @@ int Pre_ActionWPServerDisable(DK2ML_Regs* regs, void*) {
     regs->scratch[1] = (wasDisabled ? 1ull : 0ull) | (wasTriggered ? 2ull : 0ull) | (isRealAction ? 4ull : 0ull);
     regs->scratch[2] = raw.ownerId;
     regs->scratch[3] = static_cast<uint64_t>(static_cast<uint32_t>(raw.wpIndex));
+    g_lastDisableOrigin = raw.origin;
     return DK2ML_CALL_ORIGINAL;
 }
 
@@ -938,7 +946,7 @@ void Post_ActionWPServerDisable(DK2ML_Regs* regs, void*) {
     uint32_t ownerId = static_cast<uint32_t>(regs->scratch[2]);
     int32_t wpIndex = static_cast<int32_t>(static_cast<uint32_t>(regs->scratch[3]));
 
-    // Match by exact pointer first (because mounted actions snap wpIndex to curIdx)
+    // Match by exact pointer first (because mounted actions set wpIndex=0 to sort to index 0)
     for (auto it = g_activeMultiActionPtrs.begin(); it != g_activeMultiActionPtrs.end(); ++it) {
         if (it->second == awp) {
             uint64_t mkey = it->first;
@@ -959,22 +967,21 @@ void Post_ActionWPServerDisable(DK2ML_Regs* regs, void*) {
         }
     }
 
-    // Otherwise, a native Action #1 just completed -> hand off to queue on the next tick
+    // Otherwise, a native Action #1 just completed -> match by exact wpIndex or proximity/index window
+    // (handles early-triggered door/interact actions where curIdx != wpIndex or distance > 0.65m).
     if (isRealAction) {
-        const int32_t tryWps[3] = {wpIndex, wpIndex - 1, wpIndex + 1};
-        for (int32_t cand : tryWps) {
-            if (cand < 0) continue;
-            if (tps::multi_action::MarkNativeFirstFinished(ownerId, cand)) {
-                if (g_api) {
-                    char buf[160];
-                    std::snprintf(buf, sizeof(buf),
-                                  "[TPS] Native Action #1 finished via Disable(): trooper=%u wp=%d -> queueing follow-up",
-                                  ownerId, cand);
-                    g_api->Log(buf);
-                }
-                tps::net::Broadcast(tps::net::MsgType::MultiActionSync, tps::multi_action::EncodeAllQueues());
-                return;
+        int32_t matchedWp = tps::multi_action::MarkNearestNativeFirstFinished(
+            ownerId, wpIndex, g_lastDisableOrigin, 1.8f);
+        if (matchedWp >= 0) {
+            if (g_api) {
+                char buf[192];
+                std::snprintf(buf, sizeof(buf),
+                              "[TPS] Native Action #1 finished via Disable(): trooper=%u rawWp=%d matchedWp=%d -> queueing follow-up",
+                              ownerId, wpIndex, matchedWp);
+                g_api->Log(buf);
             }
+            tps::net::Broadcast(tps::net::MsgType::MultiActionSync, tps::multi_action::EncodeAllQueues());
+            return;
         }
     }
 }
@@ -1045,6 +1052,12 @@ void RegisterNetHandlers() {
         }
     });
     tps::net::RegisterHandler(tps::net::MsgType::MultiActionSync, [](const tps::net::Envelope& env) {
+        // Ignore our own singleplayer/co-op loopback broadcast so live mounted ActionWP pointers
+        // and triggered flags on other troopers are never clobbered mid-execution!
+        if (!tps::bridge::IsCoopGame() ||
+            env.senderClientIndex == tps::net::GetLocalClientIndex()) {
+            return;
+        }
         std::vector<tps::WaypointActionQueue> queues;
         if (tps::multi_action::DecodeAllQueues(env.payload, queues)) {
             g_activeMultiActionPtrs.clear();
@@ -1052,16 +1065,28 @@ void RegisterNetHandlers() {
         }
     });
     tps::net::RegisterHandler(tps::net::MsgType::SyncRuleSync, [](const tps::net::Envelope& env) {
+        if (!tps::bridge::IsCoopGame() ||
+            env.senderClientIndex == tps::net::GetLocalClientIndex()) {
+            return;
+        }
         std::vector<tps::SyncPointRule> rules;
         if (tps::sync_points::DecodeAllRules(env.payload, rules)) {
             tps::sync_points::ReplaceAllRules(rules);
         }
     });
     tps::net::RegisterHandler(tps::net::MsgType::SyncRuleRelease, [](const tps::net::Envelope& env) {
+        if (!tps::bridge::IsCoopGame() ||
+            env.senderClientIndex == tps::net::GetLocalClientIndex()) {
+            return;
+        }
         uint32_t sid = static_cast<uint32_t>(std::strtoul(env.payload.c_str(), nullptr, 10));
         if (sid != 0) tps::sync_points::MarkRuleReleased(sid);
     });
     tps::net::RegisterHandler(tps::net::MsgType::SquadSync, [](const tps::net::Envelope& env) {
+        if (!tps::bridge::IsCoopGame() ||
+            env.senderClientIndex == tps::net::GetLocalClientIndex()) {
+            return;
+        }
         std::vector<tps::SquadGroup> squads;
         if (tps::squad_formation::DecodeAllSquads(env.payload, squads)) {
             tps::squad_formation::ReplaceAllSquads(squads);
@@ -1071,6 +1096,7 @@ void RegisterNetHandlers() {
 
 void OnMapLoaded(const DK2ML_Event*, void*) {
     tps::multi_action::Reset();
+    tps::ui::CancelTargetPicker(false);
     g_activeMultiActionPtrs.clear();
     g_squadLiveTrack.clear();
     tps::sync_points::Reset();
@@ -1429,8 +1455,11 @@ void OnFrame(const DK2ML_Event*, void*) {
     g_prevMenuOpen = menuOpen;
 
     // R28: capture game input when ImGui wants mouse/keyboard over ANY visible interactive window
+    // OR while interacting with world overlay controls (Target Picker / map red-X delete buttons).
     bool anyInteractive = tps::ui::IsMainPanelOpen() || (!menuOpen && tps::config::Get().showHudSpeedBar);
-    bool wantCapture = inMission && tps::sym::ShouldCaptureImGuiInput(anyInteractive, false);
+    bool wantCapture = inMission &&
+                       (tps::sym::ShouldCaptureImGuiInput(anyInteractive, false) ||
+                        (!menuOpen && tps::ui::IsInteractingWithWorldOverlay()));
     if (wantCapture != g_capturingInput && dk2ml::CaptureInput(g_api, wantCapture)) {
         g_capturingInput = wantCapture;
     }
@@ -1526,6 +1555,42 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     cbs.onSaveConfig = []() {
         SyncOptionsFromConfig();
         if (!g_configDir.empty()) tps::config::Save(g_configDir);
+    };
+    cbs.onRemoveNativeFirstAction = [](uint32_t trooperId, int32_t wpIndex, const tps::Vec3& anchorPos) -> bool {
+        auto live = tps::bridge::CollectClientTroopers();
+        const tps::TrooperSnapshot* owner = nullptr;
+        for (const auto& t : live) {
+            if (t.entityId == trooperId) { owner = &t; break; }
+        }
+        if (!owner) return false;
+        EnsureCurrentBaseline(live, "world_ma_remove_native1");
+        std::vector<tps::RawActionWP> remaining;
+        remaining.reserve(owner->actions.size());
+        bool removed = false;
+        for (const auto& a : owner->actions) {
+            if (!removed && IsQueueableRealActionType(a.type)) {
+                bool sameIdx = (wpIndex >= 0 && a.wpIndex == wpIndex);
+                float dx = a.origin.x - anchorPos.x;
+                float dz = a.origin.z - anchorPos.z;
+                bool nearPos = (dx * dx + dz * dz) <= (0.45f * 0.45f);
+                if (sameIdx || nearPos) {
+                    removed = true;
+                    continue;
+                }
+            }
+            remaining.push_back(a);
+        }
+        if (removed) {
+            ScopedBoolGuard guard(g_modMountingAction);
+            tps::bridge::SubmitTrooperPlanWithActions(trooperId, owner->pathPoints, remaining);
+        }
+        bool promoted = tps::multi_action::PromoteNativeFirstToQueue(trooperId, wpIndex);
+        if (removed || promoted) {
+            CommitCurrentState("world_ma_remove_native1");
+            BeginPlanningSettleWindow(350);
+            return true;
+        }
+        return false;
     };
     tps::ui::SetCallbacks(std::move(cbs));
 
@@ -1661,6 +1726,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         return 4;
     }
 
-    api->Log("Tactical Planning Suite v1.1.1 initialized.");
+    api->Log("Tactical Planning Suite v1.1.2 initialized.");
     return 0;
 }

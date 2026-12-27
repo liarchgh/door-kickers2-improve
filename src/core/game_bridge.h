@@ -60,6 +60,8 @@ bool FindPendingServerActionAtWaypoint(uint32_t trooperId, int32_t wpIndex, cons
 void MarkServerActionRebuildExempt(uint32_t trooperId, int32_t durationMs = 400);
 bool IsServerActionRebuildExempt(uint32_t trooperId);
 bool IsTrooperLocalControlled(uint32_t trooperId);
+// Finds a valid trooper inventory slot index (Inventory::eType) for throwable/launcher actions (0 if none).
+int32_t FindTrooperInventorySlotForAction(uint32_t trooperId, int32_t actionType);
 
 // Native game icon texture lookup (OpenGL ImTextureID + atlas UVs from TextureManagerImpl)
 void ResetIconCache();

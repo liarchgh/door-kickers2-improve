@@ -1,6 +1,7 @@
 #include "features/multi_action.h"
 
 #include <cstddef>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -2396,6 +2397,87 @@ void TestTwoTickDisableHandoffAndCompletion() {
     CHECK(q2 != nullptr && q2->completed && !q2->hasNativeFirst);
 }
 
+void TestAimedThrowableAndEarlyTriggerHandoff() {
+    namespace ma = tps::multi_action;
+    ma::Reset();
+
+    // 1. Aimed action classification & exact target geometry (verified vs DoorKickers2.exe)
+    CHECK(ma::IsAimedActionType(23)); // ACTION_THROW_GRENADE
+    CHECK(ma::IsAimedActionType(15)); // ACTION_GRENADE_LAUNCHER
+    CHECK(ma::IsAimedActionType(16)); // ACTION_ROCKET_LAUNCHER
+    CHECK(ma::IsAimedActionType(17)); // ACTION_SUPPRESS
+    CHECK(!ma::IsAimedActionType(1)); // Reload
+    CHECK(!ma::IsAimedActionType(8)); // Sprint
+    CHECK(!ma::IsAimedActionType(9)); // Crouch
+
+    const Vec3 anchor{5.0f, 0.0f, 10.0f};
+    const Vec3 target{11.0f, 0.0f, 18.0f};
+    QueuedAction gren{};
+    gren.actionType = 23;
+    gren.inventoryItem = 7;
+    ma::ConfigureAimedActionTarget(gren, anchor, target);
+    CHECK(std::fabs(gren.targetPos.x - 11.0f) < 1e-4f);
+    CHECK(std::fabs(gren.targetPos.y - 0.11f) < 1e-4f);
+    CHECK(std::fabs(gren.targetPos.z - 18.0f) < 1e-4f);
+    CHECK(std::fabs(gren.direction.x - 11.0f) < 1e-4f);
+    CHECK(std::fabs(gren.direction.y - 0.11f) < 1e-4f);
+    CHECK(std::fabs(gren.direction.z - 18.0f) < 1e-4f);
+    CHECK(std::fabs(gren.extraVec.x - 45.0f) < 1e-4f);
+
+    QueuedAction gl{};
+    gl.actionType = 15;
+    ma::ConfigureAimedActionTarget(gl, anchor, target);
+    CHECK(std::fabs(gl.direction.x - 0.6f) < 1e-4f);
+    CHECK(std::fabs(gl.direction.z - 0.8f) < 1e-4f);
+    CHECK(std::fabs(gl.extraVec.x) < 1e-4f);
+
+    // 2. Early-triggered door action at wp=25 while trooper curIdx=22 and 1.1m away!
+    const Vec3 doorAnchor{10.0f, 0.0f, 20.0f};
+    const Vec3 trooperAtDoor{10.0f, 0.0f, 18.9f}; // 1.1m away (> old 0.65m radius!)
+    const uint32_t gId = ma::AppendFollowUpAfterNative(101, 25, doorAnchor, gren);
+    CHECK(gId != 0);
+    QueuedAction sprint = MakeAction(8);
+    CHECK(ma::AppendFollowUpAfterNative(101, 25, doorAnchor, sprint) != 0);
+
+    // Re-aim queued grenade target before execution
+    const Vec3 newTarget{14.0f, 0.0f, 26.0f};
+    CHECK(ma::UpdateQueuedActionTarget(101, 25, gId, newTarget));
+
+    // Native Action #1 (Open Door) fires Disable() with shifted wpIndex=23 and origin 0.9m away
+    int32_t matchedWp = ma::MarkNearestNativeFirstFinished(101, 23, Vec3{10.0f, 0.0f, 19.1f}, 1.8f);
+    CHECK(matchedWp == 25);
+    CHECK(ma::IsQueueTriggered(101, 25));
+
+    // Even with curIdx=22 (3 behind wp=25) and 1.1m distance, trooper MUST be held and grenade MUST mount!
+    CHECK(ma::ShouldHoldTrooper(101, 22, trooperAtDoor, 0.75f));
+    int32_t outWp = -1;
+    RawActionWP mounted{};
+    CHECK(ma::TryConsumeNextPendingMountForTrooper(101, 22, trooperAtDoor, outWp, mounted, 0.75f));
+    CHECK(outWp == 25);
+    CHECK(mounted.type == 23);
+    CHECK(mounted.inventoryItem == 7);
+    CHECK(std::fabs(mounted.v1.x - 14.0f) < 1e-4f);
+    CHECK(std::fabs(mounted.v1.y - 0.11f) < 1e-4f);
+    CHECK(std::fabs(mounted.v1.z - 26.0f) < 1e-4f);
+    CHECK(std::fabs(mounted.v2.x - 45.0f) < 1e-4f);
+    // Still held while grenade is executing
+    CHECK(ma::ShouldHoldTrooper(101, 22, trooperAtDoor, 0.75f));
+
+    // Grenade completes -> Sprint mounts next tick -> movement released immediately!
+    CHECK(ma::MarkMountedActionFinished(101, 25));
+    CHECK(ma::IsQueueTriggered(101, 25));
+    CHECK(ma::ShouldHoldTrooper(101, 22, trooperAtDoor, 0.75f));
+    CHECK(ma::TryConsumeNextPendingMountForTrooper(101, 22, trooperAtDoor, outWp, mounted, 0.75f));
+    CHECK(outWp == 25);
+    CHECK(mounted.type == 8);
+    CHECK(!ma::ShouldHoldTrooper(101, 22, trooperAtDoor, 0.75f));
+
+    // Sprint completes -> queue marked completed & untriggered
+    CHECK(ma::MarkMountedActionFinished(101, 25));
+    CHECK(!ma::IsQueueTriggered(101, 25));
+    CHECK(!ma::ShouldHoldTrooper(101, 22, trooperAtDoor, 0.75f));
+}
+
 void Run(const char* name, void (*test)()) {
     const int before = g_failures;
     test();
@@ -2438,6 +2520,7 @@ int main() {
     Run("codec_maq2_preserves_native_first", TestCodecMaq2PreservesNativeFirst);
     Run("codec_maq1_backward_compatibility", TestCodecMaq1BackwardCompatibility);
     Run("two_tick_disable_handoff_and_completion", TestTwoTickDisableHandoffAndCompletion);
+    Run("aimed_throwable_and_early_trigger_handoff", TestAimedThrowableAndEarlyTriggerHandoff);
     std::cout << (g_failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED") << ": " << g_checks
               << " checks, " << g_failures << " failures\n";
     return g_failures == 0 ? 0 : 1;

@@ -11,12 +11,12 @@
 | 1 | `test_net_bus` | `tests/test_net_bus.cpp` | 27 | 1,339 | 联机扩展协议帧、CRC32、分片重组、Peer 握手与定向掩码 | PASS |
 | 2 | `test_plan_staging` | `tests/test_plan_staging.cpp` | 8 | 649 | 路线暂存 JSON 编解码（含 `hasNativeFirst` 及 v1.0 兼容）、防路径穿越、联机本地过滤 | PASS |
 | 3 | `test_plan_history` | `tests/test_plan_history.cpp` | 14 | 502 | 规划撤销/重做历史栈、64 位 FNV-1a 确定性指纹、基线去重与 50 步容量钳制 | PASS |
-| 4 | `test_multi_action` | `tests/test_multi_action.cpp` | 29 | 3,200 | 单点多顺序操作队列、原生首项 `hasNativeFirst` 接管、两帧安全接力、`ActionSprint` 放行与 `MAQ2`/`MAQ1` 编解码 | PASS |
+| 4 | `test_multi_action` | `tests/test_multi_action.cpp` | 30 | 3,242 | 单点多顺序操作队列、原生首项接管、投掷物落点参数、提前触发 `triggered` 接力、`ActionSprint` 放行与 `MAQ2`/`MAQ1` 编解码 | PASS |
 | 5 | `test_squad_formation` | `tests/test_squad_formation.cpp` | 15 | 4,747 | 编队管理、V2 弧长平滑队形（84 点抖动转弯/出发前向汇入/窄门渐收）、分支保留与选人 | PASS |
 | 6 | `test_sync_points` | `tests/test_sync_points.cpp` | 20 | 2,137 | 单向等待/多人屏障/延时同步、X-Z 地面到达半径、自死锁拦截 | PASS |
 | 7 | `test_speed_and_hover` | `tests/test_speed_and_hover.cpp` | 40 | 633 | 倍速档位与权限控制、悬停命中、沿线状态推演与插值 ETA | PASS |
-| 8 | `test_i18n` | `tests/test_i18n.cpp` | 5 | 1,019 | 296 条中英双语词条完备性、UTF-8 校验、动态快捷键格式串与标签映射 | PASS |
-| — | **总计** | **8 套测试套件** | **158** | **14,226** | **全量核心逻辑、V2 平滑算法、两帧多操作接力与协议编解码** | **100% PASS** |
+| 8 | `test_i18n` | `tests/test_i18n.cpp` | 5 | 1,019 | 304 条中英双语词条完备性、UTF-8 校验、动态快捷键格式串与标签映射 | PASS |
+| — | **总计** | **8 套测试套件** | **159** | **14,268** | **全量核心逻辑、V2 平滑算法、行为队列投掷落点与提前触发接力** | **100% PASS** |
 
 ---
 
@@ -155,6 +155,10 @@
 | TC-F2-05 | 路径缩短/清空自动清理孤立队列 | 在节点挂载多操作后，点击「重置当前规划」或清空/缩短路径 | 越界或已清空路径的节点队列自动销毁，地图无悬空旧徽章 | **PASS（v1.1.1 修复+实机通过）** |
 | TC-F2-06 | 删除原生第 1 项自动晋升 | 节点有原生 #1 + 队列 #2/#3 → 删除原生 #1 | 队列原 #2 自动晋升为第 1 项并正常执行 | **PASS（单测 `promote_native_first_to_queue`）** |
 | TC-F2-07 | F9 面板序位调整与单点清空 | 在 F9「单点多操作」页上移/下移/移除单项/清空单点 | 顺序与地图右侧徽章实时同步，单点清空不影响其他节点 | **PASS（单测 + v1.1 实机）** |
+| TC-F2-08 | **投掷物落点选择与队列执行（v1.1.2 核心）** | 节点先放「蹲伏」→ 右键该节点选「闪光弹」→ 确认进入场内落点选择模式（显示橙色弹道线与落点圈）→ 左键点击目标落点 → 再加「冲刺」→ 解暂停运行 | 选闪光弹后弹出落点选择提示并捕获点击，左键确认后落点精确写入 `v1/direction/v2(45°)`；实战中干员依次执行：蹲伏 → 朝所选落点投出闪光弹并引爆 → 冲刺至终点，`dk2ml.log` 实证全部单项仅挂载一次且均 `Disable()` 完成，0 死锁 | **PASS（v1.1.2 实机通过）** |
+| TC-F2-09 | **门前交互提前触发接力 + 并发双干员队列（v1.1.2 核心）** | 干员 2 排「蹲伏/闪光弹 → 冲刺」，干员 3 在红门「开门」节点追加「向门内扔闪光弹」→ 解暂停并发运行 | 门动作提前触发后 `triggered` 队列零漏挂，干员 3 开门后立即向门内目标投出闪光弹引爆；双干员并发执行互不干扰（单机 NetBus 回环不清空彼此活动指针），0 重复挂载 | **PASS（v1.1.2 实机通过）** |
+| TC-F2-10 | **行为队列右上角红叉删除按钮（v1.1.2 核心）** | 在节点建立 4 连动作队列（`#1 蹲伏 → #2 闪光弹 → #3 换弹 → #4 冲刺`）→ 分别点击地图上 `#3` 与 `#1` 右上角红叉 | 每个行为图标右上角清晰显示红色 `×` 按钮并悬停高亮；点击不穿透地图；删 `#3` 后 `#4` 立即前移为 `#3`；删 `#1` 自动移除原生动作并晋升原 `#2` 闪光弹为首项并实战正常执行 | **PASS（v1.1.2 实机通过）** |
+| TC-F2-11 | 投掷物落点选择取消、悬停预览与 F10/F11 跨重启持久化 | 选投掷物进入落点选择模式后右键取消；设定落点后悬停队列图标预览弹道；`F10` 保存 → 重启游戏 → `F11` 读取并实战执行 | 右键干净取消不污染队列；悬停显示精准虚线落点预览；跨重启 `F11` 读取后投掷落点坐标与 `inventoryItem` 完整还原且实战精确命中落点 | **PASS（v1.1.2 实机通过）** |
 
 ### F3 — 组队协同行动与队长路线实时联动
 
@@ -215,12 +219,13 @@
 | E2E-07 | 图形化一键前置安装器验证 | 运行 `one_click_setup.ps1 -SelfTest` 及双击 `一键安装前置_OneClickSetup.bat` 实机截图校验 DPI 缩放与中文渲染 | 自动定位 Steam 游戏目录、免限流拉取 GitHub 官方最新 `dk2ml` v2.1.0、安装校验与一键卸载全通过，4K 高 DPI 界面无裁切无乱码 | PASS |
 | E2E-08 | v1.1 场内多操作融合、V2 平滑组队、撤销与 4K 图标实机验收 | 启动 `DoorKickers2_sandbox.exe` 进「齐心协力」规划模式，实机测试：1) 对已有蹲伏节点直接圆环追加换弹+冲刺并验证右侧无重叠顺序迷你图标；2) `Alt+左键` 组队瞬间生成平滑纵队、切换楔形队实时刷新、`Ctrl+Z` 一键原子回退；3) F9 调低透明度至 0.41 并缩窄窗口校验自适应排版；4) 悬停路线核对全部状态/动作图标与文本精准同行对齐 | 全部 5 项 v1.1 升级实机截屏与运行验证 100% 通过，0 死锁、0 图标漂移、0 崩溃日志 | PASS |
 | E2E-09 | v1.1.1 队长路线拖拽实时联动 + 四大可用性根因修复全量实机回归 | 启动 `DoorKickers2_sandbox.exe` 进「齐心协力」逐项实测：1) 反复拖线穿门 0 误建破门队列（TC-F2-03）；2) 单点三连招 `蹲伏 → 换弹 → 冲刺` 经 `dk2ml.log` `Disable()` 实证全部 3 项真实执行且干员顺畅冲刺至终点、经过节点后队列徽章立即消失（TC-F2-02/04）；3) 重置规划自动销毁孤立队列 + F10/F11 完整恢复（TC-F2-05/F1-01）；4) `Alt+左键` 编队后按住左键拖拽队长路线松手前即实时更新队员路径、局中 `00:04` 改线队员从当前位置平滑跟进、`Ctrl+Z` 单步原子回退（TC-F3-02/04）；5) Esc 菜单与确认弹窗彻底隐藏队伍标记、行为徽章、HUD 条与 F9 面板，F9 打开时按 `Esc` 可直接关闭（TC-G-01） | 全部 5 大核心实机回归场景截屏 + 日志双重实证 100% PASS，0 死锁，0 崩溃日志 | PASS |
+| E2E-10 | v1.1.2 行为队列投掷物落点选择、提前触发接力与红叉删除全量实机验收 | 启动 `DoorKickers2_sandbox.exe` 进「齐心协力」实测：1) 节点选闪光弹触发场内落点选择模式（橙色弹道线+落点圈）、右键取消与左键确认、悬停虚线落点预览（TC-F2-08/11）；2) 点击 `#3` 换弹与 `#1` 蹲伏右上角红叉按钮验证即时删除/晋升且不穿透地图（TC-F2-10）；3) `F10` 保存并跨重启 `F11` 完整恢复双干员带落点的行为队列（TC-F2-11）；4) 并发运行干员 2（蹲伏/闪光弹 → 冲刺）与干员 3（红门开门 → 向门内扔闪光弹），核验两枚闪光弹均精确命中选定落点引爆、干员顺畅推进、徽章消失，且 `dk2ml.log` 每项均精确仅挂载 1 次并经 `Disable()` 完成（TC-F2-08/09） | 全部行为队列专项实机用例截屏 + 日志双重实证 100% PASS，0 重复挂载，0 死锁，0 崩溃日志 | PASS |
 
 ---
 
 ## 5. Test Cases Summary (English)
 
-Run `.\tools\test.ps1` to build the Release DLL and execute all 8 standalone C++17 unit test suites via CTest (**158 test cases, 14,226 checks, 0 failures**):
+Run `.\tools\test.ps1` to build the Release DLL and execute all 8 standalone C++17 unit test suites via CTest (**159 test cases, 14,268 checks, 0 failures**):
 
 - **`test_net_bus` (27 tests / 1,339 checks)**: Magic framing (`\x01TPS\x02`), IEEE CRC32, escaping/UTF-8, chat pass-through, singleplayer vs co-op dispatch, `Hello`/`v1_ack` non-looping handshake, remote peer mask excluding local client, automatic chunking (up to 32 chunks), out-of-order reassembly, and 16-buffer LRU eviction.
 - **`test_plan_staging` (8 tests / 649 checks)**: Dependency-free JSON round-trip (UTF-8/Chinese, waypoints, full native actions, multi-action queues including `hasNativeFirst` with v1.0 compatibility, sync rules, squads), malformed input rejection, path traversal & Windows reserved-name sanitization, per-map slot lifecycle, co-op local-only capture, single-trooper recall filtering, and quick-slot clamping.

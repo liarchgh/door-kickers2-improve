@@ -20,6 +20,7 @@ using QueueKey = std::pair<uint32_t, int32_t>;
 struct QueueEntry {
     WaypointActionQueue queue;
     int32_t mountedActiveIndex = -1; // Active item already handed to the game's ActionWP.
+    bool triggered = false;          // True once native #1 completed or trooper arrived and triggered queue.
 };
 
 std::map<QueueKey, QueueEntry> g_queues;
@@ -476,6 +477,50 @@ void ReplaceAllQueues(const std::vector<WaypointActionQueue>& queues) {
     BumpNextQueueItemId(maxItemId);
 }
 
+bool IsAimedActionType(int32_t actionType) {
+    return actionType == 15 || actionType == 16 || actionType == 17 || actionType == 23;
+}
+
+void ConfigureAimedActionTarget(QueuedAction& item, const Vec3& anchorPos, const Vec3& targetWorldPos) {
+    // Verified via DoorKickers2.exe disassembly (ActionWP_Client::OnChangeAction 0x1400a231a,
+    // ActionGrenade 0x1402cba9a, Task_Grenade 0x1402ef933):
+    // - ACTION_THROW_GRENADE (23): v1 = landing world pos (y=0.11f), direction = throw aim pos (=v1 for direct throw),
+    //   v2.x = 45.0f (throw arc elevation degrees).
+    // - ACTION_GRENADE_LAUNCHER (15) / ROCKET (16) / SUPPRESS (17): v1 = target world pos (y=0.11f),
+    //   direction = normalized X-Z aim vector, v2 = {0,0,0}.
+    Vec3 landing{targetWorldPos.x, 0.11f, targetWorldPos.z};
+    item.targetPos = landing;
+    if (item.actionType == 23) {
+        item.direction = landing;
+        item.extraVec = Vec3{45.0f, 0.0f, 0.0f};
+    } else {
+        float dx = targetWorldPos.x - anchorPos.x;
+        float dz = targetWorldPos.z - anchorPos.z;
+        float len = std::sqrt(dx * dx + dz * dz);
+        if (len > 1e-4f) {
+            item.direction = Vec3{dx / len, 0.0f, dz / len};
+        } else {
+            item.direction = Vec3{1.0f, 0.0f, 0.0f};
+        }
+        item.extraVec = Vec3{0.0f, 0.0f, 0.0f};
+    }
+}
+
+bool UpdateQueuedActionTarget(uint32_t trooperId, int32_t wpIndex, uint32_t queueItemId,
+                              const Vec3& targetWorldPos) {
+    auto it = g_queues.find(MakeKey(trooperId, wpIndex));
+    if (it == g_queues.end()) return false;
+    auto& entry = it->second;
+    for (auto& item : entry.queue.items) {
+        if (item.queueItemId == queueItemId) {
+            ConfigureAimedActionTarget(item, entry.queue.anchorPos, targetWorldPos);
+            entry.mountedActiveIndex = -1;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool ShouldHoldTrooperAtWaypoint(uint32_t trooperId, int32_t currentWpIndex,
                                  const Vec3& trooperOrigin, float arrivalRadiusM) {
     auto it = g_queues.find(MakeKey(trooperId, currentWpIndex));
@@ -492,7 +537,30 @@ bool ShouldHoldTrooperAtWaypoint(uint32_t trooperId, int32_t currentWpIndex,
         queue.items[static_cast<size_t>(queue.activeIndex)].actionType == 8) {
         return false;
     }
+    if (entry.triggered) return true;
     return Distance2D(trooperOrigin, queue.anchorPos) <= static_cast<double>(arrivalRadiusM);
+}
+
+bool ShouldHoldTrooper(uint32_t trooperId, int32_t currentWpIndex,
+                       const Vec3& trooperOrigin, float arrivalRadiusM) {
+    for (const auto& kv : g_queues) {
+        if (kv.first.first != trooperId) continue;
+        const auto& entry = kv.second;
+        const auto& queue = entry.queue;
+        if (queue.hasNativeFirst || !HasActiveItem(queue)) continue;
+        if (entry.mountedActiveIndex == queue.activeIndex &&
+            queue.items[static_cast<size_t>(queue.activeIndex)].actionType == 8) {
+            continue;
+        }
+        if (entry.triggered) return true;
+        const int32_t idxDiff = std::abs(currentWpIndex - queue.wpIndex);
+        const double dist = Distance2D(trooperOrigin, queue.anchorPos);
+        if ((idxDiff <= 3 && dist <= static_cast<double>(arrivalRadiusM)) ||
+            (currentWpIndex >= queue.wpIndex && dist <= 1.0)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool TryConsumePendingMount(uint32_t trooperId, int32_t currentWpIndex, const Vec3& trooperOrigin,
@@ -504,13 +572,54 @@ bool TryConsumePendingMount(uint32_t trooperId, int32_t currentWpIndex, const Ve
     if (queue.hasNativeFirst) return false;
     if (!HasActiveItem(queue)) return false;
     if (entry.mountedActiveIndex == queue.activeIndex) return false;
-    if (!(Distance2D(trooperOrigin, queue.anchorPos) <= static_cast<double>(arrivalRadiusM))) {
+    if (!entry.triggered &&
+        !(Distance2D(trooperOrigin, queue.anchorPos) <= static_cast<double>(arrivalRadiusM))) {
         return false;
     }
     outAction = BuildRawAction(trooperId, currentWpIndex, queue.anchorPos,
                                queue.items[static_cast<size_t>(queue.activeIndex)]);
     entry.mountedActiveIndex = queue.activeIndex;
+    entry.triggered = true;
     return true;
+}
+
+bool TryConsumeNextPendingMountForTrooper(uint32_t trooperId, int32_t currentWpIndex,
+                                         const Vec3& trooperOrigin, int32_t& outQueueWpIndex,
+                                         RawActionWP& outAction, float arrivalRadiusM) {
+    // Priority 1: any already-triggered queue (e.g. native Action #1 just completed via Disable(),
+    // even if curIdx != wpIndex or trooper stopped ~1m away from a door).
+    for (auto& kv : g_queues) {
+        if (kv.first.first != trooperId) continue;
+        auto& entry = kv.second;
+        const auto& queue = entry.queue;
+        if (!entry.triggered || queue.hasNativeFirst || !HasActiveItem(queue)) continue;
+        if (entry.mountedActiveIndex == queue.activeIndex) continue;
+        outQueueWpIndex = queue.wpIndex;
+        outAction = BuildRawAction(trooperId, queue.wpIndex, queue.anchorPos,
+                                   queue.items[static_cast<size_t>(queue.activeIndex)]);
+        entry.mountedActiveIndex = queue.activeIndex;
+        return true;
+    }
+    // Priority 2: non-native queue reached along the path.
+    for (auto& kv : g_queues) {
+        if (kv.first.first != trooperId) continue;
+        auto& entry = kv.second;
+        const auto& queue = entry.queue;
+        if (queue.hasNativeFirst || !HasActiveItem(queue)) continue;
+        if (entry.mountedActiveIndex == queue.activeIndex) continue;
+        const int32_t idxDiff = std::abs(currentWpIndex - queue.wpIndex);
+        const double dist = Distance2D(trooperOrigin, queue.anchorPos);
+        if ((idxDiff <= 3 && dist <= static_cast<double>(arrivalRadiusM)) ||
+            (currentWpIndex >= queue.wpIndex && dist <= 1.0)) {
+            outQueueWpIndex = queue.wpIndex;
+            outAction = BuildRawAction(trooperId, queue.wpIndex, queue.anchorPos,
+                                       queue.items[static_cast<size_t>(queue.activeIndex)]);
+            entry.mountedActiveIndex = queue.activeIndex;
+            entry.triggered = true;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool OnNativeFirstActionCompleted(uint32_t trooperId, int32_t wpIndex, RawActionWP& outFirstFollowUp) {
@@ -560,7 +669,41 @@ bool MarkNativeFirstFinished(uint32_t trooperId, int32_t wpIndex) {
     queue.hasNativeFirst = false;
     queue.activeIndex = 0;
     entry.mountedActiveIndex = -1;
+    entry.triggered = true;
     return true;
+}
+
+int32_t MarkNearestNativeFirstFinished(uint32_t trooperId, int32_t hintWpIndex,
+                                       const Vec3& actionOrigin, float maxDistM) {
+    if (hintWpIndex >= 0 && MarkNativeFirstFinished(trooperId, hintWpIndex)) {
+        return hintWpIndex;
+    }
+    int32_t bestWp = -1;
+    double bestScore = 1e30;
+    for (const auto& kv : g_queues) {
+        if (kv.first.first != trooperId) continue;
+        const auto& q = kv.second.queue;
+        if (!q.hasNativeFirst || q.completed || q.items.empty()) continue;
+        const int32_t idxDiff = (hintWpIndex >= 0 && q.wpIndex >= 0) ? std::abs(q.wpIndex - hintWpIndex) : 999;
+        const double dist = Distance2D(actionOrigin, q.anchorPos);
+        if (idxDiff <= 4 || dist <= static_cast<double>(maxDistM)) {
+            const double score = dist + static_cast<double>(std::min(idxDiff, 10)) * 0.05;
+            if (score < bestScore) {
+                bestScore = score;
+                bestWp = q.wpIndex;
+            }
+        }
+    }
+    if (bestWp >= 0 && MarkNativeFirstFinished(trooperId, bestWp)) {
+        return bestWp;
+    }
+    return -1;
+}
+
+bool IsQueueTriggered(uint32_t trooperId, int32_t wpIndex) {
+    auto it = g_queues.find(MakeKey(trooperId, wpIndex));
+    if (it == g_queues.end()) return false;
+    return it->second.triggered && !it->second.queue.completed;
 }
 
 bool MarkMountedActionFinished(uint32_t trooperId, int32_t wpIndex) {
@@ -573,6 +716,7 @@ bool MarkMountedActionFinished(uint32_t trooperId, int32_t wpIndex) {
     if (queue.activeIndex == std::numeric_limits<int32_t>::max()) {
         queue.completed = true;
         entry.mountedActiveIndex = -1;
+        entry.triggered = false;
         return true;
     }
     ++queue.activeIndex;
@@ -580,6 +724,9 @@ bool MarkMountedActionFinished(uint32_t trooperId, int32_t wpIndex) {
     if (queue.activeIndex >= static_cast<int32_t>(queue.items.size())) {
         queue.completed = true;
         queue.activeIndex = static_cast<int32_t>(queue.items.size());
+        entry.triggered = false;
+    } else {
+        entry.triggered = true;
     }
     return true;
 }
@@ -593,6 +740,7 @@ bool MarkQueueCompleted(uint32_t trooperId, int32_t wpIndex) {
     entry.queue.hasNativeFirst = false;
     entry.queue.activeIndex = static_cast<int32_t>(entry.queue.items.size());
     entry.mountedActiveIndex = -1;
+    entry.triggered = false;
     return true;
 }
 

@@ -89,27 +89,6 @@ bool IsInsideSplit(const SquadGroup& squad, size_t wpIndex) {
     return false;
 }
 
-Vec2 ComputeTravelTangent(const std::vector<Vec3>& path, size_t index) {
-    // Door Kickers 2 ground plane is X-Z (Y is vertical elevation).
-    float dx = 0.0f;
-    float dz = 0.0f;
-    if (path.size() >= 2) {
-        if (index == 0) {
-            dx = path[1].x - path[0].x;
-            dz = path[1].z - path[0].z;
-        } else if (index + 1 == path.size()) {
-            dx = path[path.size() - 1].x - path[path.size() - 2].x;
-            dz = path[path.size() - 1].z - path[path.size() - 2].z;
-        } else {
-            dx = path[index + 1].x - path[index - 1].x;
-            dz = path[index + 1].z - path[index - 1].z;
-        }
-    }
-    const float length = std::sqrt(dx * dx + dz * dz);
-    if (!(length > 1e-6f) || !std::isfinite(length)) return Vec2{0.0f, 1.0f};
-    return Vec2{dx / length, dz / length};
-}
-
 std::string NormalizeEquipmentName(const std::string& name) {
     std::string normalized;
     normalized.reserve(name.size());
@@ -591,15 +570,976 @@ Vec2 ComputeFormationLocalOffset(FormationType formation, size_t memberSlotIndex
     }
 }
 
+namespace {
+
+constexpr float kSmoothTangentWindow = 0.75f;
+constexpr float kSpineStep = 0.35f;
+constexpr float kOriginBlendStep = 0.30f;
+constexpr float kRdpEpsilon = 0.08f;
+constexpr float kMinPointSpacing = 0.12f;
+constexpr float kFoldbackDotLimit = -0.05f;
+constexpr float kDirectionContinuityDot = -0.10f;
+constexpr float kBridgeResumeTangentDot = 0.5f;
+constexpr float kBridgeHandleFactor = 0.22f;
+constexpr float kBridgeSampleStep = 0.18f;
+constexpr float kBridgeAnchorDot = 0.0f;
+constexpr float kFinalDirectionFloor = -0.12f;
+constexpr float kShortPathLength = 1e-4f;
+constexpr float kOriginEntryTolerance = 0.15f;
+constexpr float kColumnLosMaxDeviation = 0.20f;
+constexpr int kMicroJitterSmoothPasses = 2;
+constexpr int kScaleSmoothRadius = 2;
+constexpr int kLosWindow = 6;
+constexpr float kLosMaxSpan = 2.8f;
+constexpr float kSignificantTurnCos = 0.9063078f;
+constexpr float kClearProbeSpacing = 0.08f;
+
+float DotXZ(const Vec2& a, const Vec2& b) {
+    return a.x * b.x + a.y * b.y;
+}
+
+float LengthXZ(const Vec2& v) {
+    return std::sqrt(DotXZ(v, v));
+}
+
+Vec2 GroundDelta(const Vec3& from, const Vec3& to) {
+    return Vec2{to.x - from.x, to.z - from.z};
+}
+
+float DistanceXZ(const Vec3& a, const Vec3& b) {
+    return LengthXZ(GroundDelta(a, b));
+}
+
+Vec2 NormalizeOr(const Vec2& v, const Vec2& fallback) {
+    const float length = LengthXZ(v);
+    if (!(length > 1e-6f) || !std::isfinite(length)) return fallback;
+    return Vec2{v.x / length, v.y / length};
+}
+
+Vec3 LerpPoint(const Vec3& a, const Vec3& b, float t) {
+    return Vec3{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+}
+
+float SmoothStep(float t) {
+    const float x = std::clamp(t, 0.0f, 1.0f);
+    return x * x * (3.0f - 2.0f * x);
+}
+
+float DistancePointToSegmentXZ(const Vec3& point, const Vec3& a, const Vec3& b) {
+    const Vec2 ab = GroundDelta(a, b);
+    const float lengthSq = DotXZ(ab, ab);
+    if (!(lengthSq > 1e-12f)) return DistanceXZ(point, a);
+    const Vec2 ap = GroundDelta(a, point);
+    const float t = std::clamp(DotXZ(ap, ab) / lengthSq, 0.0f, 1.0f);
+    return DistanceXZ(point, Vec3{a.x + ab.x * t, 0.0f, a.z + ab.y * t});
+}
+
+class ArcPath {
+public:
+    explicit ArcPath(const std::vector<Vec3>& points) : points_(points) {
+        arc_.resize(points_.size(), 0.0f);
+        for (size_t i = 1; i < points_.size(); ++i) {
+            arc_[i] = arc_[i - 1] + DistanceXZ(points_[i - 1], points_[i]);
+        }
+    }
+
+    const std::vector<Vec3>& Points() const { return points_; }
+    size_t Size() const { return points_.size(); }
+    float TotalLength() const { return arc_.empty() ? 0.0f : arc_.back(); }
+    float ArcAt(size_t index) const { return arc_[index]; }
+
+    Vec3 Sample(float distance) const {
+        if (points_.empty()) return Vec3{};
+        if (points_.size() == 1 || !(distance > 0.0f)) return points_.front();
+        const float total = TotalLength();
+        if (distance >= total) return points_.back();
+        const auto upper = std::upper_bound(arc_.begin(), arc_.end(), distance);
+        const size_t high = static_cast<size_t>(upper - arc_.begin());
+        const size_t low = high - 1;
+        const float segmentLength = arc_[high] - arc_[low];
+        if (!(segmentLength > 1e-8f)) return points_[high];
+        return LerpPoint(points_[low], points_[high], (distance - arc_[low]) / segmentLength);
+    }
+
+    Vec2 SmoothTangentAt(float distance) const {
+        if (TotalLength() < kShortPathLength) return Vec2{0.0f, 1.0f};
+        const float begin = std::max(0.0f, distance - kSmoothTangentWindow);
+        const float end = std::min(TotalLength(), distance + kSmoothTangentWindow);
+        const Vec3 a = Sample(begin);
+        const Vec3 b = Sample(end);
+        Vec2 direction = GroundDelta(a, b);
+        if (LengthXZ(direction) > 1e-6f) return NormalizeOr(direction, Vec2{0.0f, 1.0f});
+        const float probe = std::min(0.05f, TotalLength() * 0.25f);
+        direction = GroundDelta(Sample(std::max(0.0f, distance - probe)),
+                                Sample(std::min(TotalLength(), distance + probe)));
+        return NormalizeOr(direction, Vec2{0.0f, 1.0f});
+    }
+
+private:
+    std::vector<Vec3> points_;
+    std::vector<float> arc_;
+};
+
+class RouteSafety {
+public:
+    RouteSafety(const ObstacleQueryFn& isClear, const ClosestClearFn& closestClear,
+                const LineHitsFn& lineHits)
+        : isClear_(&isClear), closestClear_(&closestClear), lineHits_(&lineHits) {}
+
+    bool HasLineHits() const { return lineHits_ && *lineHits_; }
+
+    bool IsPointClear(const Vec3& point) const {
+        return !isClear_ || !*isClear_ || (*isClear_)(Vec2{point.x, point.z});
+    }
+
+    bool HitsLine(const Vec3& a, const Vec3& b) const {
+        if (!HasLineHits()) return false;
+        return (*lineHits_)(Vec2{a.x, a.z}, Vec2{b.x, b.z});
+    }
+
+    bool IsLeaderReachSafe(const Vec3& leader, const Vec3& candidate) const {
+        if (!IsPointClear(candidate)) return false;
+        if (HasLineHits() && (*lineHits_)(Vec2{leader.x, leader.z}, Vec2{candidate.x, candidate.z})) {
+            return false;
+        }
+        return true;
+    }
+
+    bool IsSegmentSafe(const Vec3& a, const Vec3& b) const {
+        const float length = DistanceXZ(a, b);
+        if (!(length > 1e-6f)) return IsPointClear(b);
+        if (HitsLine(a, b)) return false;
+        if (isClear_ && *isClear_) {
+            const int steps = std::max(1, static_cast<int>(std::ceil(length / kClearProbeSpacing)));
+            for (int k = 1; k < steps; ++k) {
+                const Vec3 probe = LerpPoint(a, b, static_cast<float>(k) / static_cast<float>(steps));
+                if (!(*isClear_)(Vec2{probe.x, probe.z})) return false;
+            }
+        }
+        return true;
+    }
+
+    bool TrySnap(const Vec3& requested, const Vec3* segmentStart, Vec3& out) const {
+        if (!closestClear_ || !*closestClear_) return false;
+        Vec2 snapped{};
+        if (!(*closestClear_)(Vec2{requested.x, requested.z}, snapped)) return false;
+        if (!std::isfinite(snapped.x) || !std::isfinite(snapped.y)) return false;
+        const Vec3 candidate{snapped.x, requested.y, snapped.y};
+        if (!IsPointClear(candidate)) return false;
+        if (segmentStart && DistanceXZ(*segmentStart, candidate) > 1e-5f &&
+            HitsLine(*segmentStart, candidate)) {
+            return false;
+        }
+        out = candidate;
+        return true;
+    }
+
+private:
+    const ObstacleQueryFn* isClear_;
+    const ClosestClearFn* closestClear_;
+    const LineHitsFn* lineHits_;
+};
+
+Vec3 OffsetPoint(const Vec3& leader, const Vec2& tangent, const Vec2& offset, float scale) {
+    // Ground plane is (X, Z): forward = tangent, right = (tangent.y, -tangent.x).
+    const float rightX = tangent.y;
+    const float rightZ = -tangent.x;
+    const float lateral = offset.x * scale;
+    const float forward = offset.y * scale;
+    return Vec3{leader.x + rightX * lateral + tangent.x * forward, leader.y,
+                leader.z + rightZ * lateral + tangent.y * forward};
+}
+
+std::vector<float> BuildWorkSpine(const ArcPath& path, const std::vector<float>& forcedArcs) {
+    const float total = path.TotalLength();
+    if (total < kShortPathLength) return {0.0f};
+
+    std::vector<float> marks;
+    marks.reserve(forcedArcs.size() + path.Size() + 2);
+    marks.push_back(0.0f);
+    marks.push_back(total);
+    for (float arc : forcedArcs) {
+        if (std::isfinite(arc)) marks.push_back(std::clamp(arc, 0.0f, total));
+    }
+    // Preserve significant turns using short chord directions, not per-point jitter deltas.
+    for (size_t i = 1; i + 1 < path.Size(); ++i) {
+        const float s = path.ArcAt(i);
+        if (s < 1e-3f || total - s < 1e-3f) continue;
+        const Vec3 before = path.Sample(std::max(0.0f, s - 0.5f));
+        const Vec3 after = path.Sample(std::min(total, s + 0.5f));
+        const Vec2 incoming = GroundDelta(before, path.Points()[i]);
+        const Vec2 outgoing = GroundDelta(path.Points()[i], after);
+        const float incomingLength = LengthXZ(incoming);
+        const float outgoingLength = LengthXZ(outgoing);
+        if (incomingLength < 0.05f || outgoingLength < 0.05f) continue;
+        const float cosTurn = DotXZ(incoming, outgoing) / (incomingLength * outgoingLength);
+        if (cosTurn < kSignificantTurnCos) marks.push_back(s);
+    }
+    std::sort(marks.begin(), marks.end());
+    std::vector<float> uniqueMarks;
+    uniqueMarks.reserve(marks.size());
+    for (float mark : marks) {
+        if (uniqueMarks.empty() || mark - uniqueMarks.back() > 1e-4f) uniqueMarks.push_back(mark);
+    }
+
+    std::vector<float> arcs;
+    arcs.push_back(uniqueMarks.front());
+    for (size_t i = 1; i < uniqueMarks.size(); ++i) {
+        const float begin = uniqueMarks[i - 1];
+        const float end = uniqueMarks[i];
+        const float span = end - begin;
+        if (!(span > 1e-5f)) continue;
+        const int parts = std::max(1, static_cast<int>(std::ceil(span / kSpineStep - 1e-4f)));
+        for (int step = 1; step <= parts; ++step) {
+            const float value = begin + span * static_cast<float>(step) / static_cast<float>(parts);
+            if (value - arcs.back() > 1e-5f) arcs.push_back(value);
+        }
+    }
+    return arcs;
+}
+
+struct SpineTarget {
+    float arc = 0.0f;
+    Vec2 tangent{0.0f, 1.0f};
+    Vec3 point{};
+};
+
+std::vector<SpineTarget> BuildOffsetTargets(const ArcPath& leader, const std::vector<float>& arcs,
+                                            const Vec2& offset, const RouteSafety& safety) {
+    const size_t count = arcs.size();
+    std::vector<SpineTarget> targets(count);
+    if (count == 0) return targets;
+    std::vector<Vec3> leaderPoints(count);
+    std::vector<Vec2> tangents(count);
+    for (size_t i = 0; i < count; ++i) {
+        leaderPoints[i] = leader.Sample(arcs[i]);
+        tangents[i] = leader.SmoothTangentAt(arcs[i]);
+        targets[i].arc = arcs[i];
+        targets[i].tangent = tangents[i];
+    }
+
+    std::vector<float> rawScale(count, 0.0f);
+    const float scaleCandidates[] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f};
+    for (size_t i = 0; i < count; ++i) {
+        for (float scale : scaleCandidates) {
+            const Vec3 candidate = OffsetPoint(leaderPoints[i], tangents[i], offset, scale);
+            if (safety.IsLeaderReachSafe(leaderPoints[i], candidate)) {
+                rawScale[i] = scale;
+                break;
+            }
+        }
+    }
+
+    std::vector<float> minFiltered(count, 0.0f);
+    for (int i = 0; i < static_cast<int>(count); ++i) {
+        float minimum = rawScale[static_cast<size_t>(i)];
+        for (int j = std::max(0, i - kScaleSmoothRadius);
+             j <= std::min(static_cast<int>(count) - 1, i + kScaleSmoothRadius); ++j) {
+            minimum = std::min(minimum, rawScale[static_cast<size_t>(j)]);
+        }
+        minFiltered[static_cast<size_t>(i)] = minimum;
+    }
+    std::vector<float> smoothScale(count, 0.0f);
+    for (int i = 0; i < static_cast<int>(count); ++i) {
+        float sum = 0.0f;
+        int samples = 0;
+        for (int j = std::max(0, i - kScaleSmoothRadius);
+             j <= std::min(static_cast<int>(count) - 1, i + kScaleSmoothRadius); ++j) {
+            sum += minFiltered[static_cast<size_t>(j)];
+            ++samples;
+        }
+        smoothScale[static_cast<size_t>(i)] = samples > 0 ? sum / static_cast<float>(samples) : 0.0f;
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        const Vec3 requested = OffsetPoint(leaderPoints[i], tangents[i], offset, smoothScale[i]);
+        if (safety.IsLeaderReachSafe(leaderPoints[i], requested)) {
+            targets[i].point = requested;
+            continue;
+        }
+        bool resolved = false;
+        for (float scale : {0.5f, 0.25f}) {
+            const Vec3 candidate = OffsetPoint(leaderPoints[i], tangents[i], offset, scale);
+            if (safety.IsLeaderReachSafe(leaderPoints[i], candidate)) {
+                targets[i].point = candidate;
+                resolved = true;
+                break;
+            }
+        }
+        if (!resolved) {
+            Vec3 snapped{};
+            if (safety.TrySnap(requested, &leaderPoints[i], snapped)) {
+                targets[i].point = snapped;
+                resolved = true;
+            }
+        }
+        if (!resolved) targets[i].point = leaderPoints[i];
+    }
+    return targets;
+}
+
+Vec3 ResolveSoftPoint(const Vec3& requested, const Vec3& previous, const RouteSafety& safety) {
+    if (safety.IsPointClear(requested) && safety.IsSegmentSafe(previous, requested)) return requested;
+    Vec3 snapped{};
+    if (safety.TrySnap(requested, &previous, snapped)) return snapped;
+    return previous;
+}
+
+void ApplyOriginBlend(std::vector<SpineTarget>& targets, const Vec3& origin,
+                      const RouteSafety& safety) {
+    if (targets.empty()) return;
+    const float distance = DistanceXZ(origin, targets.front().point);
+    const float blendDist = std::clamp(distance * 1.2f, 0.8f, 2.0f);
+    Vec3 previous = origin;
+    targets.front().point = origin;
+    for (size_t i = 1; i < targets.size(); ++i) {
+        if (targets[i].arc > blendDist + 1e-5f) continue;
+        const float weight = SmoothStep(targets[i].arc / blendDist);
+        const Vec3 requested = LerpPoint(origin, targets[i].point, weight);
+        const Vec3 resolved = ResolveSoftPoint(requested, previous, safety);
+        targets[i].point = resolved;
+        previous = resolved;
+    }
+}
+
+bool AppendBridge(std::vector<SpineTarget>& accepted, std::vector<Vec2>& arrivalDirs,
+                  const SpineTarget& resume, const Vec2& startDir, const Vec2& endDir,
+                  const RouteSafety& safety, Vec2& lastDir) {
+    const Vec3 a = accepted.back().point;
+    const Vec3 b = resume.point;
+    const float length = DistanceXZ(a, b);
+    if (!(length > 1e-5f)) return false;
+    const Vec2 d1 = NormalizeOr(endDir, NormalizeOr(GroundDelta(a, b), Vec2{0.0f, 1.0f}));
+    const Vec2 d0 = NormalizeOr(startDir, d1);
+    const float handle = length * kBridgeHandleFactor;
+    const Vec3 p1{a.x + d0.x * handle, a.y, a.z + d0.y * handle};
+    const Vec3 p2{b.x - d1.x * handle, b.y, b.z - d1.y * handle};
+    const int steps = std::max(2, static_cast<int>(std::ceil(length / kBridgeSampleStep)));
+
+    std::vector<Vec3> samples;
+    samples.reserve(static_cast<size_t>(steps));
+    bool curveSafe = true;
+    Vec3 previous = a;
+    for (int k = 1; k < steps; ++k) {
+        const float t = static_cast<float>(k) / static_cast<float>(steps);
+        const float inverse = 1.0f - t;
+        const float w0 = inverse * inverse * inverse;
+        const float w1 = 3.0f * inverse * inverse * t;
+        const float w2 = 3.0f * inverse * t * t;
+        const float w3 = t * t * t;
+        const Vec3 point{a.x * w0 + p1.x * w1 + p2.x * w2 + b.x * w3,
+                         a.y * w0 + p1.y * w1 + p2.y * w2 + b.y * w3,
+                         a.z * w0 + p1.z * w1 + p2.z * w2 + b.z * w3};
+        if (!safety.IsPointClear(point) || !safety.IsSegmentSafe(previous, point)) {
+            curveSafe = false;
+            break;
+        }
+        samples.push_back(point);
+        previous = point;
+    }
+    if (curveSafe && !safety.IsSegmentSafe(previous, b)) curveSafe = false;
+    if (!curveSafe) {
+        samples.clear();
+        previous = a;
+        for (int k = 1; k < steps; ++k) {
+            const Vec3 point = LerpPoint(a, b, static_cast<float>(k) / static_cast<float>(steps));
+            if (!safety.IsPointClear(point) || !safety.IsSegmentSafe(previous, point)) return false;
+            samples.push_back(point);
+            previous = point;
+        }
+        if (!safety.IsSegmentSafe(previous, b)) return false;
+    }
+    previous = a;
+    for (const Vec3& point : samples) {
+        const Vec2 segmentDirection = NormalizeOr(GroundDelta(previous, point), d1);
+        accepted.push_back(SpineTarget{resume.arc, resume.tangent, point});
+        arrivalDirs.push_back(segmentDirection);
+        previous = point;
+    }
+    lastDir = NormalizeOr(GroundDelta(previous, b), d1);
+    return true;
+}
+
+std::vector<SpineTarget> ClipBackwardCandidates(const std::vector<SpineTarget>& candidates,
+                                                const RouteSafety& safety) {
+    std::vector<SpineTarget> accepted;
+    accepted.reserve(candidates.size());
+    if (candidates.empty()) return accepted;
+    std::vector<Vec2> arrivalDirs;
+    arrivalDirs.reserve(candidates.size());
+    accepted.push_back(candidates.front());
+    arrivalDirs.push_back(NormalizeOr(candidates.front().tangent, Vec2{0.0f, 1.0f}));
+    Vec2 previousDirection{0.0f, 0.0f};
+    bool hasDirection = false;
+    size_t i = 1;
+    while (i < candidates.size()) {
+        const SpineTarget& candidate = candidates[i];
+        ++i;
+        const Vec2 delta = GroundDelta(accepted.back().point, candidate.point);
+        if (DotXZ(delta, candidate.tangent) < kFoldbackDotLimit) continue;
+        if (LengthXZ(delta) < kMinPointSpacing) continue;
+        const Vec2 direction = NormalizeOr(delta, Vec2{0.0f, 0.0f});
+        if (!hasDirection || DotXZ(direction, previousDirection) >= kDirectionContinuityDot) {
+            accepted.push_back(candidate);
+            arrivalDirs.push_back(direction);
+            previousDirection = direction;
+            hasDirection = true;
+            continue;
+        }
+
+        // A cusp may temporarily move sideways against the last accepted heading; bridge to forward progress.
+        size_t resumeIndex = candidates.size();
+        SpineTarget resume;
+        for (size_t j = i; j < candidates.size(); ++j) {
+            const SpineTarget& next = candidates[j];
+            const Vec2 gap = GroundDelta(accepted.back().point, next.point);
+            const float gapLength = LengthXZ(gap);
+            if (gapLength < kMinPointSpacing) continue;
+            if (DotXZ(gap, next.tangent) < kFoldbackDotLimit) continue;
+            const Vec2 nextDirection = NormalizeOr(gap, Vec2{0.0f, 0.0f});
+            const bool continues = DotXZ(nextDirection, previousDirection) >= kDirectionContinuityDot;
+            const bool alignsTangent = DotXZ(nextDirection, next.tangent) >= kBridgeResumeTangentDot;
+            if (continues || alignsTangent) {
+                resumeIndex = j;
+                resume = next;
+                break;
+            }
+        }
+        if (resumeIndex >= candidates.size()) break;
+        size_t anchor = accepted.size();
+        for (size_t back = accepted.size(); back-- > 0;) {
+            const Vec2 chord = NormalizeOr(GroundDelta(accepted[back].point, resume.point),
+                                           previousDirection);
+            const Vec2 outgoing =
+                back > 0 ? arrivalDirs[back] : NormalizeOr(accepted[back].tangent, previousDirection);
+            if (DotXZ(chord, outgoing) >= kBridgeAnchorDot) {
+                anchor = back;
+                break;
+            }
+        }
+        bool bridged = false;
+        Vec2 bridgedDirection{};
+        if (anchor < accepted.size()) {
+            std::vector<SpineTarget> trialAccepted = accepted;
+            std::vector<Vec2> trialDirs = arrivalDirs;
+            trialAccepted.resize(anchor + 1);
+            trialDirs.resize(anchor + 1);
+            const Vec2 startDir = anchor > 0 ? trialDirs[anchor]
+                                             : NormalizeOr(trialAccepted[anchor].tangent, previousDirection);
+            if (AppendBridge(trialAccepted, trialDirs, resume, startDir, resume.tangent, safety,
+                             bridgedDirection)) {
+                trialAccepted.push_back(resume);
+                trialDirs.push_back(bridgedDirection);
+                accepted.swap(trialAccepted);
+                arrivalDirs.swap(trialDirs);
+                bridged = true;
+            }
+        }
+        if (bridged) {
+            previousDirection = bridgedDirection;
+            hasDirection = true;
+        } else {
+            const Vec2 resumeDirection = NormalizeOr(GroundDelta(accepted.back().point, resume.point),
+                                                     previousDirection);
+            if (DotXZ(resumeDirection, previousDirection) < kDirectionContinuityDot) continue;
+            accepted.push_back(resume);
+            arrivalDirs.push_back(resumeDirection);
+            previousDirection = resumeDirection;
+            hasDirection = true;
+        }
+        i = resumeIndex + 1;
+    }
+    return accepted;
+}
+
+void MarkRdpSplits(const std::vector<Vec3>& points, size_t left, size_t right, float epsilon,
+                   const RouteSafety& safety, std::vector<char>& keep) {
+    if (right <= left + 1) return;
+    size_t split = left + 1;
+    float maxDistance = -1.0f;
+    for (size_t i = left + 1; i < right; ++i) {
+        const float distance = DistancePointToSegmentXZ(points[i], points[left], points[right]);
+        if (distance > maxDistance) {
+            maxDistance = distance;
+            split = i;
+        }
+    }
+    if (maxDistance > epsilon) {
+        keep[split] = 1;
+        MarkRdpSplits(points, left, split, epsilon, safety, keep);
+        MarkRdpSplits(points, split, right, epsilon, safety, keep);
+        return;
+    }
+    if (!safety.IsSegmentSafe(points[left], points[right])) {
+        keep[split] = 1;
+        MarkRdpSplits(points, left, split, epsilon, safety, keep);
+        MarkRdpSplits(points, split, right, epsilon, safety, keep);
+    }
+}
+
+std::vector<Vec3> SimplifyRdpSafe(const std::vector<Vec3>& points, float epsilon,
+                                  const RouteSafety& safety) {
+    if (points.size() <= 2) return points;
+    std::vector<char> keep(points.size(), 0);
+    keep.front() = 1;
+    keep.back() = 1;
+    MarkRdpSplits(points, 0, points.size() - 1, epsilon, safety, keep);
+    std::vector<Vec3> simplified;
+    simplified.reserve(points.size());
+    for (size_t i = 0; i < points.size(); ++i) {
+        if (keep[i]) simplified.push_back(points[i]);
+    }
+    return simplified;
+}
+
+float DistanceToLeaderXZ(const Vec3& point, const ArcPath& leader) {
+    if (leader.Size() == 0) return 0.0f;
+    if (leader.Size() == 1) return DistanceXZ(point, leader.Points().front());
+    float best = std::numeric_limits<float>::max();
+    for (size_t i = 1; i < leader.Size(); ++i) {
+        best = std::min(best, DistancePointToSegmentXZ(point, leader.Points()[i - 1],
+                                                       leader.Points()[i]));
+    }
+    return best;
+}
+
+bool ChordWithinLeaderBound(const Vec3& a, const Vec3& b, const ArcPath& leader, float bound) {
+    const float length = DistanceXZ(a, b);
+    const int samples = std::max(1, static_cast<int>(std::ceil(length / 0.18f)));
+    for (int k = 0; k <= samples; ++k) {
+        const Vec3 point = LerpPoint(a, b, static_cast<float>(k) / static_cast<float>(samples));
+        if (DistanceToLeaderXZ(point, leader) > bound + 1e-4f) return false;
+    }
+    return true;
+}
+
+std::vector<Vec3> LosStraighten(const std::vector<Vec3>& points, const ArcPath& leader,
+                                float maxDeviation, const RouteSafety& safety) {
+    if (!safety.HasLineHits() || points.size() < 3) return points;
+    std::vector<Vec3> straightened;
+    straightened.reserve(points.size());
+    size_t i = 0;
+    while (i < points.size()) {
+        straightened.push_back(points[i]);
+        if (i + 1 >= points.size()) break;
+        size_t best = i + 1;
+        const size_t limit = std::min(points.size() - 1, i + static_cast<size_t>(kLosWindow));
+        for (size_t j = limit; j >= i + 2; --j) {
+            if (DistanceXZ(points[i], points[j]) > kLosMaxSpan) continue;
+            if (!safety.IsSegmentSafe(points[i], points[j])) continue;
+            if (!ChordWithinLeaderBound(points[i], points[j], leader, maxDeviation)) continue;
+            best = j;
+            break;
+        }
+        i = best;
+    }
+    return straightened;
+}
+
+std::vector<Vec3> RefineUniformSafe(const std::vector<Vec3>& points, float step,
+                                    const RouteSafety& safety) {
+    std::vector<Vec3> refined;
+    if (points.empty()) return refined;
+    refined.reserve(points.size() * 2);
+    refined.push_back(points.front());
+    for (size_t i = 1; i < points.size(); ++i) {
+        const Vec3& a = points[i - 1];
+        const Vec3& b = points[i];
+        const float length = DistanceXZ(a, b);
+        if (!(length > 1e-6f)) {
+            if (std::fabs(a.y - b.y) > 1e-5f) refined.push_back(b);
+            continue;
+        }
+        const int parts = std::max(1, static_cast<int>(std::ceil(length / step - 1e-4f)));
+        for (int k = 1; k < parts; ++k) {
+            const Vec3 point = LerpPoint(a, b, static_cast<float>(k) / static_cast<float>(parts));
+            if (safety.IsPointClear(point)) refined.push_back(point);
+        }
+        refined.push_back(b);
+    }
+    return refined;
+}
+
+bool FindSafeDetour(const Vec3& a, const Vec3& b, const RouteSafety& safety, float minLeg,
+                    Vec3& out) {
+    const float fractions[] = {0.5f, 0.4f, 0.6f, 0.3f, 0.7f};
+    const float radii[] = {0.04f,  0.08f,  0.12f,  0.16f,  0.20f,  0.26f,  0.32f,
+                           0.40f,  0.50f,  0.62f,  0.76f,  0.92f,  1.10f,  1.30f};
+    constexpr float kTwoPi = 6.2831853f;
+    bool found = false;
+    float bestLength = std::numeric_limits<float>::max();
+    Vec3 best{};
+    for (float fraction : fractions) {
+        const Vec3 base = LerpPoint(a, b, fraction);
+        for (float radius : radii) {
+            for (int direction = 0; direction < 16; ++direction) {
+                const float angle = kTwoPi * static_cast<float>(direction) / 16.0f;
+                const Vec3 candidate{base.x + std::cos(angle) * radius, base.y,
+                                     base.z + std::sin(angle) * radius};
+                if (!safety.IsPointClear(candidate)) continue;
+                const float firstLeg = DistanceXZ(a, candidate);
+                const float secondLeg = DistanceXZ(candidate, b);
+                if (firstLeg < minLeg || secondLeg < minLeg) continue;
+                const float totalLength = firstLeg + secondLeg;
+                if (totalLength >= bestLength) continue;
+                if (!safety.IsSegmentSafe(a, candidate) || !safety.IsSegmentSafe(candidate, b)) {
+                    continue;
+                }
+                found = true;
+                bestLength = totalLength;
+                best = candidate;
+            }
+        }
+    }
+    if (found) out = best;
+    return found;
+}
+
+std::vector<Vec3> EnsurePathSegmentsSafe(const std::vector<Vec3>& points,
+                                         const RouteSafety& safety) {
+    if (points.size() < 2) return points;
+    std::vector<Vec3> result;
+    result.reserve(points.size() + 4);
+    result.push_back(points.front());
+    for (size_t i = 1; i < points.size(); ++i) {
+        const Vec3& a = points[i - 1];
+        const Vec3& b = points[i];
+        if (!(DistanceXZ(a, b) > 1e-6f) || safety.IsSegmentSafe(a, b)) {
+            result.push_back(b);
+            continue;
+        }
+        Vec3 detour{};
+        bool found = false;
+        if (safety.TrySnap(LerpPoint(a, b, 0.5f), nullptr, detour) &&
+            DistanceXZ(a, detour) >= 0.08f && DistanceXZ(detour, b) >= 0.08f &&
+            safety.IsSegmentSafe(a, detour) && safety.IsSegmentSafe(detour, b)) {
+            found = true;
+        } else {
+            found = FindSafeDetour(a, b, safety, kMinPointSpacing, detour) ||
+                    FindSafeDetour(a, b, safety, 0.04f, detour);
+        }
+        if (found) result.push_back(detour);
+        result.push_back(b);
+    }
+    return result;
+}
+
+std::vector<Vec3> RemoveFinalFoldbacks(std::vector<Vec3> points, const RouteSafety& safety) {
+    if (points.size() < 3) return points;
+    bool changed = true;
+    while (changed && points.size() >= 3) {
+        changed = false;
+        for (size_t i = 1; i + 1 < points.size(); ++i) {
+            const Vec2 incoming = GroundDelta(points[i - 1], points[i]);
+            const Vec2 outgoing = GroundDelta(points[i], points[i + 1]);
+            const float incomingLength = LengthXZ(incoming);
+            const float outgoingLength = LengthXZ(outgoing);
+            if (incomingLength <= 1e-6f && i > 1) {
+                points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
+                changed = true;
+                break;
+            }
+            if (outgoingLength <= 1e-6f && i + 2 < points.size()) {
+                points.erase(points.begin() + static_cast<std::ptrdiff_t>(i + 1));
+                changed = true;
+                break;
+            }
+            if (incomingLength <= 1e-6f || outgoingLength <= 1e-6f) continue;
+            const float dot = DotXZ(incoming, outgoing) / (incomingLength * outgoingLength);
+            if (dot >= kFinalDirectionFloor) continue;
+            if (safety.IsSegmentSafe(points[i - 1], points[i + 1])) {
+                points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
+                changed = true;
+                break;
+            }
+            if (i > 1 && safety.IsSegmentSafe(points[i - 2], points[i])) {
+                points.erase(points.begin() + static_cast<std::ptrdiff_t>(i - 1));
+                changed = true;
+                break;
+            }
+            if (i + 2 < points.size() && safety.IsSegmentSafe(points[i], points[i + 2])) {
+                points.erase(points.begin() + static_cast<std::ptrdiff_t>(i + 1));
+                changed = true;
+                break;
+            }
+        }
+    }
+    return points;
+}
+
+std::vector<Vec3> FinishSmoothPath(std::vector<Vec3> points, const ArcPath& leader,
+                                   float maxDeviation, const RouteSafety& safety) {
+    points = EnsurePathSegmentsSafe(points, safety);
+    if (points.size() >= 3) {
+        std::vector<Vec3> current = std::move(points);
+        for (int pass = 0; pass < kMicroJitterSmoothPasses; ++pass) {
+            std::vector<Vec3> next = current;
+            for (size_t i = 1; i + 1 < current.size(); ++i) {
+                const Vec3& a = current[i - 1];
+                const Vec3& b = current[i];
+                const Vec3& c = current[i + 1];
+                const Vec3 smoothed{(a.x + 2.0f * b.x + c.x) * 0.25f,
+                                    (a.y + 2.0f * b.y + c.y) * 0.25f,
+                                    (a.z + 2.0f * b.z + c.z) * 0.25f};
+                if (safety.IsPointClear(smoothed)) next[i] = smoothed;
+            }
+            bool safe = true;
+            for (size_t i = 1; i < next.size(); ++i) {
+                if (!safety.IsSegmentSafe(next[i - 1], next[i])) {
+                    safe = false;
+                    break;
+                }
+            }
+            if (!safe) break;
+            current.swap(next);
+        }
+        points = std::move(current);
+    }
+    points = SimplifyRdpSafe(points, kRdpEpsilon, safety);
+    points = LosStraighten(points, leader, maxDeviation, safety);
+    points = RefineUniformSafe(points, kSpineStep, safety);
+    points = EnsurePathSegmentsSafe(points, safety);
+    return RemoveFinalFoldbacks(std::move(points), safety);
+}
+
+std::vector<Vec3> GenerateOffsetRoute(const ArcPath& leader, const std::vector<float>& arcs,
+                                      const Vec2& offset, const Vec3* origin, float maxDeviation,
+                                      const RouteSafety& safety) {
+    if (arcs.empty()) return {};
+    std::vector<SpineTarget> targets = BuildOffsetTargets(leader, arcs, offset, safety);
+    if (origin) ApplyOriginBlend(targets, *origin, safety);
+    const std::vector<SpineTarget> accepted = ClipBackwardCandidates(targets, safety);
+    std::vector<Vec3> points;
+    points.reserve(accepted.size());
+    for (const SpineTarget& target : accepted) points.push_back(target.point);
+    return FinishSmoothPath(std::move(points), leader, maxDeviation, safety);
+}
+
+std::vector<Vec3> BuildArcTrail(const ArcPath& leader, float fromArc, float toArc) {
+    std::vector<Vec3> trail;
+    if (leader.Size() == 0) return trail;
+    if (!(toArc > fromArc + 1e-5f)) {
+        trail.push_back(leader.Sample(fromArc));
+        return trail;
+    }
+    trail.push_back(leader.Sample(fromArc));
+    for (size_t i = 1; i < leader.Size(); ++i) {
+        const float arc = leader.ArcAt(i);
+        if (arc > fromArc + 1e-5f && arc < toArc - 1e-5f) trail.push_back(leader.Points()[i]);
+    }
+    trail.push_back(leader.Sample(toArc));
+    return trail;
+}
+
+float FindColumnEntryArc(const ArcPath& leader, const Vec3& origin, float trailDist, float endArc,
+                         const RouteSafety& safety) {
+    const float total = leader.TotalLength();
+    const float searchMax = std::min({total, trailDist + 2.5f, endArc});
+    if (!(searchMax > 0.0f)) return 0.0f;
+
+    std::vector<float> candidates;
+    candidates.push_back(0.0f);
+    candidates.push_back(searchMax);
+    for (float arc = 0.1f; arc < searchMax; arc += 0.1f) candidates.push_back(arc);
+    for (size_t i = 0; i < leader.Size(); ++i) {
+        const float arc = leader.ArcAt(i);
+        if (arc >= 0.0f && arc <= searchMax) candidates.push_back(arc);
+    }
+    for (size_t i = 1; i < leader.Size(); ++i) {
+        const Vec3& a = leader.Points()[i - 1];
+        const Vec3& b = leader.Points()[i];
+        const float segmentLength = leader.ArcAt(i) - leader.ArcAt(i - 1);
+        if (!(segmentLength > 1e-6f)) continue;
+        const Vec2 ab = GroundDelta(a, b);
+        const Vec2 ao = GroundDelta(a, origin);
+        const float t = std::clamp(DotXZ(ao, ab) / (segmentLength * segmentLength), 0.0f, 1.0f);
+        const float arc = leader.ArcAt(i - 1) + t * segmentLength;
+        if (arc >= 0.0f && arc <= searchMax) candidates.push_back(arc);
+    }
+    std::sort(candidates.begin(), candidates.end());
+    std::vector<float> uniqueCandidates;
+    uniqueCandidates.reserve(candidates.size());
+    for (float arc : candidates) {
+        if (uniqueCandidates.empty() || arc - uniqueCandidates.back() > 1e-4f) {
+            uniqueCandidates.push_back(arc);
+        }
+    }
+
+    bool foundForward = false;
+    bool foundAny = false;
+    float bestForwardDistance = std::numeric_limits<float>::max();
+    float bestAnyDistance = std::numeric_limits<float>::max();
+    float bestForwardArc = 0.0f;
+    float bestAnyArc = 0.0f;
+    for (float arc : uniqueCandidates) {
+        const Vec3 point = leader.Sample(arc);
+        if (!safety.IsPointClear(point)) continue;
+        const Vec2 delta = GroundDelta(origin, point);
+        const float distance = LengthXZ(delta);
+        if (safety.HasLineHits() && distance > 1e-4f && safety.HitsLine(origin, point)) continue;
+        if (distance < bestAnyDistance - 1e-6f) {
+            bestAnyDistance = distance;
+            bestAnyArc = arc;
+            foundAny = true;
+        }
+        const Vec2 tangent = leader.SmoothTangentAt(arc);
+        if (DotXZ(delta, tangent) >= kFoldbackDotLimit && distance < bestForwardDistance - 1e-6f) {
+            bestForwardDistance = distance;
+            bestForwardArc = arc;
+            foundForward = true;
+        }
+    }
+    if (foundForward) return bestForwardArc;
+    if (foundAny) return bestAnyArc;
+    return 0.0f;
+}
+
+std::vector<Vec3> GenerateShortColumnApproach(const ArcPath& leader, const Vec3& origin,
+                                              float trailDist, const RouteSafety& safety) {
+    const Vec3 target = leader.Points().back();
+    const float distance = DistanceXZ(origin, target);
+    if (!(distance > trailDist + 1e-3f)) return {origin};
+    const Vec2 direction = NormalizeOr(GroundDelta(origin, target), Vec2{0.0f, 1.0f});
+    const float travel = distance - trailDist;
+    const Vec3 stop{origin.x + direction.x * travel,
+                    origin.y + (target.y - origin.y) * (travel / distance),
+                    origin.z + direction.y * travel};
+    const int parts = std::max(1, static_cast<int>(std::ceil(travel / kOriginBlendStep - 1e-4f)));
+    std::vector<Vec3> route;
+    route.push_back(origin);
+    Vec3 previous = origin;
+    for (int k = 1; k <= parts; ++k) {
+        const Vec3 requested = LerpPoint(origin, stop, static_cast<float>(k) / static_cast<float>(parts));
+        Vec3 resolved = ResolveSoftPoint(requested, previous, safety);
+        if (DotXZ(GroundDelta(previous, resolved), direction) < -1e-3f) continue;
+        if (DistanceXZ(previous, resolved) < 1e-5f) continue;
+        route.push_back(resolved);
+        previous = resolved;
+    }
+    return route;
+}
+
+std::vector<Vec3> GenerateColumnMember(const ArcPath& leader, const SquadGroup& squad, size_t slot,
+                                       const Vec3* origin, const RouteSafety& safety) {
+    const float trailDist = static_cast<float>(slot) * NormalizeSpacing(squad.spacing);
+    const float total = leader.TotalLength();
+    if (origin) {
+        if (total <= trailDist + kShortPathLength) {
+            return GenerateShortColumnApproach(leader, *origin, trailDist, safety);
+        }
+        const float endArc = total - trailDist;
+        const float entryArc = FindColumnEntryArc(leader, *origin, trailDist, endArc, safety);
+        const Vec3 entry = leader.Sample(entryArc);
+        const float entryDistance = DistanceXZ(*origin, entry);
+        std::vector<Vec3> route;
+        if (entryDistance > kOriginEntryTolerance) {
+            const int parts = std::max(
+                1, static_cast<int>(std::ceil(entryDistance / kOriginBlendStep - 1e-4f)));
+            Vec3 previous = *origin;
+            route.push_back(previous);
+            for (int k = 1; k <= parts; ++k) {
+                const Vec3 requested =
+                    LerpPoint(*origin, entry, static_cast<float>(k) / static_cast<float>(parts));
+                const Vec3 resolved = ResolveSoftPoint(requested, previous, safety);
+                if (DistanceXZ(previous, resolved) > 1e-5f || std::fabs(previous.y - resolved.y) > 1e-5f) {
+                    route.push_back(resolved);
+                    previous = resolved;
+                }
+            }
+            const std::vector<Vec3> follow = BuildArcTrail(leader, entryArc, endArc);
+            for (const Vec3& point : follow) {
+                if (!route.empty() && DistanceXZ(route.back(), point) <= 1e-5f &&
+                    std::fabs(route.back().y - point.y) <= 1e-5f) {
+                    continue;
+                }
+                route.push_back(point);
+            }
+        } else {
+            route = BuildArcTrail(leader, entryArc, endArc);
+        }
+        return FinishSmoothPath(std::move(route), leader, kColumnLosMaxDeviation, safety);
+    }
+
+    if (leader.Size() == 1) {
+        const std::vector<SpineTarget> targets =
+            BuildOffsetTargets(leader, {0.0f}, Vec2{0.0f, -trailDist}, safety);
+        return {targets.front().point};
+    }
+    const float endArc = std::max(0.0f, total - trailDist);
+    return FinishSmoothPath(BuildArcTrail(leader, 0.0f, endArc), leader, kColumnLosMaxDeviation,
+                            safety);
+}
+
+bool HasSplitInterior(const SquadGroup& squad, size_t leaderCount) {
+    for (size_t i = 0; i < leaderCount; ++i) {
+        if (IsInsideSplit(squad, i)) return true;
+    }
+    return false;
+}
+
+std::vector<float> CollectSplitAnchorArcs(const SquadGroup& squad, const ArcPath& leader) {
+    std::vector<float> arcs;
+    for (const auto& segment : squad.splits) {
+        if (segment.splitWpIndex >= 0 &&
+            static_cast<size_t>(segment.splitWpIndex) < leader.Size()) {
+            arcs.push_back(leader.ArcAt(static_cast<size_t>(segment.splitWpIndex)));
+        }
+        if (segment.mergeWpIndex >= 0 &&
+            static_cast<size_t>(segment.mergeWpIndex) < leader.Size()) {
+            arcs.push_back(leader.ArcAt(static_cast<size_t>(segment.mergeWpIndex)));
+        }
+    }
+    return arcs;
+}
+
+std::vector<Vec3> GenerateSplitOffsetMember(const ArcPath& leader, const SquadGroup& squad,
+                                            const Vec2& offset, const Vec3* origin,
+                                            const std::vector<Vec3>* existingPath, float maxDeviation,
+                                            const RouteSafety& safety) {
+    std::vector<Vec3> points;
+    const size_t count = leader.Size();
+    size_t i = 0;
+    while (i < count) {
+        if (IsInsideSplit(squad, i)) {
+            points.push_back(existingPath && i < existingPath->size() ? (*existingPath)[i]
+                                                                       : leader.Points()[i]);
+            ++i;
+            continue;
+        }
+        size_t end = i;
+        while (end < count && !IsInsideSplit(squad, end)) ++end;
+        std::vector<float> gapArcs;
+        gapArcs.reserve(end - i);
+        for (size_t k = i; k < end; ++k) gapArcs.push_back(leader.ArcAt(k));
+        const Vec3* gapOrigin = (origin && i == 0) ? origin : nullptr;
+        const std::vector<Vec3> gap =
+            GenerateOffsetRoute(leader, gapArcs, offset, gapOrigin, maxDeviation, safety);
+        points.insert(points.end(), gap.begin(), gap.end());
+        i = end;
+    }
+    return points;
+}
+
+} // namespace
+
 std::vector<MemberGeneratedPath> GenerateFormationPaths(
     const SquadGroup& squad,
     const std::vector<Vec3>& leaderPath,
     const ObstacleQueryFn& isClearFn,
     const ClosestClearFn& closestClearFn,
-    const std::unordered_map<uint32_t, std::vector<Vec3>>* existingMemberPaths) {
+    const std::unordered_map<uint32_t, std::vector<Vec3>>* existingMemberPaths,
+    const std::unordered_map<uint32_t, Vec3>* memberOrigins,
+    const LineHitsFn& lineHitsFn) {
     std::vector<MemberGeneratedPath> generated;
     generated.reserve(squad.memberIds.size());
     if (squad.memberIds.empty()) return generated;
+
+    const ArcPath leader(leaderPath);
+    const RouteSafety safety(isClearFn, closestClearFn, lineHitsFn);
+    const bool hasSplitInterior = HasSplitInterior(squad, leaderPath.size());
+    const std::vector<float> workSpine =
+        leaderPath.empty() ? std::vector<float>{}
+                           : BuildWorkSpine(leader, CollectSplitAnchorArcs(squad, leader));
 
     for (size_t slot = 0; slot < squad.memberIds.size(); ++slot) {
         MemberGeneratedPath member;
@@ -614,63 +1554,30 @@ std::vector<MemberGeneratedPath> GenerateFormationPaths(
             continue;
         }
 
-        const Vec2 offset = ComputeFormationLocalOffset(squad.formation, slot, squad.memberIds.size(),
-                                                        squad.spacing);
+        const Vec3* origin = nullptr;
+        if (memberOrigins) {
+            const auto found = memberOrigins->find(member.trooperId);
+            if (found != memberOrigins->end()) origin = &found->second;
+        }
         const std::vector<Vec3>* existingPath = nullptr;
         if (existingMemberPaths) {
             const auto existing = existingMemberPaths->find(member.trooperId);
             if (existing != existingMemberPaths->end()) existingPath = &existing->second;
         }
-        member.points.reserve(leaderPath.size());
-        for (size_t i = 0; i < leaderPath.size(); ++i) {
-            const Vec3& leader = leaderPath[i];
-            // Inside splits keep independent member waypoints; boundaries keep formation slots.
-            if (IsInsideSplit(squad, i)) {
-                if (existingPath && i < existingPath->size()) {
-                    member.points.push_back((*existingPath)[i]);
-                } else {
-                    member.points.push_back(leader);
-                }
-                continue;
-            }
 
-            const Vec2 tangent = ComputeTravelTangent(leaderPath, i);
-            // Ground plane is (X, Z): tangent = (tx, tz), right = (tz, -tx)
-            const float rightX = tangent.y;
-            const float rightZ = -tangent.x;
-            const float px = leader.x + rightX * offset.x + tangent.x * offset.y;
-            const float pz = leader.z + rightZ * offset.x + tangent.y * offset.y;
-            float resolvedX = px;
-            float resolvedZ = pz;
-
-            if (isClearFn && !isClearFn(Vec2{px, pz})) {
-                bool resolved = false;
-                for (float factor : {0.5f, 0.25f}) {
-                    const float sx = leader.x + (px - leader.x) * factor;
-                    const float sz = leader.z + (pz - leader.z) * factor;
-                    if (isClearFn(Vec2{sx, sz})) {
-                        resolvedX = sx;
-                        resolvedZ = sz;
-                        resolved = true;
-                        break;
-                    }
-                }
-                if (!resolved && closestClearFn) {
-                    Vec2 snapped{};
-                    if (closestClearFn(Vec2{px, pz}, snapped) &&
-                        std::isfinite(snapped.x) && std::isfinite(snapped.y) &&
-                        isClearFn(snapped)) {
-                        resolvedX = snapped.x;
-                        resolvedZ = snapped.y;
-                        resolved = true;
-                    }
-                }
-                if (!resolved) {
-                    resolvedX = leader.x;
-                    resolvedZ = leader.z;
-                }
+        if (squad.formation == FormationType::Column && !hasSplitInterior) {
+            member.points = GenerateColumnMember(leader, squad, slot, origin, safety);
+        } else {
+            const Vec2 offset = ComputeFormationLocalOffset(squad.formation, slot,
+                                                            squad.memberIds.size(), squad.spacing);
+            const float maxDeviation = LengthXZ(offset) + 0.75f;
+            if (hasSplitInterior) {
+                member.points = GenerateSplitOffsetMember(leader, squad, offset, origin, existingPath,
+                                                          maxDeviation, safety);
+            } else {
+                member.points =
+                    GenerateOffsetRoute(leader, workSpine, offset, origin, maxDeviation, safety);
             }
-            member.points.push_back(Vec3{resolvedX, leader.y, resolvedZ});
         }
         generated.push_back(std::move(member));
     }

@@ -25,7 +25,7 @@ DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION,
                       "Tactical Planning Suite",
                       "1.0.0",
                       "TacticalOps",
-                      "",
+                      "https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066",
                       116);
 
 namespace {

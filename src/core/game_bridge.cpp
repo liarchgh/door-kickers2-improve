@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -393,6 +394,9 @@ bool SubmitTrooperPlanWithActions(uint32_t trooperId, const std::vector<Vec3>& p
     }
     const int numActions = static_cast<int>(ownedActions.size());
     const RawActionWP* actionsPtr = ownedActions.empty() ? nullptr : ownedActions.data();
+    if (numActions > 0) {
+        MarkServerActionRebuildExempt(trooperId, 450);
+    }
     sym::Human_Client_NotifyServerOfPathModification(h, wps, 0, numPoints, numActions, actionsPtr, false);
     return true;
 }
@@ -512,11 +516,15 @@ bool FindPendingServerActionAtWaypoint(uint32_t trooperId, int32_t wpIndex, cons
             const bool isRealAction = raw.type > 0 && raw.type != 4 && raw.type != 5 &&
                                       raw.type != 6 && raw.type != 19 && raw.type != 50 && raw.type != 51;
             if (!triggered && raw.ownerId == trooperId && isRealAction) {
-                bool sameIdx = (wpIndex >= 0 && raw.wpIndex == wpIndex);
-                float dx = raw.origin.x - origin.x;
-                float dz = raw.origin.z - origin.z;
-                bool nearPos = (dx * dx + dz * dz) <= (0.45f * 0.45f);
-                if (sameIdx || nearPos) {
+                bool sameNode = false;
+                if (wpIndex >= 0 && raw.wpIndex >= 0) {
+                    sameNode = (raw.wpIndex == wpIndex);
+                } else {
+                    float dx = raw.origin.x - origin.x;
+                    float dz = raw.origin.z - origin.z;
+                    sameNode = (dx * dx + dz * dz) <= (0.25f * 0.25f);
+                }
+                if (sameNode) {
                     outExistingWpIdx = raw.wpIndex;
                     outExistingAnchor = raw.origin;
                     return true;
@@ -529,7 +537,9 @@ bool FindPendingServerActionAtWaypoint(uint32_t trooperId, int32_t wpIndex, cons
 }
 
 namespace {
-bool g_iconCacheBuilt = false;
+using BridgeClock = std::chrono::steady_clock;
+std::unordered_map<uint32_t, BridgeClock::time_point> g_rebuildExemptUntil;
+int32_t g_lastScannedTextureCount = -1;
 std::unordered_map<int32_t, GameIconInfo> g_actionIconCache;
 
 bool LookupTextureHandle(uint32_t texHandle, GameIconInfo& out) {
@@ -569,6 +579,7 @@ std::string ToLowerAscii(const std::string& s) {
     std::string r = s;
     for (char& c : r) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        else if (c == '\\') c = '/';
     }
     return r;
 }
@@ -583,12 +594,13 @@ const char* ActionIconFilePattern(int32_t actionType) {
         case 10: return "waypoints/go_silent";
         case 11: return "waypoints/always_wait";
         case 12: return "waypoints/speed_sync";
+        case 13:
+        case 14: return "waypoints/jump";
         case 20: return "waypoints/door_kick";
         case 21: return "waypoints/door_open";
         case 22: return "waypoints/door_close";
         case 23: return "waypoints/flash";
         case 24: return "waypoints/breach";
-        case 25: return "waypoints/jump";
         case 26: return "waypoints/spycam";
         case 27: return "waypoints/crowbar";
         case 29: return "waypoints/hammer";
@@ -601,7 +613,6 @@ const char* ActionIconFilePattern(int32_t actionType) {
 }
 
 void EnsureActionIconCacheBuilt() {
-    if (g_iconCacheBuilt) return;
     if (!sym::g_textureManager.Resolved() || !*sym::g_textureManager ||
         !sym::TextureManagerImpl_m_pTextures.Resolved() || !sym::TextureManagerImpl_m_numTextures.Resolved() ||
         !sym::Texture_fileName.Resolved() || !sym::Texture_size.Resolved()) {
@@ -612,12 +623,14 @@ void EnsureActionIconCacheBuilt() {
     int32_t num = sym::TextureManagerImpl_m_numTextures(tm);
     size_t stride = static_cast<size_t>(sym::Texture_size.Get());
     if (!arr || num <= 0 || stride == 0) return;
+    if (num == g_lastScannedTextureCount) return;
+    g_lastScannedTextureCount = num;
 
     int32_t safeNum = std::min<int32_t>(num, 16384);
     int fnOff = sym::Texture_fileName.Offset();
 
-    // Scan loaded textures once to map action waypoint path/normal icons
-    static const int32_t kKnownTypes[] = {1, 2, 3, 8, 9, 10, 11, 12, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 33, 35, 39};
+    // Scan loaded textures once per texture-count change to map action waypoint path/normal icons
+    static const int32_t kKnownTypes[] = {1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 26, 27, 29, 30, 33, 35, 39};
     for (int32_t idx = 1; idx < safeNum; ++idx) {
         uint8_t* texPtr = arr + static_cast<size_t>(idx) * stride;
         const char* fn = reinterpret_cast<const char*>(texPtr + fnOff);
@@ -642,13 +655,32 @@ void EnsureActionIconCacheBuilt() {
             }
         }
     }
-    g_iconCacheBuilt = !g_actionIconCache.empty();
 }
 } // namespace
 
+void MarkServerActionRebuildExempt(uint32_t trooperId, int32_t durationMs) {
+    if (trooperId == 0 || durationMs <= 0) return;
+    g_rebuildExemptUntil[trooperId] = BridgeClock::now() + std::chrono::milliseconds(durationMs);
+}
+
+bool IsServerActionRebuildExempt(uint32_t trooperId) {
+    auto it = g_rebuildExemptUntil.find(trooperId);
+    if (it == g_rebuildExemptUntil.end()) return false;
+    if (BridgeClock::now() <= it->second) return true;
+    g_rebuildExemptUntil.erase(it);
+    return false;
+}
+
+bool IsTrooperLocalControlled(uint32_t trooperId) {
+    void* h = FindClientTrooperPtr(trooperId);
+    if (!h) return false;
+    return sym::Human_Client_Net_CanLocalClientControl(h);
+}
+
 void ResetIconCache() {
-    g_iconCacheBuilt = false;
+    g_lastScannedTextureCount = -1;
     g_actionIconCache.clear();
+    g_rebuildExemptUntil.clear();
 }
 
 GameIconInfo GetActionIcon(int32_t actionType) {

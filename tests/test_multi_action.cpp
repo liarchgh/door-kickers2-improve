@@ -739,7 +739,7 @@ void TestShouldHoldConditions() {
     tps::multi_action::AppendAction(1, 0, anchor, MakeAction(1));
     CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, anchor));
     CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.2f, 4.0f, 6.2f}));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.0f, 4.0f, 6.36f}));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.0f, 4.0f, 6.56f}));
     CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.0f, 104.0f, 6.0f}));
     CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.25f, 4.0f, 6.0f}, 0.25f));
     CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.26f, 4.0f, 6.0f}, 0.25f));
@@ -1530,7 +1530,7 @@ void TestNativeFirstCompletionAdvancesAndReleases() {
     // Follow-ups now hold at the anchor, but items[0] is already mounted and must not be consumed again.
     CHECK(ma::ShouldHoldTrooperAtWaypoint(500, 3, anchor));
     CHECK(ma::ShouldHoldTrooperAtWaypoint(500, 3, Vec3{anchor.x + 0.2f, anchor.y, anchor.z - 0.2f}));
-    CHECK(!ma::ShouldHoldTrooperAtWaypoint(500, 3, Vec3{anchor.x + 0.5f, anchor.y, anchor.z}));
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(500, 3, Vec3{anchor.x + 0.6f, anchor.y, anchor.z}));
     const RawActionWP probeSentinel = MakeRawSentinel(778);
     RawActionWP probe = probeSentinel;
     CHECK(!ma::TryConsumePendingMount(500, 3, anchor, probe));

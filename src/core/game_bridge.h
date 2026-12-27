@@ -54,6 +54,10 @@ bool IsServerActionAlive(void* awpPtr);
 // Checks if a pending (untriggered) native ActionWP_Server already exists on this trooper at/near wpIndex.
 bool FindPendingServerActionAtWaypoint(uint32_t trooperId, int32_t wpIndex, const Vec3& origin,
                                        int32_t& outExistingWpIdx, Vec3& outExistingAnchor);
+// Short server-side exemption window for async action reconstruction after Undo/Redo/PlanRecall
+void MarkServerActionRebuildExempt(uint32_t trooperId, int32_t durationMs = 400);
+bool IsServerActionRebuildExempt(uint32_t trooperId);
+bool IsTrooperLocalControlled(uint32_t trooperId);
 
 // Native game icon texture lookup (OpenGL ImTextureID + atlas UVs from TextureManagerImpl)
 void ResetIconCache();

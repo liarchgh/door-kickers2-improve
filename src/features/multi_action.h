@@ -27,8 +27,9 @@ void ReplaceAllQueues(const std::vector<WaypointActionQueue>& queues);
 
 // Execution engine (authoritative on host / singleplayer)
 // Only holds trooper once trooper has physically arrived at anchorPos (within arrivalRadiusM).
+// Keep hold radius >= mount radius (0.45m) so trooper stops before advancing past the waypoint.
 bool ShouldHoldTrooperAtWaypoint(uint32_t trooperId, int32_t currentWpIndex,
-                                 const Vec3& trooperOrigin, float arrivalRadiusM = 0.35f);
+                                 const Vec3& trooperOrigin, float arrivalRadiusM = 0.55f);
 
 // Returns true once per active item when the trooper reaches anchorPos and the current item
 // has not yet been mounted into the game's ActionWP_Server.

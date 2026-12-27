@@ -302,6 +302,8 @@ void WriteWaypointActionQueue(JsonWriter& w, const WaypointActionQueue& q) {
     w.Int(q.activeIndex);
     w.Key("completed");
     w.Bool(q.completed);
+    w.Key("hasNativeFirst");
+    w.Bool(q.hasNativeFirst);
     w.Key("items");
     w.BeginArray();
     for (const auto& item : q.items) WriteQueuedAction(w, item);
@@ -890,6 +892,11 @@ bool ReadWaypointActionQueue(const JsonValue* v, WaypointActionQueue& out) {
     if (!ReadVec3(r.Take("anchorPos"), q.anchorPos)) return false;
     if (!ReadInteger(r.Take("activeIndex"), q.activeIndex)) return false;
     if (!ReadBool(r.Take("completed"), q.completed)) return false;
+    if (const JsonValue* hnf = r.Take("hasNativeFirst")) {
+        if (!ReadBool(hnf, q.hasNativeFirst)) return false;
+    } else {
+        q.hasNativeFirst = false;
+    }
     if (!ReadArrayOf(r.Take("items"), q.items, ReadQueuedAction)) return false;
     if (!r.Done()) return false;
     out = std::move(q);

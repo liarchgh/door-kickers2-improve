@@ -86,6 +86,7 @@ bool SameQueuedAction(const QueuedAction& a, const QueuedAction& b) {
 bool SameQueue(const WaypointActionQueue& a, const WaypointActionQueue& b) {
     return a.trooperId == b.trooperId && a.wpIndex == b.wpIndex && SameVec3(a.anchorPos, b.anchorPos) &&
            a.activeIndex == b.activeIndex && a.completed == b.completed &&
+           a.hasNativeFirst == b.hasNativeFirst &&
            SameList(a.items, b.items, SameQueuedAction);
 }
 
@@ -249,6 +250,7 @@ StagedPlan BuildRichPlan() {
     q1.anchorPos = Vec3{1.5f, -2.25f, 0.75f};
     q1.activeIndex = 1;
     q1.completed = false;
+    q1.hasNativeFirst = true;
     q1.items = {MakeQueuedActionA(), MakeQueuedActionB()};
     plan.multiActions.push_back(q1);
 
@@ -613,6 +615,17 @@ void TestSerializeRoundTrip() {
     StagedPlan oddOut;
     CHECK(ps::DeserializePlan(oddJson, oddOut));
     CHECK(oddOut.troopers[0].waypoints[0].x == 0.0f);
+
+    // Backwards compatibility: v1.0 JSON without hasNativeFirst defaults to false.
+    StagedPlan legacy = BuildRichPlan();
+    legacy.multiActions[0].hasNativeFirst = true;
+    std::string legacyJson = ps::SerializePlan(legacy);
+    CHECK(ReplaceFirst(legacyJson, "\"hasNativeFirst\": true,\n", ""));
+    StagedPlan legacyOut;
+    CHECK(ps::DeserializePlan(legacyJson, legacyOut));
+    CHECK(legacyOut.multiActions.size() == 2u);
+    CHECK(legacyOut.multiActions[0].hasNativeFirst == false);
+    CHECK(legacyOut.multiActions[1].hasNativeFirst == false);
 }
 
 void TestUnicodeEscapesAndBom() {

@@ -10,7 +10,7 @@ namespace tps::ui {
 struct UiCallbacks {
     std::function<void(const std::string& reason)> onBeforePlanMutate;
     std::function<void(const std::string& reason)> onAfterPlanMutate;
-    std::function<bool(uint32_t squadId, const std::vector<TrooperSnapshot>& troopers)> onRegenerateSquadPaths;
+    std::function<bool(uint32_t squadId, const std::vector<TrooperSnapshot>& troopers, bool manageUndo)> onRegenerateSquadPaths;
     std::function<bool()> onRequestUndo;
     std::function<bool()> onRequestRedo;
     std::function<void()> onSaveConfig;

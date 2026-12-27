@@ -1144,6 +1144,7 @@ struct UiRuntime {
     Clock::time_point spacingRegenLastAt{};
     Clock::time_point spacingRegenLastEdit{};
     bool spacingRegenPending = false;
+    bool spacingUndoOpen = false;
 
     // Sync points
     SyncPointMode syncCreateMode = SyncPointMode::WaitForTarget;
@@ -1717,7 +1718,19 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers, float wi
                 action.goCode = kGoCodeA;
             }
             const Vec3 anchor = trooper->pathPoints[static_cast<size_t>(g_ui.selectedWpIndex)];
+            bool hasNativeAtWp = false;
+            for (const auto& a : trooper->actions) {
+                const bool realAct = a.type > 0 && a.type != 4 && a.type != 5 &&
+                                     a.type != 6 && a.type != 19 && a.type != 50 && a.type != 51;
+                if (realAct && a.wpIndex == g_ui.selectedWpIndex) {
+                    hasNativeAtWp = true;
+                    break;
+                }
+            }
             uint32_t queueItemId = MutatePlan("ui_multi_action_add", [&]() -> uint32_t {
+                if (hasNativeAtWp) {
+                    return multi_action::AppendFollowUpAfterNative(trooper->entityId, g_ui.selectedWpIndex, anchor, action);
+                }
                 return multi_action::AppendAction(trooper->entityId, g_ui.selectedWpIndex, anchor, action);
             });
             if (queueItemId != 0) {
@@ -1747,7 +1760,8 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers, float wi
     std::string itemFmt = St("ma_queue_item_fmt");
     for (size_t i = 0; i < queueCopy.items.size(); ++i) {
         const QueuedAction& item = queueCopy.items[i];
-        const std::string itemText = Fmt(itemFmt.c_str(), static_cast<int>(i + 1), i18n::ActionTypeLabel(item.actionType));
+        const int displayOrd = static_cast<int>(i + (queueCopy.hasNativeFirst ? 2u : 1u));
+        const std::string itemText = Fmt(itemFmt.c_str(), displayOrd, i18n::ActionTypeLabel(item.actionType));
         FlowRow itemRow(ContentWidth(winW), 5.0f);
         itemRow.Place(EstimateTextWidthPx(itemText));
         UiText(itemText);
@@ -1837,12 +1851,29 @@ bool GenerateFormationLegacy(const SquadGroup& squad, const std::vector<TrooperS
     return submitted > 0;
 }
 
-bool RunSquadRegeneration(uint32_t squadId, const std::vector<TrooperSnapshot>& troopers, bool allowLegacyFallback) {
-    if (g_callbacks.onRegenerateSquadPaths) return g_callbacks.onRegenerateSquadPaths(squadId, troopers);
+bool RunSquadRegeneration(uint32_t squadId, const std::vector<TrooperSnapshot>& troopers, bool allowLegacyFallback,
+                          bool manageUndo = false) {
+    if (g_callbacks.onRegenerateSquadPaths) return g_callbacks.onRegenerateSquadPaths(squadId, troopers, manageUndo);
     if (!allowLegacyFallback) return false;
     const SquadGroup* squad = squad_formation::FindSquad(squadId);
     if (!squad) return false;
     return GenerateFormationLegacy(*squad, troopers);
+}
+
+int32_t FindClosestWaypointIndexXZ(const std::vector<Vec3>& points, const Vec3& target) {
+    if (points.empty()) return -1;
+    size_t bestIdx = 0;
+    float bestDistSq = 1e30f;
+    for (size_t i = 0; i < points.size(); ++i) {
+        const float dx = points[i].x - target.x;
+        const float dz = points[i].z - target.z;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 < bestDistSq) {
+            bestDistSq = d2;
+            bestIdx = i;
+        }
+    }
+    return static_cast<int32_t>(bestIdx);
 }
 
 void RefreshSpacingRegenReference() {
@@ -1850,23 +1881,30 @@ void RefreshSpacingRegenReference() {
 }
 
 void TickPendingSpacingRegen(const std::vector<TrooperSnapshot>& troopers) {
-    if (!g_ui.spacingRegenPending) return;
+    if (!g_ui.spacingRegenPending && !g_ui.spacingUndoOpen) return;
     const Clock::time_point now = Clock::now();
     const auto sinceUpdateMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(now - g_ui.spacingRegenLastAt).count();
     const auto sinceEditMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(now - g_ui.spacingRegenLastEdit).count();
     const float delta = std::fabs(g_ui.formationSpacing - g_ui.spacingRegenLastValue);
-    const bool throttledStep = sinceUpdateMs >= kSpacingRegenMinIntervalMs && delta >= kSpacingRegenMinDeltaM;
-    const bool settledEdit = sinceEditMs >= kSpacingRegenMinIntervalMs && delta > 0.0005f;
+    const bool throttledStep = g_ui.spacingRegenPending && sinceUpdateMs >= kSpacingRegenMinIntervalMs &&
+                               delta >= kSpacingRegenMinDeltaM;
+    const bool settledEdit = sinceEditMs >= kSpacingRegenMinIntervalMs;
     if (!throttledStep && !settledEdit) return;
     const uint32_t activeId = squad_formation::GetActiveSquadId();
-    if (activeId != 0 && squad_formation::FindSquad(activeId)) {
-        RunSquadRegeneration(activeId, troopers, true);
+    if (g_ui.spacingRegenPending && delta > 0.0005f && activeId != 0 && squad_formation::FindSquad(activeId)) {
+        RunSquadRegeneration(activeId, troopers, true, false);
+        g_ui.spacingRegenLastValue = g_ui.formationSpacing;
+        g_ui.spacingRegenLastAt = now;
+        g_ui.spacingRegenPending = false;
+    } else if (settledEdit) {
+        g_ui.spacingRegenPending = false;
     }
-    g_ui.spacingRegenLastValue = g_ui.formationSpacing;
-    g_ui.spacingRegenLastAt = now;
-    g_ui.spacingRegenPending = false;
+    if (settledEdit && !g_ui.spacingRegenPending && g_ui.spacingUndoOpen) {
+        g_ui.spacingUndoOpen = false;
+        if (g_callbacks.onAfterPlanMutate) g_callbacks.onAfterPlanMutate("ui_squad_spacing");
+    }
 }
 
 std::vector<SyncParticipant> BuildMergeBarrierParticipants(const SquadGroup& squad,
@@ -1874,13 +1912,13 @@ std::vector<SyncParticipant> BuildMergeBarrierParticipants(const SquadGroup& squ
                                                            int32_t mergeWpIndex) {
     std::vector<SyncParticipant> participants;
     participants.reserve(squad.memberIds.size());
-    Vec3 fallbackAnchor{};
+    Vec3 targetWorld{};
     if (!squad.memberIds.empty()) {
         if (const TrooperSnapshot* leader = FindTrooper(troopers, squad.memberIds[0])) {
             if (mergeWpIndex >= 0 && mergeWpIndex < static_cast<int32_t>(leader->pathPoints.size())) {
-                fallbackAnchor = leader->pathPoints[static_cast<size_t>(mergeWpIndex)];
+                targetWorld = leader->pathPoints[static_cast<size_t>(mergeWpIndex)];
             } else {
-                fallbackAnchor = leader->origin;
+                targetWorld = leader->origin;
             }
         }
     }
@@ -1891,12 +1929,20 @@ std::vector<SyncParticipant> BuildMergeBarrierParticipants(const SquadGroup& squ
         p.isTriggerOnly = false;
         p.arrived = false;
         const TrooperSnapshot* member = FindTrooper(troopers, memberId);
-        if (member && mergeWpIndex >= 0 && mergeWpIndex < static_cast<int32_t>(member->pathPoints.size())) {
-            p.anchorPos = member->pathPoints[static_cast<size_t>(mergeWpIndex)];
+        if (member && !member->pathPoints.empty()) {
+            const bool isLeader = !squad.memberIds.empty() && memberId == squad.memberIds[0];
+            int32_t resolvedWp = (isLeader && mergeWpIndex >= 0 &&
+                                  mergeWpIndex < static_cast<int32_t>(member->pathPoints.size()))
+                                     ? mergeWpIndex
+                                     : FindClosestWaypointIndexXZ(member->pathPoints, targetWorld);
+            if (resolvedWp < 0) resolvedWp = 0;
+            p.wpIndex = resolvedWp;
+            p.anchorPos = member->pathPoints[static_cast<size_t>(resolvedWp)];
         } else if (member) {
+            p.wpIndex = 0;
             p.anchorPos = member->origin;
         } else {
-            p.anchorPos = fallbackAnchor;
+            p.anchorPos = targetWorld;
         }
         participants.push_back(p);
     }
@@ -2025,14 +2071,20 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
             if (UiSelectable(label, id, inSquad)) {
                 if (!hasActive) {
                     SetStatusToast(St("toast_squad_select_first"));
-                } else if (squad_formation::ToggleMemberInActiveSquad(t.entityId)) {
-                    g_ui.activeSquadSeen = 0xFFFFFFFFu;
-                    BroadcastSquads();
-                    RunSquadRegeneration(activeId, troopers, true);
-                    RefreshSpacingRegenReference();
-                    SetStatusToast(St("toast_squad_member_updated"));
                 } else {
-                    SetStatusToast(St("toast_squad_member_update_failed"));
+                    const bool toggled = MutatePlan("ui_squad_toggle_member", [&]() -> bool {
+                        if (!squad_formation::ToggleMemberInActiveSquad(t.entityId)) return false;
+                        RunSquadRegeneration(activeId, troopers, true, false);
+                        return true;
+                    });
+                    if (toggled) {
+                        g_ui.activeSquadSeen = 0xFFFFFFFFu;
+                        BroadcastSquads();
+                        RefreshSpacingRegenReference();
+                        SetStatusToast(St("toast_squad_member_updated"));
+                    } else {
+                        SetStatusToast(St("toast_squad_member_update_failed"));
+                    }
                 }
             }
         }
@@ -2047,9 +2099,13 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
         if (UiSelectable(visible, "squad_formation_" + std::to_string(fi), selected)) {
             g_ui.formationChoice = f;
             if (hasActive) {
-                if (squad_formation::SetSquadFormation(activeId, f, g_ui.formationSpacing)) {
+                const bool updated = MutatePlan("ui_squad_formation", [&]() -> bool {
+                    if (!squad_formation::SetSquadFormation(activeId, f, g_ui.formationSpacing)) return false;
+                    RunSquadRegeneration(activeId, troopers, true, false);
+                    return true;
+                });
+                if (updated) {
                     BroadcastSquads();
-                    RunSquadRegeneration(activeId, troopers, true);
                     RefreshSpacingRegenReference();
                     SetStatusToast(St("toast_squad_formation_updated"));
                 } else {
@@ -2062,6 +2118,10 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
         std::string fmt = St("squad_spacing_value_fmt");
         if (UiSliderFloat(St("squad_spacing_label"), "squad_spacing", &g_ui.formationSpacing, 0.6f, 3.0f, fmt.c_str())) {
             if (hasActive) {
+                if (!g_ui.spacingUndoOpen) {
+                    if (g_callbacks.onBeforePlanMutate) g_callbacks.onBeforePlanMutate("ui_squad_spacing");
+                    g_ui.spacingUndoOpen = true;
+                }
                 if (squad_formation::SetSquadFormation(activeId, g_ui.formationChoice, g_ui.formationSpacing)) {
                     BroadcastSquads();
                     const Clock::time_point now = Clock::now();
@@ -2073,7 +2133,6 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
                 }
             }
         }
-        if (hasActive) TickPendingSpacingRegen(troopers);
     }
     if (UiButton(St("squad_btn_generate"), "squad_generate")) {
         if (!hasActive) {
@@ -2084,7 +2143,7 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
                    FindTrooper(troopers, active.memberIds[0])->pathPoints.empty()) {
             SetStatusToast(St("squad_no_leader_path"));
         } else {
-            const bool ok = RunSquadRegeneration(activeId, troopers, true);
+            const bool ok = RunSquadRegeneration(activeId, troopers, true, true);
             RefreshSpacingRegenReference();
             SetStatusToast(St(ok ? "toast_formation_generated" : "toast_formation_generate_failed"));
         }
@@ -2123,13 +2182,19 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
             SetStatusToast(St("toast_squad_select_first"));
         } else if (leaderWpCount <= 0) {
             SetStatusToast(St("squad_no_leader_path"));
-        } else if (squad_formation::MarkSplitPoint(activeId, g_ui.squadLeaderWp)) {
-            BroadcastSquads();
-            RunSquadRegeneration(activeId, troopers, true);
-            RefreshSpacingRegenReference();
-            SetStatusToast(St("toast_split_marked"));
         } else {
-            SetStatusToast(St("toast_split_failed"));
+            const bool ok = MutatePlan("ui_squad_mark_split", [&]() -> bool {
+                if (!squad_formation::MarkSplitPoint(activeId, g_ui.squadLeaderWp)) return false;
+                RunSquadRegeneration(activeId, troopers, true, false);
+                return true;
+            });
+            if (ok) {
+                BroadcastSquads();
+                RefreshSpacingRegenReference();
+                SetStatusToast(St("toast_split_marked"));
+            } else {
+                SetStatusToast(St("toast_split_failed"));
+            }
         }
     }
     if (splitRow.Button(St("squad_btn_mark_merge"), "squad_mark_merge")) {
@@ -2142,26 +2207,45 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
                 BuildMergeBarrierParticipants(active, troopers, g_ui.squadLeaderWp);
             std::string labelFmt = St("sync_merge_barrier_label_fmt");
             std::string label = Fmt(labelFmt.c_str(), g_ui.squadLeaderWp + 1);
-            const uint32_t mergeSyncId = sync_points::CreateAllReachBarrierRule(label, participants, 0);
-            if (mergeSyncId == 0) {
-                SetStatusToast(St("toast_merge_barrier_failed"));
-            } else if (squad_formation::MarkMergePoint(activeId, g_ui.squadLeaderWp, true, mergeSyncId)) {
+            int mergeStatus = 0; // 0=barrier failed, 1=ok, 2=merge failed
+            MutatePlan("ui_squad_mark_merge", [&]() -> bool {
+                const uint32_t mergeSyncId = sync_points::CreateAllReachBarrierRule(label, participants, 0);
+                if (mergeSyncId == 0) {
+                    mergeStatus = 0;
+                    return false;
+                }
+                if (!squad_formation::MarkMergePoint(activeId, g_ui.squadLeaderWp, true, mergeSyncId)) {
+                    sync_points::DeleteRule(mergeSyncId);
+                    mergeStatus = 2;
+                    return false;
+                }
+                RunSquadRegeneration(activeId, troopers, true, false);
+                mergeStatus = 1;
+                return true;
+            });
+            if (mergeStatus == 1) {
                 BroadcastSquads();
                 BroadcastRules();
-                RunSquadRegeneration(activeId, troopers, true);
                 RefreshSpacingRegenReference();
                 SetStatusToast(St("toast_merge_barrier_created"));
+            } else if (mergeStatus == 0) {
+                SetStatusToast(St("toast_merge_barrier_failed"));
             } else {
-                sync_points::DeleteRule(mergeSyncId);
                 SetStatusToast(St("toast_merge_failed"));
             }
-        } else if (squad_formation::MarkMergePoint(activeId, g_ui.squadLeaderWp, false, 0)) {
-            BroadcastSquads();
-            RunSquadRegeneration(activeId, troopers, true);
-            RefreshSpacingRegenReference();
-            SetStatusToast(St("toast_merge_marked"));
         } else {
-            SetStatusToast(St("toast_merge_failed"));
+            const bool ok = MutatePlan("ui_squad_mark_merge", [&]() -> bool {
+                if (!squad_formation::MarkMergePoint(activeId, g_ui.squadLeaderWp, false, 0)) return false;
+                RunSquadRegeneration(activeId, troopers, true, false);
+                return true;
+            });
+            if (ok) {
+                BroadcastSquads();
+                RefreshSpacingRegenReference();
+                SetStatusToast(St("toast_merge_marked"));
+            } else {
+                SetStatusToast(St("toast_merge_failed"));
+            }
         }
     }
     {
@@ -2262,13 +2346,22 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
             if (!feasible || assign.assignedTrooperId == 0) {
                 SetStatusToast(St("toast_singleop_failed"));
             } else {
-                // Anchor the queued interaction to the assigned operator's own waypoint.
+                // Anchor the queued interaction to the assigned operator's closest waypoint to interactionPos.
                 Vec3 anchorPos = interactionPos;
+                int32_t assignedWpIdx = assign.leaderWpIndex;
                 if (const TrooperSnapshot* assigned = FindTrooper(troopers, assign.assignedTrooperId)) {
-                    if (assign.leaderWpIndex >= 0 &&
-                        assign.leaderWpIndex < static_cast<int32_t>(assigned->pathPoints.size())) {
-                        anchorPos = assigned->pathPoints[static_cast<size_t>(assign.leaderWpIndex)];
+                    if (!assigned->pathPoints.empty()) {
+                        const bool isLeader = !active.memberIds.empty() && assign.assignedTrooperId == active.memberIds[0];
+                        if (isLeader && assign.leaderWpIndex >= 0 &&
+                            assign.leaderWpIndex < static_cast<int32_t>(assigned->pathPoints.size())) {
+                            assignedWpIdx = assign.leaderWpIndex;
+                        } else {
+                            assignedWpIdx = FindClosestWaypointIndexXZ(assigned->pathPoints, interactionPos);
+                        }
+                        if (assignedWpIdx < 0) assignedWpIdx = 0;
+                        anchorPos = assigned->pathPoints[static_cast<size_t>(assignedWpIdx)];
                     } else {
+                        assignedWpIdx = 0;
                         anchorPos = assigned->origin;
                     }
                 }
@@ -2278,10 +2371,10 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
                 action.targetPos = interactionPos;
                 const bool applied = MutatePlan("ui_squad_singleop_apply", [&]() -> bool {
                     const uint32_t queueItemId =
-                        multi_action::AppendAction(assign.assignedTrooperId, assign.leaderWpIndex, anchorPos, action);
+                        multi_action::AppendAction(assign.assignedTrooperId, assignedWpIdx, anchorPos, action);
                     if (queueItemId == 0) return false;
                     if (!squad_formation::SetSingleOpAssignment(activeId, assign)) {
-                        multi_action::RemoveAction(assign.assignedTrooperId, assign.leaderWpIndex, queueItemId);
+                        multi_action::RemoveAction(assign.assignedTrooperId, assignedWpIdx, queueItemId);
                         return false;
                     }
                     return true;
@@ -2932,8 +3025,10 @@ void RenderMainPanel(const std::vector<TrooperSnapshot>& troopers, float current
     ModConfig& cfg = config::Get();
     const float panelAlpha = std::clamp(cfg.panelBgAlpha, 0.25f, 1.0f);
     if (cfg.panelBgAlpha != panelAlpha) cfg.panelBgAlpha = panelAlpha;
-    const float initW = std::clamp(cfg.panelWidth, kMinPanelWidth, 2400.0f);
-    const float initH = std::clamp(cfg.panelHeight, kMinPanelHeight, 1600.0f);
+    const float maxInitW = std::max(kMinPanelWidth, display.x - 48.0f);
+    const float maxInitH = std::max(kMinPanelHeight, display.y - 48.0f);
+    const float initW = std::clamp(cfg.panelWidth, kMinPanelWidth, maxInitW);
+    const float initH = std::clamp(cfg.panelHeight, kMinPanelHeight, maxInitH);
     sym::SetNextWindowSize(initW, initH, CondFirstUseEver());
     sym::SetNextWindowPos(std::max(24.0f, (display.x - initW) * 0.5f), std::max(24.0f, (display.y - initH) * 0.30f),
                           CondFirstUseEver(), 0.0f, 0.0f);

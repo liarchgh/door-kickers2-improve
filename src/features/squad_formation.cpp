@@ -1071,9 +1071,10 @@ void MarkRdpSplits(const std::vector<Vec3>& points, size_t left, size_t right, f
         return;
     }
     if (!safety.IsSegmentSafe(points[left], points[right])) {
-        keep[split] = 1;
-        MarkRdpSplits(points, left, split, epsilon, safety, keep);
-        MarkRdpSplits(points, split, right, epsilon, safety, keep);
+        const size_t midSplit = (maxDistance > 1e-5f) ? split : (left + right) / 2;
+        keep[midSplit] = 1;
+        MarkRdpSplits(points, left, midSplit, epsilon, safety, keep);
+        MarkRdpSplits(points, midSplit, right, epsilon, safety, keep);
     }
 }
 
@@ -1496,14 +1497,52 @@ std::vector<Vec3> GenerateSplitOffsetMember(const ArcPath& leader, const SquadGr
                                             const Vec2& offset, const Vec3* origin,
                                             const std::vector<Vec3>* existingPath, float maxDeviation,
                                             const RouteSafety& safety) {
+    auto findClosestIndexXZ = [](const std::vector<Vec3>& pts, const Vec3& target) -> size_t {
+        size_t bestIdx = 0;
+        float bestDistSq = std::numeric_limits<float>::max();
+        for (size_t k = 0; k < pts.size(); ++k) {
+            const float dx = pts[k].x - target.x;
+            const float dz = pts[k].z - target.z;
+            const float d2 = dx * dx + dz * dz;
+            if (d2 < bestDistSq) {
+                bestDistSq = d2;
+                bestIdx = k;
+            }
+        }
+        return bestIdx;
+    };
+
     std::vector<Vec3> points;
     const size_t count = leader.Size();
     size_t i = 0;
     while (i < count) {
         if (IsInsideSplit(squad, i)) {
-            points.push_back(existingPath && i < existingPath->size() ? (*existingPath)[i]
-                                                                       : leader.Points()[i]);
-            ++i;
+            size_t splitEnd = i;
+            while (splitEnd < count && IsInsideSplit(squad, splitEnd)) ++splitEnd;
+            if (existingPath && !existingPath->empty()) {
+                if (existingPath->size() <= count) {
+                    for (size_t k = i; k < splitEnd; ++k) {
+                        points.push_back(k < existingPath->size() ? (*existingPath)[k] : leader.Points()[k]);
+                    }
+                } else {
+                    const size_t startAnchorIdx = (i > 0) ? (i - 1) : i;
+                    const size_t endAnchorIdx = (splitEnd < count) ? splitEnd : (splitEnd - 1);
+                    size_t exStart = findClosestIndexXZ(*existingPath, leader.Points()[startAnchorIdx]);
+                    size_t exEnd = findClosestIndexXZ(*existingPath, leader.Points()[endAnchorIdx]);
+                    if (exStart < exEnd && exEnd < existingPath->size()) {
+                        const size_t from = (i > 0 && exStart + 1 <= exEnd) ? (exStart + 1) : exStart;
+                        const size_t to = (splitEnd < count && exEnd > from) ? exEnd : (exEnd + 1);
+                        for (size_t k = from; k < to && k < existingPath->size(); ++k) {
+                            points.push_back((*existingPath)[k]);
+                        }
+                    } else {
+                        for (size_t k = i; k < splitEnd; ++k) points.push_back(leader.Points()[k]);
+                    }
+                }
+            } else {
+                for (size_t k = i; k < splitEnd; ++k) points.push_back(leader.Points()[k]);
+            }
+            i = splitEnd;
             continue;
         }
         size_t end = i;

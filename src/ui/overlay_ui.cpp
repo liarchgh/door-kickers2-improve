@@ -1411,7 +1411,10 @@ void BroadcastSquads() {
 }
 
 void BroadcastSpeed() {
-    net::Broadcast(net::MsgType::SpeedSync, speed_control::EncodeSpeedSync(speed_control::GetTargetMultiplier()));
+    float mult = speed_control::GetTargetMultiplier();
+    config::Get().savedSpeedMultiplier = mult;
+    if (g_callbacks.onSaveConfig) g_callbacks.onSaveConfig();
+    net::Broadcast(net::MsgType::SpeedSync, speed_control::EncodeSpeedSync(mult));
 }
 
 // Ordered list of eActionType ordinals offered by the action picker.
@@ -3295,6 +3298,8 @@ void RenderHudSpeedBar(float currentSpeed, bool isCoop, bool isHost, const ImVec
         if (UiButton("TPS", "hud_toggle_panel")) ToggleMainPanel();
         UiSameLine();
         if (UiButton(St("btn_undo"), "hud_undo")) RequestUndo();
+        UiSameLine();
+        if (UiButton(St("btn_redo"), "hud_redo")) RequestRedo();
         if (isCoop) {
             UiSameLine();
             std::string fmt = St("hud_coop_badge_fmt");

@@ -27,7 +27,7 @@
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION,
                       "Tactical Planning Suite",
-                      "1.1.3",
+                      "1.1.4",
                       "TacticalOps",
                       "https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066",
                       116);
@@ -40,6 +40,7 @@ bool g_capturingInput = false;
 bool g_prevMenuOpen = false;
 bool g_speedOverridden = false;
 bool g_modMountingAction = false;
+bool g_pendingRestoreSync = false;
 int g_planMutateDepth = 0;
 using SteadyClock = std::chrono::steady_clock;
 SteadyClock::time_point g_planningSettleUntil{};
@@ -177,6 +178,7 @@ void OnOptionChanged(const DK2ML_Option*, void*) {
 
 void OnResetOptionsClicked(const DK2ML_Option*, void*) {
     tps::config::ResetDefaults();
+    tps::speed_control::Reset();
     SyncOptionsFromConfig();
     tps::i18n::SetLanguagePreference(tps::config::Get().language);
     tps::config::Save(g_configDir);
@@ -271,11 +273,13 @@ tps::plan_history::PlanningSnapshot CaptureCurrentPlanningSnapshot(
 
 void EnsureCurrentBaseline(const std::vector<tps::TrooperSnapshot>& troopers, const std::string& reason) {
     if (tps::bridge::GetGameTimeMs() != 0 || troopers.empty()) return;
+    g_pendingRestoreSync = false;
     tps::plan_history::EnsureBaseline(CaptureCurrentPlanningSnapshot(troopers, reason));
 }
 
 void CommitCurrentState(const std::string& reason) {
     if (tps::bridge::GetGameTimeMs() != 0) return;
+    g_pendingRestoreSync = false;
     auto live = tps::bridge::CollectClientTroopers();
     if (live.empty()) return;
     tps::plan_history::CommitState(CaptureCurrentPlanningSnapshot(live, reason));
@@ -311,6 +315,7 @@ bool ApplyPlanningSnapshot(const tps::plan_history::PlanningSnapshot& snap) {
     // Refresh leader path hashes and pause auto-commit/promotion until server replicates actions back
     auto refreshed = tps::bridge::CollectClientTroopers();
     RefreshAllSquadLeaderHashes(refreshed);
+    g_pendingRestoreSync = true;
     BeginPlanningSettleWindow(350);
 
     tps::net::Broadcast(tps::net::MsgType::MultiActionSync, tps::multi_action::EncodeAllQueues());
@@ -1124,9 +1129,10 @@ void OnMapLoaded(const DK2ML_Event*, void*) {
     tps::ui::CancelTargetPicker(false);
     g_activeMultiActionPtrs.clear();
     g_squadLiveTrack.clear();
+    g_pendingRestoreSync = false;
     tps::sync_points::Reset();
     tps::squad_formation::Reset();
-    tps::speed_control::Reset();
+    // Preserve the player's chosen speed multiplier across mission restarts and map switches!
     tps::plan_history::Reset(50);
     tps::bridge::ResetIconCache();
     g_speedOverridden = false;
@@ -1172,20 +1178,23 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
 
     bool canSpeed = cfg.enableSpeedControl && allowPlain &&
                     tps::speed_control::CanLocalChangeSpeed(isCoop, isHost, static_cast<int>(cfg.coopSpeedPerm));
+    auto persistAndSyncSpeed = [&]() {
+        float cur = tps::speed_control::GetTargetMultiplier();
+        tps::config::Get().savedSpeedMultiplier = cur;
+        if (!g_configDir.empty()) tps::config::Save(g_configDir);
+        tps::net::Broadcast(tps::net::MsgType::SpeedSync, tps::speed_control::EncodeSpeedSync(cur));
+    };
     if (g_keySpeedUp.CheckPlain(g_api, cfg.vkSpeedUp, canSpeed)) {
         tps::speed_control::StepUp();
-        tps::net::Broadcast(tps::net::MsgType::SpeedSync,
-                            tps::speed_control::EncodeSpeedSync(tps::speed_control::GetTargetMultiplier()));
+        persistAndSyncSpeed();
     }
     if (g_keySpeedDown.CheckPlain(g_api, cfg.vkSpeedDown, canSpeed)) {
         tps::speed_control::StepDown();
-        tps::net::Broadcast(tps::net::MsgType::SpeedSync,
-                            tps::speed_control::EncodeSpeedSync(tps::speed_control::GetTargetMultiplier()));
+        persistAndSyncSpeed();
     }
     if (g_keySpeedToggle.CheckPlain(g_api, cfg.vkSpeedToggle, canSpeed)) {
         tps::speed_control::ToggleNormalAndCustom(cfg.defaultCustomSpeed);
-        tps::net::Broadcast(tps::net::MsgType::SpeedSync,
-                            tps::speed_control::EncodeSpeedSync(tps::speed_control::GetTargetMultiplier()));
+        persistAndSyncSpeed();
     }
 
     int slot = tps::plan_staging::GetActiveQuickSlot();
@@ -1484,20 +1493,37 @@ bool TickLiveSquadFollowerSync(std::vector<tps::TrooperSnapshot>& troopers) {
 }
 
 void TickPlanningHistory(const std::vector<tps::TrooperSnapshot>& troopers, bool regeneratedAny) {
-    if (!g_api || tps::bridge::GetGameTimeMs() != 0 || troopers.empty() || IsInPlanningSettleWindow()) return;
+    if (!g_api || tps::bridge::GetGameTimeMs() != 0 || troopers.empty()) return;
 
     const bool lmbDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
     const bool rmbDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
-    if (lmbDown || rmbDown || g_api->IsGameMenuOpen() != 0) return;
+    if ((lmbDown || rmbDown) && !g_capturingInput && g_api->IsGameMenuOpen() == 0) {
+        // User began a real manual edit on the map -> cancel post-restore settle absorption
+        // so the completed edit commits normally and clears all redo records.
+        g_pendingRestoreSync = false;
+    }
+    if (IsInPlanningSettleWindow() || lmbDown || rmbDown || g_api->IsGameMenuOpen() != 0) return;
 
     // 1. Seed initial baseline snapshot once troopers exist in Planning Mode
     if (tps::plan_history::CurrentFingerprint() == 0) {
+        g_pendingRestoreSync = false;
         EnsureCurrentBaseline(troopers, "initial");
         RefreshAllSquadLeaderHashes(troopers);
         return;
     }
 
-    // 2. Auto-commit completed manual planning edits + synced squad follower paths as one atomic step
+    // 2. After an Undo/Redo restore finishes replicating from server, re-align the current top
+    //    fingerprint WITHOUT pushing a new entry and WITHOUT clearing the redo stack!
+    if (g_pendingRestoreSync) {
+        auto settled = CaptureCurrentPlanningSnapshot(troopers, "restore_settled");
+        tps::plan_history::SyncCurrentAfterRestore(settled);
+        RefreshAllSquadLeaderHashes(troopers);
+        g_pendingRestoreSync = false;
+        return;
+    }
+
+    // 3. Auto-commit completed manual planning edits + synced squad follower paths as one atomic step
+    //    (CommitState automatically clears all redo records on any real manual change).
     auto snap = CaptureCurrentPlanningSnapshot(troopers, regeneratedAny ? "squad_leader_sync" : "manual_edit");
     if (snap.fingerprint != tps::plan_history::CurrentFingerprint()) {
         tps::plan_history::CommitState(snap);
@@ -1577,6 +1603,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     }
 
     auto& cfg = tps::config::Get();
+    tps::speed_control::SetTargetMultiplier(cfg.savedSpeedMultiplier);
     tps::i18n::SetGameChineseDetected(tps::bridge::DetectChineseGameLocale());
     tps::i18n::SetLanguagePreference(cfg.language);
     SyncOptionsFromConfig();
@@ -1787,6 +1814,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         return 4;
     }
 
-    api->Log("Tactical Planning Suite v1.1.3 initialized.");
+    api->Log("Tactical Planning Suite v1.1.4 initialized.");
     return 0;
 }

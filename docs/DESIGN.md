@@ -95,6 +95,15 @@ door-kickers-mod/
   - 队长路径首拖过短或刚起手（`RegenerateSquadPaths` 补齐 `leader == nullptr` 空指针保护）时，仅在至少 1 名本地队员确实获得 `>= 2` 点有效路径时才认为已同步，并在鼠标松开时确保最终一次全量生成，避免首次短拖被 1 点路径吞掉且不再重试。
   - 将 `Alt+点击` 选中干员的屏幕点击半径从 `30px` 放宽至 `42px`，减少高分屏点偏导致的漏选。
 
+### v1.1.4 规划重做（Ctrl+Y）稳定化、倍速跨重开记忆与测试版声明
+- **规划重做（`Ctrl+Y`）与手动改动清栈（`plan_history.h/cpp` + `plugin_main.cpp` + `overlay_ui.cpp`）**：
+  - 根因：`ApplyPlanningSnapshot` 还原路径/动作后经过 `350ms` 静默期，服务端网络压缩与链表逆序回传导致 `CaptureCurrentPlanningSnapshot` 指纹出现微小漂移，`TickPlanningHistory` 误判为用户手动编辑并调用 `CommitState` 静默清空了整个 `redo` 栈。
+  - 方案：1) `ComputeFingerprint` 对 `nativeActions` 做副本规范化排序并对 `QueuedAction::targetPos/direction` 纳入哈希；2) 新增 `plan_history::SyncCurrentAfterRestore` 在撤销/重做静默期结束后仅刷新栈顶基线、**不入新栈且不清空 `redo`**；3) 一旦检测到任何真实手动输入（鼠标拖线按下、`EnsureCurrentBaseline`、`CommitCurrentState`），立即取消 `g_pendingRestoreSync` 并由 `CommitState` **彻底清空所有可重做记录**；4) 顶部 HUD 栏同步提供「重做」快捷按钮。
+- **倍速记忆（`types.h` + `config.cpp` + `plugin_main.cpp` + `overlay_ui.cpp`）**：
+  - 在 `ModConfig` 新增 `savedSpeedMultiplier`（持久化至 `settings.ini` `[Tuning] SavedSpeedMultiplier`，范围 `[0.25, 4.0]`）；
+  - 启动时自动恢复用户上次设定的倍速；移除 `OnMapLoaded` 中的 `speed_control::Reset()`，使**重开任务、切换关卡及重启游戏**均记住玩家所选倍速；每次通过快捷键、HUD 倍速条或 F9 预设调整倍速时即时写盘保存。
+- **测试版声明**：在创意工坊页面、`mod.xml` 及 `docs/README.md` 顶部醒目注明本 Mod 为测试版、正在开发中、未经充分测试且部分功能可能不可用。
+
 ---
 
 ## 2. Architecture & Design (English)
@@ -127,3 +136,8 @@ door-kickers-mod/
 ### v1.1.3 Root-Cause Fixes (Grenade Throw Ballistics & First-Drag Squad Sync)
 - **Queued Throwable Ballistics (`multi_action.cpp`, `game_bridge.cpp`, `plugin_main.cpp`)**: Disassembly of `Grenade::Update`, `GameServer::CreateProjectile`, and `Ballistics::GetInitialVelocity` confirmed that `RawActionWP::direction` holds `Grenade::m_throwOrigin` (`{origin.x, origin.y + 0.9f, origin.z}`), `RawActionWP::v1` holds `m_target` (`{tx, 0.11f, tz}`, clamped to `[0.35m, 20.0m]` horizontal distance), and `RawActionWP::v2.x` holds `m_throwAngle` (`45.0f`). Setting `direction == v1` caused zero horizontal distance (`v0 = 0`, `t_hit = INT_MIN`), making the throw animation play and decrement ammo with no projectile detonation. Both planning configuration and server-side mount sanitization now populate the true throw origin, and in-world radial throwable appends automatically open the interactive target picker.
 - **Squad First-Drag Real-Time Sync (`symbols.h/cpp`, `game_bridge.cpp`, `plugin_main.cpp`)**: Resolves `Human_Client::m_pathEditMode` so `GetLiveEditedPath` splices `m_pathBranch` only when `m_pathEditMode == 2`; seeds `g_squadLiveTrack` immediately upon squad creation/membership change (even with an empty leader path); never swallows an unseeded squad's first non-empty drag when local followers still lack paths; guards `leader == nullptr`; and ensures first-drag updates always trigger follower path generation cleanly without requiring repeated drags.
+
+### v1.1.4 Reliable Redo (`Ctrl+Y`), Persistent Speed Multiplier & Beta Notice
+- **Reliable `Ctrl+Y` Replay & Manual-Edit Redo Clearing (`plan_history.h/cpp`, `plugin_main.cpp`, `overlay_ui.cpp`)**: Canonicalizes `nativeActions` ordering inside `ComputeFingerprint`, hashes `QueuedAction::targetPos`/`direction`, and adds `SyncCurrentAfterRestore` so server-side waypoint quantization after `Ctrl+Z`/`Ctrl+Y` settles cleanly without wiping `redo`. Any genuine manual edit immediately clears `g_pendingRestoreSync` and wipes the entire redo stack via `CommitState`.
+- **Speed Persistence Across Restarts (`types.h`, `config.cpp`, `plugin_main.cpp`, `overlay_ui.cpp`)**: Persists `ModConfig::savedSpeedMultiplier` in `settings.ini` (`[Tuning] SavedSpeedMultiplier`), restores it on plugin init, removes `speed_control::Reset()` from `OnMapLoaded`, and saves immediately on any local speed change so mission restarts, map changes, and game restarts keep the player's chosen speed.
+- **Beta / WIP Notice**: Prominently notes on Steam Workshop, `mod.xml`, and `docs/README.md` that the mod is a beta build under active development and features may be unstable or unavailable.

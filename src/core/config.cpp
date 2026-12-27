@@ -65,6 +65,7 @@ bool Load(const std::wstring& configDir) {
     g_config.defaultFormationSpacing = std::clamp(ReadFloat(L"Tuning", L"FormationSpacing", 1.25f, path), 0.6f, 3.0f);
     g_config.hoverHitRadiusPx = std::clamp(ReadFloat(L"Tuning", L"HoverHitRadiusPx", 18.0f, path), 6.0f, 48.0f);
     g_config.defaultCustomSpeed = std::clamp(ReadFloat(L"Tuning", L"DefaultCustomSpeed", 2.0f, path), 0.25f, 4.0f);
+    g_config.savedSpeedMultiplier = std::clamp(ReadFloat(L"Tuning", L"SavedSpeedMultiplier", 1.0f, path), 0.25f, 4.0f);
     g_config.panelBgAlpha = std::clamp(ReadFloat(L"UI", L"PanelBgAlpha", 0.88f, path), 0.25f, 1.0f);
     g_config.panelWidth = std::clamp(ReadFloat(L"UI", L"PanelWidth", 900.0f, path), 460.0f, 2400.0f);
     g_config.panelHeight = std::clamp(ReadFloat(L"UI", L"PanelHeight", 740.0f, path), 400.0f, 1600.0f);
@@ -99,6 +100,7 @@ bool Save(const std::wstring& configDir) {
     WriteFloat(L"Tuning", L"FormationSpacing", g_config.defaultFormationSpacing, path);
     WriteFloat(L"Tuning", L"HoverHitRadiusPx", g_config.hoverHitRadiusPx, path);
     WriteFloat(L"Tuning", L"DefaultCustomSpeed", g_config.defaultCustomSpeed, path);
+    WriteFloat(L"Tuning", L"SavedSpeedMultiplier", g_config.savedSpeedMultiplier, path);
     WriteFloat(L"UI", L"PanelBgAlpha", g_config.panelBgAlpha, path);
     WriteFloat(L"UI", L"PanelWidth", g_config.panelWidth, path);
     WriteFloat(L"UI", L"PanelHeight", g_config.panelHeight, path);

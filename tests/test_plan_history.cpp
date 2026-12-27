@@ -1,5 +1,6 @@
 #include "features/plan_history.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -1334,6 +1335,66 @@ void TestFingerprintIgnoresMetadataAndIsDeterministic() {
     CHECK(ph::ComputeFingerprint(renamedRule) == first.fingerprint);
 }
 
+void TestSyncCurrentAfterRestorePreservesRedoAndManualEditClearsAll() {
+    ph::Reset();
+    ph::PlanningSnapshot s0 = MakeBaseSnapshot();
+    ph::PlanningSnapshot s1 = MakeVariant(s0, 1.0f, "step1");
+    ph::PlanningSnapshot s2 = MakeVariant(s0, 2.0f, "step2");
+    CHECK(ph::CommitState(s0));
+    CHECK(ph::CommitState(s1));
+    CHECK(ph::CommitState(s2));
+    CHECK(ph::UndoDepth() == 2u);
+    CHECK(ph::RedoDepth() == 0u);
+
+    // Undo twice -> 2 redo steps available
+    ph::PlanningSnapshot out;
+    CHECK(ph::Undo(out));
+    CHECK(out.fingerprint == s1.fingerprint);
+    CHECK(ph::Undo(out));
+    CHECK(out.fingerprint == s0.fingerprint);
+    CHECK(ph::UndoDepth() == 0u);
+    CHECK(ph::RedoDepth() == 2u);
+
+    // Simulate server path quantization drift (3mm shift) after Undo settles:
+    // SyncCurrentAfterRestore updates active fingerprint WITHOUT wiping redo stack!
+    ph::PlanningSnapshot quantizedS0 = s0;
+    quantizedS0.troopers[0].waypoints[0].x += 0.003f;
+    quantizedS0.fingerprint = ph::ComputeFingerprint(quantizedS0);
+    CHECK(quantizedS0.fingerprint != s0.fingerprint);
+    CHECK(ph::SyncCurrentAfterRestore(quantizedS0));
+    CHECK(ph::CurrentFingerprint() == quantizedS0.fingerprint);
+    CHECK(ph::UndoDepth() == 0u);
+    CHECK(ph::RedoDepth() == 2u);
+    CHECK(ph::CanRedo());
+
+    // Redo step 1 still replays cleanly!
+    CHECK(ph::Redo(out));
+    CHECK(out.fingerprint == s1.fingerprint);
+    CHECK(ph::UndoDepth() == 1u);
+    CHECK(ph::RedoDepth() == 1u);
+
+    // Now simulate ANY manual edit -> ALL remaining redo records MUST be cleared immediately!
+    ph::PlanningSnapshot manualEdit = MakeVariant(s1, 0.5f, "manual");
+    CHECK(ph::CommitState(manualEdit));
+    CHECK(!ph::CanRedo());
+    CHECK(ph::RedoDepth() == 0u);
+    CHECK(!ph::Redo(out));
+}
+
+void TestFingerprintActionOrderIndependenceAndTargetPos() {
+    ph::PlanningSnapshot base = MakeBaseSnapshot();
+    // Reversing nativeActions order (as server linked-list replication can do) yields identical fingerprint
+    ph::PlanningSnapshot reordered = base;
+    std::reverse(reordered.troopers[0].nativeActions.begin(),
+                 reordered.troopers[0].nativeActions.end());
+    CHECK(ph::ComputeFingerprint(reordered) == ph::ComputeFingerprint(base));
+
+    // Changing a queued throwable's targetPos MUST change fingerprint (so re-aiming clears redo & is undoable)
+    ph::PlanningSnapshot reaimed = base;
+    reaimed.multiActions[0].items[0].targetPos.x += 1.5f;
+    CHECK(ph::ComputeFingerprint(reaimed) != ph::ComputeFingerprint(base));
+}
+
 void RunTest(const char* name, void (*fn)()) {
     g_currentTest = name;
     const int failuresBefore = g_failures;
@@ -1360,6 +1421,10 @@ int main() {
     RunTest("fingerprint_tracks_squad_fields", TestFingerprintTracksSquadFields);
     RunTest("fingerprint_ignores_metadata_and_is_deterministic",
             TestFingerprintIgnoresMetadataAndIsDeterministic);
+    RunTest("sync_current_after_restore_preserves_redo_and_manual_edit_clears_all",
+            TestSyncCurrentAfterRestorePreservesRedoAndManualEditClearsAll);
+    RunTest("fingerprint_action_order_independence_and_target_pos",
+            TestFingerprintActionOrderIndependenceAndTargetPos);
 
     std::cout << "Checks: " << g_checks << ", failures: " << g_failures << "\n";
     if (g_failures == 0) {

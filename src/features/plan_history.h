@@ -48,4 +48,9 @@ bool Undo(PlanningSnapshot& outRestore);
 // Pops top redo state onto undo stack and outputs it to restore.
 bool Redo(PlanningSnapshot& outRestore);
 
+// Refreshes the active undo top's fingerprint/trooper geometry after an Undo/Redo restore settles
+// (e.g. engine waypoint quantization or server action replication) WITHOUT pushing a new entry
+// and WITHOUT clearing the redo stack.
+bool SyncCurrentAfterRestore(const PlanningSnapshot& settledSnap);
+
 } // namespace tps::plan_history

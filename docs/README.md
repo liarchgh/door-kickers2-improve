@@ -1,4 +1,6 @@
-# 战术规划增强套件 / Tactical Planning Suite (v1.1.0)
+# 战术规划增强套件 / Tactical Planning Suite (v1.1.4 Beta)
+
+> **⚠️ 测试版声明**：本 Mod 目前为**测试版**，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。
 
 一款面向《破门而入2》（Door Kickers 2: Task Force North v1.16+）的原生战术规划与操作优化 Mod，基于 `dk2ml`（API v3）开发，全面支持联机同步与中英双语界面。
 
@@ -50,7 +52,9 @@
 
 ---
 
-## Tactical Planning Suite (English, v1.1.0)
+## Tactical Planning Suite (English, v1.1.4 Beta)
+
+> **⚠️ BETA / WIP NOTICE**: This mod is currently a **beta build under active development** and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Bug reports and feedback are welcome.
 
 A native C++17 tactical planning and quality-of-life mod for **Door Kickers 2: Task Force North (v1.16+)** powered by **dk2ml (API v3)**, with full **Co-op Multiplayer** synchronization and **Simplified Chinese / English** UI.
 

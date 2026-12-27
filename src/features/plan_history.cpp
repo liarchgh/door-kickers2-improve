@@ -73,8 +73,20 @@ void HashTrooper(FingerprintHasher& hasher, const StagedTrooperPlan& trooper) {
     for (const Vec3& waypoint : trooper.waypoints) {
         hasher.AddVec3(waypoint);
     }
-    hasher.AddCount(trooper.nativeActions.size());
-    for (const RawActionWP& action : trooper.nativeActions) {
+    // Canonicalize nativeActions ordering so server linked-list replication order flips never cause false diffs.
+    std::vector<RawActionWP> sortedActions = trooper.nativeActions;
+    std::sort(sortedActions.begin(), sortedActions.end(),
+              [](const RawActionWP& a, const RawActionWP& b) {
+                  if (a.wpIndex != b.wpIndex) return a.wpIndex < b.wpIndex;
+                  if (a.type != b.type) return a.type < b.type;
+                  if (a.inventoryItem != b.inventoryItem) return a.inventoryItem < b.inventoryItem;
+                  if (a.targetId != b.targetId) return a.targetId < b.targetId;
+                  if (a.gocode != b.gocode) return a.gocode < b.gocode;
+                  if (a.origin.x != b.origin.x) return a.origin.x < b.origin.x;
+                  return a.origin.z < b.origin.z;
+              });
+    hasher.AddCount(sortedActions.size());
+    for (const RawActionWP& action : sortedActions) {
         HashAction(hasher, action);
     }
 }
@@ -85,6 +97,8 @@ void HashQueuedAction(FingerprintHasher& hasher, const QueuedAction& action) {
     hasher.AddI32(action.inventoryItem);
     hasher.AddI32(action.goCode);
     hasher.AddI16(action.waitForClearTime);
+    hasher.AddVec3(action.direction);
+    hasher.AddVec3(action.targetPos);
 }
 
 void HashMultiAction(FingerprintHasher& hasher, const WaypointActionQueue& queue) {
@@ -257,6 +271,18 @@ bool Redo(PlanningSnapshot& outRestore) {
     history.undo.push_back(std::move(history.redo.back()));
     history.redo.pop_back();
     outRestore = history.undo.back();
+    return true;
+}
+
+bool SyncCurrentAfterRestore(const PlanningSnapshot& settledSnap) {
+    HistoryState& history = History();
+    if (history.undo.empty()) return false;
+    PlanningSnapshot& top = history.undo.back();
+    top.troopers = settledSnap.troopers;
+    top.multiActions = settledSnap.multiActions;
+    top.syncRules = settledSnap.syncRules;
+    top.squads = settledSnap.squads;
+    top.fingerprint = (settledSnap.fingerprint != 0) ? settledSnap.fingerprint : ComputeFingerprint(top);
     return true;
 }
 

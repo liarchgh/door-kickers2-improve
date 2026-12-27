@@ -30,21 +30,28 @@ void* FindServerTrooperPtr(uint32_t entityId);
 bool ScreenToMap(float screenX, float screenY, Vec3& outWorld);
 bool WorldToScreen(const Vec3& world, ImVec2& outScreen);
 
-// Pathfinder collision helpers (main thread only)
-bool IsPointClear(const Vec2& p, uint32_t mask = 0xFFFFFFFFu);
-bool FindClosestClearPoint(const Vec2& p, Vec2& outClear, uint32_t mask = 0xFFFFFFFFu);
-bool LineHitsObstacle(const Vec2& a, const Vec2& b, uint32_t mask = 0xFFFFFFFFu);
+// Pathfinder collision helpers (main thread only; mask == 0 uses resolved movement-blocking flags)
+uint32_t GetMovementBlockMask();
+bool IsPointClear(const Vec2& p, uint32_t mask = 0);
+bool FindClosestClearPoint(const Vec2& p, Vec2& outClear, uint32_t mask = 0);
+bool LineHitsObstacle(const Vec2& a, const Vec2& b, uint32_t mask = 0);
 
 // Native path & action submission (commits via game protocol so co-op stays synced)
 bool SubmitTrooperPath(uint32_t trooperId, const std::vector<Vec3>& points, const RawActionWP* firstAction = nullptr);
+bool SubmitTrooperPlanWithActions(uint32_t trooperId, const std::vector<Vec3>& points, const std::vector<RawActionWP>& actions);
 bool ClearTrooperPath(uint32_t trooperId);
 bool MountServerActionAtWaypoint(uint32_t trooperId, const RawActionWP& action);
 bool TriggerGoCode(int32_t goCode);
 
-// Server-side trooper waypoint progress query (host only)
-bool GetServerTrooperCurrentWpIndex(uint32_t trooperId, int32_t& outIndex, Vec3* outPos = nullptr);
+// Reliable co-op NetBus frame transport (bypasses 63-byte Net_SendChatMessage cap)
+bool SendClientModFrame(const std::string& frame);
+bool RelayServerModFrame(void* gameServer, uint32_t senderClientIndex, uint32_t targetMask, const std::string& frame);
 
-// Detect if simplified Chinese localization mod is active
+// Server-side trooper waypoint progress & world position query (host only)
+bool GetServerTrooperCurrentWpIndex(uint32_t trooperId, int32_t& outIndex, Vec3* outPos = nullptr);
+bool IsServerActionAlive(void* awpPtr);
+
+// Detect if simplified Chinese localization is active
 bool DetectChineseGameLocale();
 
 } // namespace tps::bridge

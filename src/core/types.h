@@ -138,6 +138,7 @@ struct TrooperSnapshot {
     bool concealed = false;
     bool spotted = false;
     float health = 100.0f;
+    int32_t currentWpIndex = 0;
     std::vector<Vec3> pathPoints;
     std::vector<RawActionWP> actions;
     std::vector<std::string> equipmentNames; // inventory items with quantity > 0

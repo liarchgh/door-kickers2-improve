@@ -3,13 +3,14 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "core/types.h"
 
 namespace tps::squad_formation {
 
-using ObstacleQueryFn = std::function<bool(const Vec2&)>;       // returns true if point is clear
-using ClosestClearFn = std::function<bool(const Vec2&, Vec2&)>; // snaps blocked point to nearest clear cell
+using ObstacleQueryFn = std::function<bool(const Vec2&)>;
+using ClosestClearFn = std::function<bool(const Vec2&, Vec2&)>;
 
 void Reset();
 
@@ -29,7 +30,7 @@ void ReplaceAllSquads(const std::vector<SquadGroup>& squads);
 
 // Split & Merge path segments
 bool MarkSplitPoint(uint32_t squadId, int32_t leaderWpIndex);
-bool MarkMergePoint(uint32_t squadId, int32_t leaderWpIndex, bool autoSync = true);
+bool MarkMergePoint(uint32_t squadId, int32_t leaderWpIndex, bool autoSync = true, uint32_t mergeSyncId = 0);
 
 // Single-operator interaction assignment (AutoBest vs Manual)
 bool IsSingleOperatorAction(int32_t actionType);
@@ -39,9 +40,6 @@ uint32_t SelectBestOperatorForAction(const SquadGroup& squad,
                                      const Vec3& interactionPos);
 bool SetSingleOpAssignment(uint32_t squadId, const SingleOpAssignment& assign);
 
-// Pure formation geometry calculation (returns memberId -> generated path points)
-// Respects split segments (leaves split segments untouched if existingPaths provided)
-// and uses obstacle callbacks to keep formation members out of walls.
 struct MemberGeneratedPath {
     uint32_t trooperId = 0;
     std::vector<Vec3> points;
@@ -49,11 +47,15 @@ struct MemberGeneratedPath {
 
 Vec2 ComputeFormationLocalOffset(FormationType formation, size_t memberSlotIndex, size_t totalMembers, float spacing);
 
+// Generates obstacle-safe paths for squad members.
+// When existingMemberPaths is provided, waypoints strictly inside a split segment preserve
+// each member's existing independent waypoints instead of overwriting them with the leader's path.
 std::vector<MemberGeneratedPath> GenerateFormationPaths(
     const SquadGroup& squad,
     const std::vector<Vec3>& leaderPath,
     const ObstacleQueryFn& isClearFn = nullptr,
-    const ClosestClearFn& closestClearFn = nullptr);
+    const ClosestClearFn& closestClearFn = nullptr,
+    const std::unordered_map<uint32_t, std::vector<Vec3>>* existingMemberPaths = nullptr);
 
 // Compact NetBus payload encode/decode
 std::string EncodeAllSquads();

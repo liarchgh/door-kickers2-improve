@@ -8,9 +8,14 @@
 
 namespace tps::sync_points {
 
+struct TrooperProgress {
+    int32_t currentWpIndex = 0;
+    Vec3 origin{};
+};
+
 void Reset();
 
-// Rule authoring
+// Rule authoring (rejects self-deadlock waiterId == triggerId && waiterWp <= triggerWp)
 uint32_t CreateWaitForTargetRule(const std::string& label,
                                  uint32_t waiterTrooperId, int32_t waiterWpIndex, const Vec3& waiterPos,
                                  uint32_t triggerTrooperId, int32_t triggerWpIndex, const Vec3& triggerPos,
@@ -26,18 +31,16 @@ std::vector<SyncPointRule> GetAllRules();
 void ReplaceAllRules(const std::vector<SyncPointRule>& rules);
 
 // Runtime evaluation (authoritative on host / singleplayer)
-// trooperWpProgress maps trooperId -> current Waypoints::m_iCurrentIndex
-// Returns list of syncIds that transitioned to released on this tick.
+// Arrival requires (currentWpIndex > wpIndex) || (currentWpIndex == wpIndex && dist2D(origin, anchorPos) <= arrivalRadiusM).
 std::vector<uint32_t> EvaluateTick(int32_t gameTimeMs,
-                                   const std::unordered_map<uint32_t, int32_t>& trooperWpProgress);
+                                   const std::unordered_map<uint32_t, TrooperProgress>& trooperProgress,
+                                   float arrivalRadiusM = 0.35f);
 
-// Returns true if trooperId must wait at currentWpIndex due to any unreleased rule.
-bool ShouldTrooperWaitAt(uint32_t trooperId, int32_t currentWpIndex);
+// Returns true iff trooperId has physically arrived at an unreleased waiter sync node and must hold.
+bool ShouldTrooperWaitAt(uint32_t trooperId, int32_t currentWpIndex,
+                         const Vec3& trooperOrigin, float arrivalRadiusM = 0.35f);
 
-// Mark a rule released (called on clients when Host broadcasts SyncRuleRelease)
 void MarkRuleReleased(uint32_t syncId);
-
-// Progress summary for UI badges (arrivedCount / requiredCount)
 void GetRuleProgress(const SyncPointRule& rule, int& outArrived, int& outRequired);
 
 // Compact NetBus payload encode/decode

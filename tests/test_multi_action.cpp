@@ -130,7 +130,7 @@ void TestEmptyAndReset() {
     tps::multi_action::Reset();
     CHECK(tps::multi_action::GetAllQueues().empty());
     CHECK(tps::multi_action::FindQueue(1, 0) == nullptr);
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{}));
     RawActionWP out{};
     out.type = 777;
     CHECK(!tps::multi_action::OnMountedActionCompleted(1, 0, out));
@@ -274,7 +274,7 @@ void TestAppendResetsCompleted() {
     CHECK(queue->items.back().queueItemId == third);
     CHECK(queue->items.back().actionType == 3);
     CHECK(queue->activeIndex == 2);
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(5, 0));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(5, 0, anchor));
 
     // A completed flag restored from another snapshot is cleared on append too.
     WaypointActionQueue snapshot;
@@ -329,7 +329,7 @@ void TestRemoveAndActiveIndex() {
     if (!queue) return;
     CHECK(queue->activeIndex == 0);
     CHECK((ActionTypes(*queue) == std::vector<int32_t>{2, 3}));
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(7, 2));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(7, 2, anchor));
     CHECK(tps::multi_action::OnMountedActionCompleted(7, 2, out));
     CHECK(out.type == 3);
     queue = tps::multi_action::FindQueue(7, 2);
@@ -352,17 +352,17 @@ void TestRemoveAndActiveIndex() {
     CHECK(queue->items.size() == 3);
     CHECK((ActionTypes(*queue) == std::vector<int32_t>{10, 11, 13}));
     CHECK(!queue->completed);
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(8, 0));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(8, 0, anchor));
     CHECK(tps::multi_action::OnMountedActionCompleted(8, 0, out));
     CHECK(out.type == 13);
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(8, 0));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(8, 0, anchor));
     CHECK(!tps::multi_action::OnMountedActionCompleted(8, 0, out));
     queue = tps::multi_action::FindQueue(8, 0);
     CHECK(queue != nullptr);
     if (queue) {
         CHECK(queue->completed);
         CHECK(queue->activeIndex == 3);
-        CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(8, 0));
+        CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(8, 0, anchor));
     }
 
     // Removing the mounted tail releases after its external completion without replaying.
@@ -378,7 +378,7 @@ void TestRemoveAndActiveIndex() {
     CHECK(queue->activeIndex == 0);
     CHECK(queue->items.size() == 1);
     CHECK(!queue->completed);
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(9, 0));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(9, 0, anchor));
     const RawActionWP beforeTail = out;
     CHECK(!tps::multi_action::OnMountedActionCompleted(9, 0, out));
     CHECK(SameRawAction(out, beforeTail));
@@ -421,7 +421,7 @@ void TestRemoveAndActiveIndex() {
         CHECK(queue->activeIndex == 1);
         CHECK(queue->items.size() == 1);
         CHECK(queue->items[0].queueItemId == 951);
-        CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(11, 0));
+        CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(11, 0, anchor));
     }
     CHECK(tps::multi_action::RemoveAction(11, 0, 951));
     CHECK(tps::multi_action::FindQueue(11, 0) == nullptr);
@@ -448,7 +448,7 @@ void TestRemoveErasesEmptyQueue() {
     CHECK(tps::multi_action::RemoveAction(7, 0, b));
     CHECK(tps::multi_action::FindQueue(7, 0) == nullptr);
     CHECK(!tps::multi_action::RemoveAction(7, 0, b));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(7, 0));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(7, 0, anchor));
     RawActionWP out{};
     out.type = 321;
     CHECK(!tps::multi_action::OnMountedActionCompleted(7, 0, out));
@@ -564,7 +564,7 @@ void TestClearTrooperQueues() {
     tps::multi_action::ClearTrooperQueues(1);
     CHECK(tps::multi_action::FindQueue(1, 0) == nullptr);
     CHECK(tps::multi_action::FindQueue(1, 5) == nullptr);
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, anchor));
     CHECK(!tps::multi_action::OnMountedActionCompleted(1, 5, out));
     auto all = tps::multi_action::GetAllQueues();
     CHECK(all.size() == 2);
@@ -584,6 +584,75 @@ void TestClearTrooperQueues() {
     std::vector<WaypointActionQueue> decoded;
     CHECK(tps::multi_action::DecodeAllQueues(tps::multi_action::EncodeAllQueues(), decoded));
     CHECK(decoded.empty());
+}
+
+void TestClearQueueIsolation() {
+    tps::multi_action::Reset();
+    const Vec3 anchorA{3.0f, 4.0f, 5.0f};
+    const Vec3 anchorB{-2.0f, 1.5f, 0.25f};
+    const uint32_t first = tps::multi_action::AppendAction(1, 0, anchorA, MakeAction(1));
+    const uint32_t second = tps::multi_action::AppendAction(1, 0, anchorA, MakeAction(2));
+    const uint32_t third = tps::multi_action::AppendAction(1, 2, anchorB, MakeAction(3));
+    const uint32_t fourth = tps::multi_action::AppendAction(2, 0, anchorB, MakeAction(4));
+    CHECK(first == 1 && second == 2 && third == 3 && fourth == 4);
+
+    RawActionWP consumed{};
+    CHECK(tps::multi_action::TryConsumePendingMount(1, 0, anchorA, consumed));
+    CHECK(consumed.type == 1);
+    CHECK(!tps::multi_action::TryConsumePendingMount(1, 0, anchorA, consumed));
+
+    CHECK(!tps::multi_action::ClearQueue(1, 1));
+    CHECK(!tps::multi_action::ClearQueue(99, 0));
+    CHECK(!tps::multi_action::ClearQueue(1, -1));
+    CHECK(tps::multi_action::ClearQueue(1, 2));
+    CHECK(!tps::multi_action::ClearQueue(1, 2));
+    CHECK(tps::multi_action::FindQueue(1, 2) == nullptr);
+
+    const WaypointActionQueue* kept = tps::multi_action::FindQueue(1, 0);
+    CHECK(kept != nullptr);
+    if (kept) {
+        CHECK(kept->activeIndex == 0);
+        CHECK(!kept->completed);
+        CHECK((ItemIds(*kept) == std::vector<uint32_t>{first, second}));
+    }
+    CHECK(!tps::multi_action::TryConsumePendingMount(1, 0, anchorA, consumed));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, anchorA));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 2, anchorB));
+
+    RawActionWP probe{};
+    probe.type = 987;
+    CHECK(!tps::multi_action::TryConsumePendingMount(1, 2, anchorB, probe));
+    CHECK(!tps::multi_action::OnMountedActionCompleted(1, 2, probe));
+    CHECK(probe.type == 987);
+
+    const WaypointActionQueue* other = tps::multi_action::FindQueue(2, 0);
+    CHECK(other != nullptr);
+    if (other) {
+        CHECK(other->items.size() == 1);
+        if (other->items.size() == 1) CHECK(other->items[0].queueItemId == fourth);
+    }
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(2, 0, anchorB));
+    CHECK(tps::multi_action::TryConsumePendingMount(2, 0, anchorB, probe));
+    CHECK(probe.type == 4);
+
+    CHECK(tps::multi_action::ClearQueue(1, 0));
+    CHECK(!tps::multi_action::ClearQueue(1, 0));
+    CHECK(tps::multi_action::FindQueue(1, 0) == nullptr);
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, anchorA));
+
+    auto remaining = tps::multi_action::GetAllQueues();
+    CHECK(remaining.size() == 1);
+    if (remaining.size() == 1) {
+        CHECK(remaining[0].trooperId == 2);
+        CHECK(remaining[0].wpIndex == 0);
+    }
+    CHECK(!tps::multi_action::OnMountedActionCompleted(2, 0, probe));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(2, 0, anchorB));
+    CHECK(tps::multi_action::ClearQueue(2, 0));
+    CHECK(tps::multi_action::GetAllQueues().empty());
+
+    const uint32_t fifth = tps::multi_action::AppendAction(3, 4, anchorA, MakeAction(5));
+    CHECK(fifth == 5);
 }
 
 void TestReplaceAllQueuesAndResync() {
@@ -663,12 +732,18 @@ void TestReplaceAllQueuesAndResync() {
 
 void TestShouldHoldConditions() {
     tps::multi_action::Reset();
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0));
     const Vec3 anchor{2.0f, 4.0f, 6.0f};
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, anchor));
     tps::multi_action::AppendAction(1, 0, anchor, MakeAction(1));
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 1));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(2, 0));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, anchor));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.2f, 4.2f, 6.0f}));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.0f, 4.36f, 6.0f}));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.0f, 4.0f, 106.0f}));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.25f, 4.0f, 6.0f}, 0.25f));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.26f, 4.0f, 6.0f}, 0.25f));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, anchor, -1.0f));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 1, anchor));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(2, 0, anchor));
 
     WaypointActionQueue completedEarly;
     completedEarly.trooperId = 3;
@@ -694,11 +769,12 @@ void TestShouldHoldConditions() {
     emptyQueue.completed = false;
     emptyQueue.activeIndex = 0;
     tps::multi_action::ReplaceAllQueues({completedEarly, atEnd, pastEnd, emptyQueue});
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 5));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 6));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 7));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 8));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 9));
+    const Vec3 origin{};
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 5, origin));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 6, origin));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 7, origin));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 8, origin));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 9, origin));
     RawActionWP out{};
     CHECK(!tps::multi_action::OnMountedActionCompleted(3, 5, out));
     const WaypointActionQueue* done = tps::multi_action::FindQueue(3, 5);
@@ -706,7 +782,191 @@ void TestShouldHoldConditions() {
     CHECK(!tps::multi_action::OnMountedActionCompleted(3, 6, out));
     const WaypointActionQueue* ended = tps::multi_action::FindQueue(3, 6);
     CHECK(ended != nullptr && ended->completed && ended->activeIndex == 2);
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 6));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(3, 6, origin));
+}
+
+void TestPendingMountLifecycle() {
+    tps::multi_action::Reset();
+    const Vec3 anchor{10.5f, -20.25f, 3.0f};
+    const uint32_t first = tps::multi_action::AppendAction(500, 3, anchor, MakeAction(1));
+    const uint32_t second = tps::multi_action::AppendAction(500, 3, anchor, MakeAction(2));
+    const uint32_t third = tps::multi_action::AppendAction(500, 3, anchor, MakeAction(3));
+    CHECK(first == 1 && second == 2 && third == 3);
+
+    RawActionWP out{};
+    out.type = 777;
+    out.targetId = 0xBADu;
+    out.flags = 0xDEADBEEFu;
+    out.state = 42;
+    out.ownerId = 999;
+    out.wpIndex = -7;
+    out.origin = Vec3{9.0f, 8.0f, 7.0f};
+    out.gocode = -99;
+    out.inventoryItem = -4;
+    out.waitForClearTime = 111;
+    out._pad = 9;
+    const RawActionWP untouched = out;
+    const Vec3 outsideDefault{anchor.x + 0.46f, anchor.y, anchor.z};
+    CHECK(!tps::multi_action::TryConsumePendingMount(500, 3, outsideDefault, out));
+    CHECK(SameRawAction(out, untouched));
+    CHECK(!tps::multi_action::TryConsumePendingMount(499, 3, anchor, out));
+    CHECK(!tps::multi_action::TryConsumePendingMount(500, 2, anchor, out));
+    CHECK(SameRawAction(out, untouched));
+
+    // Arrival uses 2D distance; the first active item is mounted exactly once.
+    CHECK(tps::multi_action::TryConsumePendingMount(
+        500, 3, Vec3{anchor.x, anchor.y, anchor.z + 500.0f}, out));
+    QueuedAction expectedFirst = MakeAction(1);
+    expectedFirst.queueItemId = first;
+    CheckMappedRaw(out, expectedFirst, 500, 3, anchor);
+    const RawActionWP firstMapped = out;
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(500, 3, anchor));
+    CHECK(!tps::multi_action::TryConsumePendingMount(500, 3, anchor, out));
+    CHECK(SameRawAction(out, firstMapped));
+
+    // Completion hands off the second item and records it as mounted.
+    RawActionWP next{};
+    next.type = -55;
+    next.flags = 0xDEADBEEFu;
+    CHECK(tps::multi_action::OnMountedActionCompleted(500, 3, next));
+    QueuedAction expectedSecond = MakeAction(2);
+    expectedSecond.queueItemId = second;
+    CheckMappedRaw(next, expectedSecond, 500, 3, anchor);
+    RawActionWP probe = next;
+    CHECK(!tps::multi_action::TryConsumePendingMount(500, 3, anchor, probe));
+    CHECK(SameRawAction(probe, next));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(500, 3, anchor));
+
+    // Completion hands off the third item without a duplicate pending mount either.
+    CHECK(tps::multi_action::OnMountedActionCompleted(500, 3, next));
+    QueuedAction expectedThird = MakeAction(3);
+    expectedThird.queueItemId = third;
+    CheckMappedRaw(next, expectedThird, 500, 3, anchor);
+    probe = next;
+    CHECK(!tps::multi_action::TryConsumePendingMount(500, 3, anchor, probe));
+    CHECK(SameRawAction(probe, next));
+    const RawActionWP lastMapped = next;
+
+    CHECK(!tps::multi_action::OnMountedActionCompleted(500, 3, next));
+    CHECK(SameRawAction(next, lastMapped));
+    CHECK(!tps::multi_action::TryConsumePendingMount(500, 3, anchor, out));
+    CHECK(SameRawAction(out, firstMapped));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(500, 3, anchor));
+    const WaypointActionQueue* queue = tps::multi_action::FindQueue(500, 3);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(queue->completed);
+        CHECK(queue->activeIndex == 3);
+        CHECK(queue->items.size() == 3);
+    }
+
+    // Custom radius gates mounting; non-positive radius never consumes.
+    tps::multi_action::Reset();
+    const Vec3 otherAnchor{-4.0f, 7.5f, 2.0f};
+    tps::multi_action::AppendAction(7, 0, otherAnchor, MakeAction(40));
+    RawActionWP a{};
+    a.type = 888;
+    const RawActionWP aSentinel = a;
+    CHECK(!tps::multi_action::TryConsumePendingMount(
+        7, 0, Vec3{otherAnchor.x + 0.45f, otherAnchor.y, otherAnchor.z}, a, 0.2f));
+    CHECK(SameRawAction(a, aSentinel));
+    CHECK(!tps::multi_action::TryConsumePendingMount(7, 0, otherAnchor, a, -1.0f));
+    CHECK(SameRawAction(a, aSentinel));
+    CHECK(tps::multi_action::TryConsumePendingMount(
+        7, 0, Vec3{otherAnchor.x + 0.1f, otherAnchor.y, otherAnchor.z}, a, 0.2f));
+    CHECK(a.type == 40);
+    CHECK(!tps::multi_action::TryConsumePendingMount(7, 0, otherAnchor, a, 0.2f));
+    RawActionWP none{};
+    CHECK(!tps::multi_action::OnMountedActionCompleted(7, 0, none));
+    CHECK(none.type == 0);
+    CHECK(!tps::multi_action::TryConsumePendingMount(7, 0, otherAnchor, a, 0.2f));
+}
+
+void TestPendingMountInvalidation() {
+    tps::multi_action::Reset();
+    const Vec3 anchor{1.0f, 2.0f, 3.0f};
+    const uint32_t idA = tps::multi_action::AppendAction(42, 1, anchor, MakeAction(10));
+    const uint32_t idB = tps::multi_action::AppendAction(42, 1, anchor, MakeAction(11));
+    tps::multi_action::AppendAction(42, 1, anchor, MakeAction(12));
+    RawActionWP out{};
+    CHECK(tps::multi_action::TryConsumePendingMount(42, 1, anchor, out));
+    CHECK(out.type == 10);
+    CHECK(!tps::multi_action::TryConsumePendingMount(42, 1, anchor, out));
+
+    // Moving the active item changes the active queue slot and clears mounted state.
+    CHECK(tps::multi_action::MoveActionDown(42, 1, idA)); // B, A, C
+    const WaypointActionQueue* queue = tps::multi_action::FindQueue(42, 1);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(queue->activeIndex == 0);
+        CHECK(queue->items.size() == 3);
+        if (queue->items.size() == 3) CHECK(queue->items[0].queueItemId == idB);
+    }
+    CHECK(tps::multi_action::TryConsumePendingMount(42, 1, anchor, out));
+    CHECK(out.type == 11);
+    CHECK(!tps::multi_action::TryConsumePendingMount(42, 1, anchor, out));
+
+    // Restoring a snapshot initializes mounted state to -1.
+    const std::vector<WaypointActionQueue> snapshot = tps::multi_action::GetAllQueues();
+    CHECK(snapshot.size() == 1);
+    tps::multi_action::ReplaceAllQueues(snapshot);
+    RawActionWP restored{};
+    CHECK(tps::multi_action::TryConsumePendingMount(42, 1, anchor, restored));
+    CHECK(restored.type == 11);
+    CHECK(!tps::multi_action::TryConsumePendingMount(42, 1, anchor, restored));
+
+    // Appending or removing items invalidates the previously mounted marker.
+    tps::multi_action::Reset();
+    tps::multi_action::AppendAction(8, 0, anchor, MakeAction(20));
+    RawActionWP item{};
+    CHECK(tps::multi_action::TryConsumePendingMount(8, 0, anchor, item));
+    CHECK(item.type == 20);
+    CHECK(!tps::multi_action::TryConsumePendingMount(8, 0, anchor, item));
+    const uint32_t pendingId =
+        tps::multi_action::AppendAction(8, 0, anchor, MakeAction(21));
+    CHECK(pendingId != 0);
+    CHECK(tps::multi_action::TryConsumePendingMount(8, 0, anchor, item));
+    CHECK(item.type == 20);
+    CHECK(!tps::multi_action::TryConsumePendingMount(8, 0, anchor, item));
+    CHECK(tps::multi_action::RemoveAction(8, 0, pendingId));
+    CHECK(tps::multi_action::TryConsumePendingMount(8, 0, anchor, item));
+    CHECK(item.type == 20);
+    CHECK(!tps::multi_action::TryConsumePendingMount(8, 0, anchor, item));
+
+    // Appending to a completed queue revives the appended tail as pending.
+    CHECK(!tps::multi_action::OnMountedActionCompleted(8, 0, item));
+    CHECK(!tps::multi_action::TryConsumePendingMount(8, 0, anchor, item));
+    tps::multi_action::AppendAction(8, 0, anchor, MakeAction(22));
+    RawActionWP revived{};
+    CHECK(tps::multi_action::TryConsumePendingMount(8, 0, anchor, revived));
+    CHECK(revived.type == 22);
+    CHECK(!tps::multi_action::TryConsumePendingMount(8, 0, anchor, revived));
+
+    // A next item returned by completion is already mounted for pending-mount purposes.
+    tps::multi_action::Reset();
+    tps::multi_action::AppendAction(60, 0, anchor, MakeAction(30));
+    tps::multi_action::AppendAction(60, 0, anchor, MakeAction(31));
+    RawActionWP next{};
+    CHECK(tps::multi_action::OnMountedActionCompleted(60, 0, next));
+    CHECK(next.type == 31);
+    RawActionWP probe = next;
+    CHECK(!tps::multi_action::TryConsumePendingMount(60, 0, anchor, probe));
+    CHECK(SameRawAction(probe, next));
+    CHECK(!tps::multi_action::OnMountedActionCompleted(60, 0, next));
+    CHECK(!tps::multi_action::TryConsumePendingMount(60, 0, anchor, probe));
+
+    // Clearing and recreating a queue starts fresh with pending mount available.
+    tps::multi_action::Reset();
+    tps::multi_action::AppendAction(70, 0, anchor, MakeAction(40));
+    RawActionWP consumed{};
+    CHECK(tps::multi_action::TryConsumePendingMount(70, 0, anchor, consumed));
+    CHECK(!tps::multi_action::TryConsumePendingMount(70, 0, anchor, consumed));
+    CHECK(tps::multi_action::ClearQueue(70, 0));
+    tps::multi_action::AppendAction(70, 0, anchor, MakeAction(41));
+    RawActionWP fresh{};
+    CHECK(tps::multi_action::TryConsumePendingMount(70, 0, anchor, fresh));
+    CHECK(fresh.type == 41);
+    CHECK(!tps::multi_action::TryConsumePendingMount(70, 0, anchor, fresh));
 }
 
 void TestExecutionLifecycle() {
@@ -718,7 +978,7 @@ void TestExecutionLifecycle() {
         ids[i] = tps::multi_action::AppendAction(500, 3, anchor, MakeAction(types[i]));
         CHECK(ids[i] != 0);
     }
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(500, 3));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(500, 3, anchor));
     const WaypointActionQueue* queue = tps::multi_action::FindQueue(500, 3);
     CHECK(queue != nullptr);
     if (!queue) return;
@@ -748,7 +1008,7 @@ void TestExecutionLifecycle() {
         if (!queue) return;
         CHECK(queue->activeIndex == i);
         CHECK(!queue->completed);
-        CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(500, 3));
+        CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(500, 3, anchor));
         QueuedAction expected = MakeAction(types[i]);
         expected.queueItemId = ids[i];
         CheckMappedRaw(out, expected, 500, 3, anchor);
@@ -766,7 +1026,7 @@ void TestExecutionLifecycle() {
     CHECK(queue->trooperId == 500);
     CHECK(queue->wpIndex == 3);
     CHECK(SameVec3(queue->anchorPos, anchor));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(500, 3));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(500, 3, anchor));
     CHECK(!tps::multi_action::OnMountedActionCompleted(500, 3, out));
     CHECK(SameRawAction(out, lastMapped));
     queue = tps::multi_action::FindQueue(500, 3);
@@ -794,7 +1054,7 @@ void TestExecutionIsolation() {
     CHECK(SameVec3(out.origin, anchorB));
     const WaypointActionQueue* untouched = tps::multi_action::FindQueue(10, 0);
     CHECK(untouched != nullptr && untouched->activeIndex == 0 && !untouched->completed);
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(10, 0));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(10, 0, anchorA));
     CHECK(tps::multi_action::OnMountedActionCompleted(20, 0, out));
     CHECK(out.type == 6);
     CHECK(!tps::multi_action::OnMountedActionCompleted(20, 0, out));
@@ -807,9 +1067,9 @@ void TestExecutionIsolation() {
     CHECK(out.ownerId == 10 && out.wpIndex == 0);
     CHECK(SameVec3(out.origin, anchorA));
     CHECK(!tps::multi_action::OnMountedActionCompleted(10, 0, out));
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(10, 1));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(10, 1, anchorB));
     CHECK(!tps::multi_action::OnMountedActionCompleted(10, 1, out));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(10, 1));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(10, 1, anchorB));
     CHECK(!tps::multi_action::OnMountedActionCompleted(99, 0, out));
 }
 
@@ -997,7 +1257,7 @@ void TestCodecRuntimeContinuation() {
         }
     }
     tps::multi_action::ReplaceAllQueues(decoded);
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(70, 2));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(70, 2, anchor));
     RawActionWP next{};
     CHECK(tps::multi_action::OnMountedActionCompleted(70, 2, next));
     CHECK(next.type == 13);
@@ -1155,8 +1415,11 @@ int main() {
     Run("remove_erases_empty_queue", TestRemoveErasesEmptyQueue);
     Run("move_up_down_and_boundaries", TestMoveUpDownAndBoundaries);
     Run("clear_trooper_queues", TestClearTrooperQueues);
+    Run("clear_queue_isolation", TestClearQueueIsolation);
     Run("replace_all_and_resync", TestReplaceAllQueuesAndResync);
     Run("should_hold_conditions", TestShouldHoldConditions);
+    Run("pending_mount_lifecycle", TestPendingMountLifecycle);
+    Run("pending_mount_invalidation", TestPendingMountInvalidation);
     Run("execution_lifecycle", TestExecutionLifecycle);
     Run("execution_isolation", TestExecutionIsolation);
     Run("codec_round_trip_all_fields", TestCodecRoundTripAllFields);

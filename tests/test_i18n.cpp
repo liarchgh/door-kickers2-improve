@@ -109,7 +109,12 @@ void TestCompleteness() {
     // Spot-check that the catalogue contains the required public keys.
     const char* requiredKeys[] = {
         "toast_plan_saved", "toast_plan_loaded",
+        "toast_named_slot_saved", "toast_named_slot_empty",
+        "toast_merge_barrier_created", "toast_merge_barrier_failed",
+        "toast_singleop_applied", "toast_sync_self_deadlock",
         "panel_title", "tab_plan", "tab_multi_action", "tab_squad", "tab_sync", "tab_speed",
+        "plan_named_slot_label", "plan_named_slot_hint", "plan_btn_save_named",
+        "sync_merge_barrier_label_fmt",
         "action_reload_weapon", "action_switch_weapon", "action_hide", "action_look_at_dir",
         "action_wait_for_gocode", "action_sprint_toggle", "action_crouch_toggle",
         "action_go_silent_toggle", "action_always_wait_toggle", "action_speed_sync_toggle",
@@ -122,6 +127,31 @@ void TestCompleteness() {
     for (const char* key : requiredKeys) {
         Check(std::strcmp(Tr(key), key) != 0, std::string("dictionary contains key: ") + key);
     }
+}
+
+void TestOverlayWiringStrings() {
+    using namespace tps::i18n;
+    SetGameChineseDetected(false);
+
+    SetLanguagePreference(Language::EnUS);
+    Check(KeyText("plan_btn_save_named") == "Save Named Slot", "EnUS named-slot button text");
+    Check(KeyText("sync_merge_barrier_label_fmt").find("%d") != std::string::npos,
+          "EnUS merge barrier label keeps the waypoint format placeholder");
+
+    SetLanguagePreference(Language::ZhCN);
+    Check(KeyText("plan_btn_save_named") == "保存命名槽位", "ZhCN named-slot button text");
+    Check(KeyText("sync_merge_barrier_label_fmt").find("%d") != std::string::npos,
+          "ZhCN merge barrier label keeps the waypoint format placeholder");
+    for (const char* key : {"toast_named_slot_saved", "toast_named_slot_empty", "toast_merge_barrier_created",
+                            "toast_merge_barrier_failed", "toast_singleop_applied", "toast_sync_self_deadlock",
+                            "plan_named_slot_label", "plan_named_slot_hint", "plan_btn_save_named",
+                            "sync_merge_barrier_label_fmt"}) {
+        std::string zh = KeyText(key);
+        Check(HasCjk(zh) && IsValidUtf8(zh), std::string("ZhCN new UI string contains valid CJK: ") + key);
+    }
+
+    SetGameChineseDetected(false);
+    SetLanguagePreference(Language::Auto);
 }
 
 void TestAutoLanguageAndSwitching() {
@@ -159,9 +189,13 @@ void TestAutoLanguageAndSwitching() {
         "toast_plan_saved", "toast_plan_loaded", "toast_plan_save_failed", "toast_settings_saved",
         "panel_title", "tab_plan", "tab_multi_action", "tab_squad", "tab_sync", "tab_speed",
         "plan_btn_save", "plan_btn_load_full", "plan_btn_load_selected", "plan_btn_delete",
-        "plan_quick_slots", "ma_btn_add_action", "ma_section_queue", "ma_btn_move_up",
+        "plan_quick_slots", "plan_named_slot_label", "plan_named_slot_hint", "plan_btn_save_named",
+        "toast_named_slot_saved", "toast_named_slot_empty",
+        "ma_btn_add_action", "ma_section_queue", "ma_btn_move_up",
         "squad_btn_create", "squad_btn_generate", "squad_hint_ctrl_click", "squad_btn_mark_split",
+        "toast_merge_barrier_created", "toast_merge_barrier_failed", "toast_singleop_applied",
         "sync_btn_create_wait", "sync_btn_create_barrier", "sync_delay_label", "sync_btn_delete",
+        "sync_merge_barrier_label_fmt", "toast_sync_self_deadlock",
         "speed_presets", "settings_language", "lang_auto", "settings_btn_save",
         "tooltip_label_stance", "stance_crouched", "tooltip_label_concealment", "conceal_hidden",
         "tooltip_label_roe", "roe_always_wait", "tooltip_label_distance",
@@ -327,6 +361,7 @@ void TestFormationAndSyncLabels() {
 
 int main() {
     TestCompleteness();
+    TestOverlayWiringStrings();
     TestAutoLanguageAndSwitching();
     TestActionTypeLabels();
     TestFormationAndSyncLabels();

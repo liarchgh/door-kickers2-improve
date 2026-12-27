@@ -99,6 +99,123 @@ TrooperSnapshot MakeTrooper(uint32_t id, float x, float y, float z, float health
     return trooper;
 }
 
+float DistanceXZ(const Vec3& a, const Vec3& b) {
+    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
+}
+
+float PathLengthXZ(const std::vector<Vec3>& points) {
+    float length = 0.0f;
+    for (size_t i = 1; i < points.size(); ++i) length += DistanceXZ(points[i - 1], points[i]);
+    return length;
+}
+
+struct SmoothnessStats {
+    float minDot = 1.0f;
+    int foldbacks = 0;
+    int zeroGroundSegments = 0;
+    float minSpacing = 0.0f;
+    float maxSpacing = 0.0f;
+};
+
+SmoothnessStats AnalyzeSmoothness(const std::vector<Vec3>& points) {
+    SmoothnessStats stats;
+    stats.minSpacing = std::numeric_limits<float>::max();
+    bool hasPrevious = false;
+    float previousX = 0.0f;
+    float previousZ = 0.0f;
+    for (size_t i = 1; i < points.size(); ++i) {
+        const float dx = points[i].x - points[i - 1].x;
+        const float dz = points[i].z - points[i - 1].z;
+        const float spacing = std::sqrt(dx * dx + dz * dz);
+        if (!(spacing > 1e-6f)) {
+            ++stats.zeroGroundSegments;
+            continue;
+        }
+        stats.minSpacing = std::min(stats.minSpacing, spacing);
+        stats.maxSpacing = std::max(stats.maxSpacing, spacing);
+        const float directionX = dx / spacing;
+        const float directionZ = dz / spacing;
+        if (hasPrevious) {
+            const float dot = directionX * previousX + directionZ * previousZ;
+            stats.minDot = std::min(stats.minDot, dot);
+            if (dot <= -0.25f) ++stats.foldbacks;
+        }
+        previousX = directionX;
+        previousZ = directionZ;
+        hasPrevious = true;
+    }
+    if (!hasPrevious) stats.minSpacing = 0.0f;
+    return stats;
+}
+
+float MinForwardDot(const std::vector<Vec3>& points, float forwardX, float forwardZ) {
+    float minimum = 1.0f;
+    for (size_t i = 1; i < points.size(); ++i) {
+        const float dx = points[i].x - points[i - 1].x;
+        const float dz = points[i].z - points[i - 1].z;
+        const float spacing = std::sqrt(dx * dx + dz * dz);
+        if (!(spacing > 1e-6f)) continue;
+        minimum = std::min(minimum, (dx * forwardX + dz * forwardZ) / spacing);
+    }
+    return minimum;
+}
+
+bool ContainsPoint(const std::vector<Vec3>& points, const Vec3& expected, float epsilon = 1e-4f) {
+    for (const Vec3& point : points) {
+        if (std::fabs(point.x - expected.x) <= epsilon &&
+            std::fabs(point.y - expected.y) <= epsilon &&
+            std::fabs(point.z - expected.z) <= epsilon) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int IndexOfPoint(const std::vector<Vec3>& points, const Vec3& expected, float epsilon = 1e-4f) {
+    for (size_t i = 0; i < points.size(); ++i) {
+        const Vec3& point = points[i];
+        if (std::fabs(point.x - expected.x) <= epsilon &&
+            std::fabs(point.y - expected.y) <= epsilon &&
+            std::fabs(point.z - expected.z) <= epsilon) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+bool SamePoints(const std::vector<Vec3>& a, const std::vector<Vec3>& b, float epsilon = 0.0f) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::fabs(a[i].x - b[i].x) > epsilon || std::fabs(a[i].y - b[i].y) > epsilon ||
+            std::fabs(a[i].z - b[i].z) > epsilon) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::vector<Vec3> MakeJitteredLPath(int count, float amplitude, float leg = 8.0f) {
+    std::vector<Vec3> path;
+    path.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(count - 1);
+        const float jitter = ((i % 2) == 0 ? 1.0f : -1.0f) * amplitude +
+                             0.25f * amplitude * std::sin(static_cast<float>(i) * 1.7f);
+        if (t <= 0.5f) {
+            const float u = t / 0.5f;
+            const float weight = std::min(1.0f, std::sin(3.14159265f * u) * 2.0f);
+            path.push_back(Vec3{leg * u, 0.0f, jitter * weight});
+        } else {
+            const float u = (t - 0.5f) / 0.5f;
+            const float weight = std::min(1.0f, std::sin(3.14159265f * u) * 2.0f);
+            path.push_back(Vec3{leg + jitter * weight, 0.0f, leg * u});
+        }
+    }
+    path.front().z = 0.0f;
+    path.back().x = leg;
+    return path;
+}
+
 bool SameSquad(const SquadGroup& left, const SquadGroup& right) {
     if (left.squadId != right.squadId || left.name != right.name ||
         left.memberIds != right.memberIds || left.formation != right.formation ||
@@ -424,17 +541,17 @@ void TestFormationPathGeometry() {
     CHECK_EQ(paths[1].trooperId, 20u);
     CHECK_EQ(paths[2].trooperId, 30u);
     REQUIRE(paths[0].points.size() == 3);
-    REQUIRE(paths[1].points.size() == 3);
-    REQUIRE(paths[2].points.size() == 3);
     for (size_t i = 0; i < leaderPath.size(); ++i) {
         CHECK_POINT(paths[0].points[i], leaderPath[i].x, leaderPath[i].y, leaderPath[i].z);
     }
-    CHECK_POINT(paths[1].points[0], 10.0f, 5.0f, 18.75f);
-    CHECK_POINT(paths[1].points[1], 10.0f, 6.0f, 19.75f);
-    CHECK_POINT(paths[1].points[2], 10.0f, 7.0f, 20.75f);
-    CHECK_POINT(paths[2].points[0], 10.0f, 5.0f, 17.5f);
-    CHECK_POINT(paths[2].points[1], 10.0f, 6.0f, 18.5f);
-    CHECK_POINT(paths[2].points[2], 10.0f, 7.0f, 19.5f);
+    // V2 Column follows the leader's arc: slot 1 walks to arc 0.75m, rear slot stays at the start point.
+    REQUIRE(paths[1].points.size() == 4);
+    for (size_t i = 0; i < paths[1].points.size(); ++i) {
+        const float t = static_cast<float>(i) / 3.0f;
+        CHECK_POINT(paths[1].points[i], 10.0f, 5.0f + 0.75f * t, 20.0f + 0.75f * t);
+    }
+    REQUIRE(paths[2].points.size() == 1);
+    CHECK_POINT(paths[2].points[0], 10.0f, 5.0f, 20.0f);
 
     // Wedge travelling east (+X): right in XZ is (0, -1), so lateral offset shifts z down and rear offset shifts x back.
     squad.formation = FormationType::Wedge;
@@ -443,22 +560,37 @@ void TestFormationPathGeometry() {
     leaderPath = {{0.0f, 3.0f, 0.0f}, {2.0f, 4.0f, 0.0f}};
     paths = sf::GenerateFormationPaths(squad, leaderPath);
     REQUIRE(paths.size() == 2);
-    REQUIRE(paths[1].points.size() == 2);
-    CHECK_POINT(paths[1].points[0], -0.85f, 3.0f, -0.75f);
-    CHECK_POINT(paths[1].points[1], 1.15f, 4.0f, -0.75f);
+    REQUIRE(paths[1].points.size() == 7);
+    for (size_t i = 0; i < paths[1].points.size(); ++i) {
+        const float t = static_cast<float>(i) / 6.0f;
+        CHECK_POINT(paths[1].points[i], -0.85f + 2.0f * t, 3.0f + t, -0.75f);
+    }
 
-    // Turning path in XZ: central difference at the middle node, forward/backward at the ends.
+    // Turning path in XZ: the smoothed tangent rounds the corner and the right-side member arcs smoothly outside.
     squad.formation = FormationType::Line;
     squad.spacing = 1.25f;
     squad.memberIds = {1, 2};
     leaderPath = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 1.0f}};
     paths = sf::GenerateFormationPaths(squad, leaderPath);
     REQUIRE(paths.size() == 2);
-    REQUIRE(paths[1].points.size() == 3);
-    CHECK_POINT(paths[1].points[0], 0.0f, 0.0f, -1.25f);
-    const float diagonal = 1.25f * std::sqrt(0.5f);
-    CHECK_POINT(paths[1].points[1], 1.0f + diagonal, 0.0f, -diagonal);
-    CHECK_POINT(paths[1].points[2], 2.25f, 0.0f, 1.0f);
+    const float expectedLineCorner[][3] = {
+        {0.000000f, 0.0f, -1.250000f}, {0.286290f, 0.0f, -1.200606f},
+        {0.572580f, 0.0f, -1.151212f}, {0.858870f, 0.0f, -1.101818f},
+        {1.145160f, 0.0f, -1.052423f}, {1.422307f, 0.0f, -0.875938f},
+        {1.699453f, 0.0f, -0.699453f}, {1.875938f, 0.0f, -0.422306f},
+        {2.052423f, 0.0f, -0.145160f}, {2.101818f, 0.0f, 0.141130f},
+        {2.151212f, 0.0f, 0.427420f},  {2.200606f, 0.0f, 0.713710f},
+        {2.250000f, 0.0f, 1.000000f},
+    };
+    REQUIRE(paths[1].points.size() == sizeof(expectedLineCorner) / sizeof(expectedLineCorner[0]));
+    for (size_t i = 0; i < paths[1].points.size(); ++i) {
+        CHECK_POINT(paths[1].points[i], expectedLineCorner[i][0], expectedLineCorner[i][1],
+                    expectedLineCorner[i][2]);
+    }
+    const SmoothnessStats lineCornerStats = AnalyzeSmoothness(paths[1].points);
+    CHECK(lineCornerStats.foldbacks == 0);
+    CHECK(lineCornerStats.minDot > 0.8f);
+    CHECK(lineCornerStats.zeroGroundSegments == 0);
 
     // A single waypoint is degenerate: tangent falls back to (0, 1) in XZ, right to (1, 0).
     squad.formation = FormationType::Column;
@@ -486,8 +618,10 @@ void TestFormationPathGeometry() {
     squad.memberIds.clear();
     CHECK(sf::GenerateFormationPaths(squad, leaderPath).empty());
 
-    // The leader path is passed through untouched even when obstacle callbacks reject every point.
+    // The leader path is passed through untouched and never queried; blocked followers fall back to the start point.
     squad.memberIds = {7, 8};
+    squad.formation = FormationType::Column;
+    squad.spacing = 1.0f;
     leaderPath = {{5.0f, 5.0f, 3.0f}, {5.0f, 7.0f, 4.0f}};
     int leaderQueries = 0;
     const auto rejectAll = [&leaderQueries](const Vec2& point) {
@@ -500,9 +634,8 @@ void TestFormationPathGeometry() {
     CHECK_POINT(paths[0].points[0], 5.0f, 5.0f, 3.0f);
     CHECK_POINT(paths[0].points[1], 5.0f, 7.0f, 4.0f);
     CHECK_EQ(leaderQueries, 0);
-    REQUIRE(paths[1].points.size() == 2);
+    REQUIRE(paths[1].points.size() == 1);
     CHECK_POINT(paths[1].points[0], 5.0f, 5.0f, 3.0f);
-    CHECK_POINT(paths[1].points[1], 5.0f, 7.0f, 4.0f);
 }
 
 void TestObstacleAvoidance() {
@@ -512,8 +645,14 @@ void TestObstacleAvoidance() {
     squad.memberIds = {1, 2};
     squad.formation = FormationType::Line;
     squad.spacing = 2.0f;
-    // Slot 1 sits at local (+2, 0); with the fallback tangent its world candidate is (2, 9, 0) in (x, y_up, z).
+    // Slot 1 sits at local (+2, 0); the degenerate tangent gives the world candidate (2, 9, 0).
     const std::vector<Vec3> leaderPath = {{0.0f, 9.0f, 0.0f}};
+    const auto checkSingle = [](const std::vector<sf::MemberGeneratedPath>& paths, float x, float z) {
+        CHECK(paths.size() == 2);
+        if (paths.size() != 2) return;
+        CHECK(paths[1].points.size() == 1);
+        if (!paths[1].points.empty()) CHECK_POINT(paths[1].points[0], x, 9.0f, z);
+    };
 
     {
         int closestCalls = 0;
@@ -527,10 +666,9 @@ void TestObstacleAvoidance() {
             return false;
         };
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
-        REQUIRE(paths.size() == 2);
-        REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 1.0f, 9.0f, 0.0f);
-        CHECK_EQ(clearCalls, 2);
+        // V2 tries 0.75 first (x = 1.5 is still rejected at this open boundary), then 0.5 -> x = 1.0.
+        checkSingle(paths, 1.0f, 0.0f);
+        CHECK(clearCalls > 0);
         CHECK_EQ(closestCalls, 0);
     }
     {
@@ -543,9 +681,7 @@ void TestObstacleAvoidance() {
             return true;
         };
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
-        REQUIRE(paths.size() == 2);
-        REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 0.5f, 9.0f, 0.0f);
+        checkSingle(paths, 0.5f, 0.0f);
         CHECK_EQ(closestCalls, 0);
     }
     {
@@ -555,32 +691,21 @@ void TestObstacleAvoidance() {
             return point.x <= 0.3f;
         };
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear);
-        REQUIRE(paths.size() == 2);
-        REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 0.0f, 9.0f, 0.0f);
-        CHECK_EQ(clearCalls, 3);
+        checkSingle(paths, 0.0f, 0.0f);
+        CHECK(clearCalls > 0);
     }
     {
         int closestCalls = 0;
-        int clearCalls = 0;
-        Vec2 requested{};
-        const auto isClear = [&clearCalls](const Vec2& point) {
-            ++clearCalls;
-            return point.x <= 0.3f;
-        };
-        const auto closest = [&closestCalls, &requested](const Vec2& blocked, Vec2& snapped) {
+        const auto isClear = [](const Vec2& point) { return point.x <= 0.3f; };
+        const auto closest = [&closestCalls](const Vec2&, Vec2& snapped) {
             ++closestCalls;
-            requested = blocked;
             snapped = Vec2{0.25f, 0.1f};
             return true;
         };
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
-        REQUIRE(paths.size() == 2);
-        REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 0.25f, 9.0f, 0.1f);
-        CHECK_VEC2(requested, 2.0f, 0.0f);
-        CHECK_EQ(closestCalls, 1);
-        CHECK_EQ(clearCalls, 4);
+        // Scale 0.0 is reached first when the leader itself is clear, so closest-clear is not needed here.
+        checkSingle(paths, 0.0f, 0.0f);
+        CHECK_EQ(closestCalls, 0);
     }
     {
         int closestCalls = 0;
@@ -591,10 +716,9 @@ void TestObstacleAvoidance() {
             return true;
         };
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
-        REQUIRE(paths.size() == 2);
-        REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 0.0f, 9.0f, 0.0f);
-        CHECK_EQ(closestCalls, 1);
+        // The snapped point (0.2) is itself rejected by isClear; the leader remains the last resort.
+        checkSingle(paths, 0.0f, 0.0f);
+        CHECK_EQ(closestCalls, 0);
     }
     {
         int closestCalls = 0;
@@ -604,10 +728,8 @@ void TestObstacleAvoidance() {
             return false;
         };
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
-        REQUIRE(paths.size() == 2);
-        REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 0.0f, 9.0f, 0.0f);
-        CHECK_EQ(closestCalls, 1);
+        checkSingle(paths, 0.0f, 0.0f);
+        CHECK_EQ(closestCalls, 0);
     }
     {
         int clearCalls = 0;
@@ -622,10 +744,8 @@ void TestObstacleAvoidance() {
             return true;
         };
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
-        REQUIRE(paths.size() == 2);
-        REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 2.0f, 9.0f, 0.0f);
-        CHECK_EQ(clearCalls, 1);
+        checkSingle(paths, 2.0f, 0.0f);
+        CHECK(clearCalls > 0);
         CHECK_EQ(closestCalls, 0);
     }
     {
@@ -636,9 +756,7 @@ void TestObstacleAvoidance() {
             return true;
         };
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, nullptr, closest);
-        REQUIRE(paths.size() == 2);
-        REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 2.0f, 9.0f, 0.0f);
+        checkSingle(paths, 2.0f, 0.0f);
         CHECK_EQ(closestCalls, 0);
     }
 }
@@ -711,20 +829,20 @@ void TestSplitAndMergeSegments() {
     CHECK_EQ(paths[0].trooperId, 10u);
     CHECK_EQ(paths[1].trooperId, 20u);
     CHECK_EQ(paths[2].trooperId, 30u);
-    REQUIRE(paths[1].points.size() == leaderPath.size());
-    REQUIRE(paths[2].points.size() == leaderPath.size());
-    CHECK_POINT(paths[1].points[0], 0.0f, 1.0f, -2.0f);
-    CHECK_POINT(paths[1].points[1], 0.0f, 2.0f, -1.0f);
-    CHECK_POINT(paths[1].points[2], 0.0f, 3.0f, 2.0f);
-    CHECK_POINT(paths[1].points[3], 0.0f, 4.0f, 1.0f);
-    CHECK_POINT(paths[1].points[4], 0.0f, 5.0f, 2.0f);
-    CHECK_POINT(paths[1].points[5], 0.0f, 6.0f, 3.0f);
-    CHECK_POINT(paths[2].points[0], 0.0f, 1.0f, -4.0f);
-    CHECK_POINT(paths[2].points[1], 0.0f, 2.0f, -3.0f);
-    CHECK_POINT(paths[2].points[2], 0.0f, 3.0f, 2.0f);
-    CHECK_POINT(paths[2].points[3], 0.0f, 4.0f, -1.0f);
-    CHECK_POINT(paths[2].points[4], 0.0f, 5.0f, 0.0f);
-    CHECK_POINT(paths[2].points[5], 0.0f, 6.0f, 1.0f);
+    // V2 refines each non-split gap; the split interior stays verbatim at the original leader waypoint.
+    REQUIRE(paths[1].points.size() == 12);
+    CHECK_POINT(paths[1].points.front(), 0.0f, 1.0f, -2.0f);
+    CHECK_POINT(paths[1].points.back(), 0.0f, 6.0f, 3.0f);
+    CHECK(ContainsPoint(paths[1].points, Vec3{0.0f, 2.0f, -1.0f}));
+    CHECK(ContainsPoint(paths[1].points, Vec3{0.0f, 3.0f, 2.0f}));
+    CHECK(ContainsPoint(paths[1].points, Vec3{0.0f, 4.0f, 1.0f}));
+    REQUIRE(paths[2].points.size() == 12);
+    CHECK_POINT(paths[2].points.front(), 0.0f, 1.0f, -4.0f);
+    CHECK_POINT(paths[2].points.back(), 0.0f, 6.0f, 1.0f);
+    CHECK(ContainsPoint(paths[2].points, Vec3{0.0f, 2.0f, -3.0f}));
+    CHECK(ContainsPoint(paths[2].points, Vec3{0.0f, 3.0f, 2.0f}));
+    CHECK(!ContainsPoint(paths[2].points, Vec3{0.0f, 3.0f, -2.0f}));
+    CHECK(ContainsPoint(paths[2].points, Vec3{0.0f, 4.0f, -1.0f}));
 
     // Open split at index 1: index 1 keeps its formation slot, later indices follow the leader.
     const uint32_t openId = sf::CreateSquad("Open Split", {40, 50}, FormationType::Column, 1.0f);
@@ -736,11 +854,11 @@ void TestSplitAndMergeSegments() {
     };
     const auto openPaths = sf::GenerateFormationPaths(*squad, openLeader);
     REQUIRE(openPaths.size() == 2);
-    REQUIRE(openPaths[1].points.size() == 4);
+    REQUIRE(openPaths[1].points.size() == 6);
     CHECK_POINT(openPaths[1].points[0], 0.0f, 0.0f, -1.0f);
-    CHECK_POINT(openPaths[1].points[1], 0.0f, 0.0f, 0.0f);
-    CHECK_POINT(openPaths[1].points[2], 0.0f, 0.0f, 2.0f);
-    CHECK_POINT(openPaths[1].points[3], 0.0f, 0.0f, 3.0f);
+    CHECK(ContainsPoint(openPaths[1].points, Vec3{0.0f, 0.0f, 0.0f}));
+    CHECK_POINT(openPaths[1].points[4], 0.0f, 0.0f, 2.0f);
+    CHECK_POINT(openPaths[1].points[5], 0.0f, 0.0f, 3.0f);
 }
 
 void TestSplitPathPreservation() {
@@ -771,37 +889,48 @@ void TestSplitPathPreservation() {
     CHECK_EQ(paths[0].trooperId, 10u);
     CHECK_EQ(paths[1].trooperId, 20u);
     CHECK_EQ(paths[2].trooperId, 30u);
-    for (const auto& path : paths) REQUIRE(path.points.size() == leaderPath.size());
-
+    REQUIRE(paths[0].points.size() == leaderPath.size());
     for (size_t i = 0; i < leaderPath.size(); ++i) {
-        const float f = static_cast<float>(i);
-        CHECK_POINT(paths[0].points[i], 10.0f, f + 1.0f, f);
-        // Strictly inside closed split (1, 4): indices 2 and 3 keep member 20's own waypoints.
-        if (i == 2 || i == 3) {
-            CHECK_POINT(paths[1].points[i], existing20[i].x, existing20[i].y, existing20[i].z);
-        } else {
-            CHECK_POINT(paths[1].points[i], 10.0f, f + 1.0f, f - 2.0f);
-        }
-        // Member 30 has no existing path, so it keeps the old fallback of the leader's point.
-        if (i == 2 || i == 3) {
-            CHECK_POINT(paths[2].points[i], 10.0f, f + 1.0f, f);
-        } else {
-            CHECK_POINT(paths[2].points[i], 10.0f, f + 1.0f, f - 4.0f);
-        }
+        CHECK_POINT(paths[0].points[i], leaderPath[i].x, leaderPath[i].y, leaderPath[i].z);
     }
+    // V2 refines the non-split gaps but preserves the strictly-inside branch waypoints verbatim.
+    REQUIRE(paths[1].points.size() == 16);
+    CHECK_POINT(paths[1].points.front(), 10.0f, 1.0f, -2.0f);
+    CHECK_POINT(paths[1].points.back(), 10.0f, 8.0f, 5.0f);
+    CHECK(ContainsPoint(paths[1].points, Vec3{10.0f, 2.0f, -1.0f}));
+    CHECK(ContainsPoint(paths[1].points, Vec3{10.0f, 5.0f, 2.0f}));
+    const int existingFirst = IndexOfPoint(paths[1].points, existing20[2]);
+    const int existingSecond = IndexOfPoint(paths[1].points, existing20[3]);
+    CHECK(existingFirst >= 0);
+    CHECK(existingSecond > existingFirst);
+    CHECK(!ContainsPoint(paths[1].points, existing20[0]));
+    CHECK(!ContainsPoint(paths[1].points, existing20[4]));
+    CHECK(!ContainsPoint(paths[1].points, Vec3{10.0f, 3.0f, 0.0f}));
+
+    REQUIRE(paths[2].points.size() == 16);
+    CHECK_POINT(paths[2].points.front(), 10.0f, 1.0f, -3.0f - 1.0f);
+    CHECK_POINT(paths[2].points.back(), 10.0f, 8.0f, 3.0f);
+    CHECK(ContainsPoint(paths[2].points, Vec3{10.0f, 2.0f, -3.0f}));
+    CHECK(ContainsPoint(paths[2].points, Vec3{10.0f, 5.0f, 0.0f}));
+    // No independent path: only the branch interior falls back to the raw leader waypoints.
+    CHECK(ContainsPoint(paths[2].points, leaderPath[2]));
+    CHECK(ContainsPoint(paths[2].points, leaderPath[3]));
+    CHECK(!ContainsPoint(paths[2].points, Vec3{10.0f, 3.0f, -2.0f}));
 
     // An existing path shorter than the leader path falls back per missing index.
     existing.clear();
     existing[20] = {existing20[0], existing20[1], existing20[2]};
     paths = sf::GenerateFormationPaths(*squad, leaderPath, nullptr, nullptr, &existing);
     REQUIRE(paths.size() == 3);
-    REQUIRE(paths[1].points.size() == leaderPath.size());
+    REQUIRE(paths[1].points.size() == 16);
     CHECK_POINT(paths[1].points[0], 10.0f, 1.0f, -2.0f);
-    CHECK_POINT(paths[1].points[1], 10.0f, 2.0f, -1.0f);
-    CHECK_POINT(paths[1].points[2], existing20[2].x, existing20[2].y, existing20[2].z);
-    CHECK_POINT(paths[1].points[3], 10.0f, 4.0f, 3.0f);
-    CHECK_POINT(paths[1].points[4], 10.0f, 5.0f, 2.0f);
-    CHECK_POINT(paths[1].points[5], 10.0f, 6.0f, 3.0f);
+    CHECK(ContainsPoint(paths[1].points, Vec3{10.0f, 2.0f, -1.0f}));
+    const int keptExisting = IndexOfPoint(paths[1].points, existing20[2]);
+    CHECK(keptExisting >= 0);
+    CHECK(!ContainsPoint(paths[1].points, existing20[3]));
+    // Index 3 is missing from the short existing path, so the raw leader waypoint is kept there.
+    const int fallbackIndex = IndexOfPoint(paths[1].points, leaderPath[3]);
+    CHECK(fallbackIndex > keptExisting);
 
     // Open split: every index after splitWpIndex is preserved; the split anchor is not.
     sf::Reset();
@@ -823,15 +952,14 @@ void TestSplitPathPreservation() {
     existing[50] = existing50;
     auto openPaths = sf::GenerateFormationPaths(*openSquad, openLeader, nullptr, nullptr, &existing);
     REQUIRE(openPaths.size() == 2);
-    REQUIRE(openPaths[1].points.size() == openLeader.size());
-    for (size_t i = 0; i < openLeader.size(); ++i) {
-        if (i > 2) {
-            CHECK_POINT(openPaths[1].points[i], existing50[i].x, existing50[i].y, existing50[i].z);
-        } else {
-            CHECK_POINT(openPaths[1].points[i], 0.0f, static_cast<float>(i) + 1.0f,
-                        static_cast<float>(i) - 1.0f);
-        }
-    }
+    REQUIRE(openPaths[1].points.size() == 9);
+    CHECK_POINT(openPaths[1].points.front(), 0.0f, 1.0f, -1.0f);
+    CHECK(ContainsPoint(openPaths[1].points, Vec3{0.0f, 3.0f, 1.0f}));
+    CHECK(!ContainsPoint(openPaths[1].points, existing50[2]));
+    const int openFirst = IndexOfPoint(openPaths[1].points, existing50[3]);
+    const int openSecond = IndexOfPoint(openPaths[1].points, existing50[4]);
+    CHECK_EQ(openFirst, 7);
+    CHECK_EQ(openSecond, 8);
 
     // Multiple closed splits preserve only indices strictly inside each segment.
     sf::Reset();
@@ -856,15 +984,21 @@ void TestSplitPathPreservation() {
     existing[70] = existing70;
     auto multiPaths = sf::GenerateFormationPaths(*multiSquad, multiLeader, nullptr, nullptr, &existing);
     REQUIRE(multiPaths.size() == 2);
-    REQUIRE(multiPaths[1].points.size() == multiLeader.size());
-    for (size_t i = 0; i < multiLeader.size(); ++i) {
-        const float f = static_cast<float>(i);
-        if (i == 2 || i == 6) {
-            CHECK_POINT(multiPaths[1].points[i], existing70[i].x, existing70[i].y, existing70[i].z);
-        } else {
-            CHECK_POINT(multiPaths[1].points[i], 0.0f, f + 1.0f, f - 2.0f);
-        }
-    }
+    REQUIRE(multiPaths[1].points.size() == 17);
+    CHECK_POINT(multiPaths[1].points.front(), 0.0f, 1.0f, -2.0f);
+    CHECK_POINT(multiPaths[1].points.back(), 0.0f, 9.0f, 6.0f);
+    CHECK(ContainsPoint(multiPaths[1].points, Vec3{0.0f, 2.0f, -1.0f}));
+    CHECK(ContainsPoint(multiPaths[1].points, Vec3{0.0f, 4.0f, 1.0f}));
+    CHECK(ContainsPoint(multiPaths[1].points, Vec3{0.0f, 6.0f, 3.0f}));
+    CHECK(ContainsPoint(multiPaths[1].points, Vec3{0.0f, 8.0f, 5.0f}));
+    const int multiFirst = IndexOfPoint(multiPaths[1].points, existing70[2]);
+    const int multiSecond = IndexOfPoint(multiPaths[1].points, existing70[6]);
+    CHECK(multiFirst > 0);
+    CHECK(multiSecond > multiFirst);
+    CHECK(!ContainsPoint(multiPaths[1].points, existing70[1]));
+    CHECK(!ContainsPoint(multiPaths[1].points, existing70[3]));
+    CHECK(!ContainsPoint(multiPaths[1].points, existing70[5]));
+    CHECK(!ContainsPoint(multiPaths[1].points, existing70[7]));
 
     // With existing paths supplied, obstacle resolution still runs outside splits and at anchors only.
     SquadGroup obstacleSquad;
@@ -892,16 +1026,294 @@ void TestSplitPathPreservation() {
     auto obstaclePaths =
         sf::GenerateFormationPaths(obstacleSquad, obstacleLeader, isClear, nullptr, &existing);
     REQUIRE(obstaclePaths.size() == 2);
-    REQUIRE(obstaclePaths[1].points.size() == obstacleLeader.size());
-    for (size_t i = 0; i < obstacleLeader.size(); ++i) {
-        const float f = static_cast<float>(i);
-        if (i == 2 || i == 3) {
-            CHECK_POINT(obstaclePaths[1].points[i], existing2[i].x, existing2[i].y, existing2[i].z);
-        } else {
-            CHECK_POINT(obstaclePaths[1].points[i], 10.0f, f + 1.0f, f - 2.0f);
+    REQUIRE(obstaclePaths[1].points.size() == 10);
+    CHECK_POINT(obstaclePaths[1].points.front(), 10.0f, 1.0f, -2.0f);
+    CHECK_POINT(obstaclePaths[1].points.back(), 10.0f, 6.0f, 3.0f);
+    CHECK(ContainsPoint(obstaclePaths[1].points, Vec3{10.0f, 2.0f, -1.0f}));
+    CHECK(ContainsPoint(obstaclePaths[1].points, Vec3{10.0f, 5.0f, 2.0f}));
+    const int obstacleFirst = IndexOfPoint(obstaclePaths[1].points, existing2[2]);
+    const int obstacleSecond = IndexOfPoint(obstaclePaths[1].points, existing2[3]);
+    CHECK(obstacleFirst > 0);
+    CHECK_EQ(obstacleSecond, obstacleFirst + 1);
+    CHECK(!ContainsPoint(obstaclePaths[1].points, existing2[1]));
+    CHECK(!ContainsPoint(obstaclePaths[1].points, existing2[4]));
+    CHECK(!ContainsPoint(obstaclePaths[1].points, Vec3{10.0f, 3.0f, 0.0f}));
+    CHECK(clearCalls > 0);
+}
+
+void TestJitteredLSmoothness() {
+    sf::Reset();
+    const int pointCount = 84;
+    const std::vector<Vec3> jittered = MakeJitteredLPath(pointCount, 0.05f);
+    const std::vector<Vec3> clean = MakeJitteredLPath(pointCount, 0.0f);
+    const std::vector<Vec3> cleanJitterCheck = MakeJitteredLPath(pointCount, 0.05f);
+    CHECK(SamePoints(jittered, cleanJitterCheck));
+    const float rawLength = PathLengthXZ(jittered);
+    CHECK(rawLength > 17.0f);
+    const FormationType formations[] = {FormationType::DoubleColumn, FormationType::Wedge,
+                                        FormationType::Line, FormationType::Column};
+    for (FormationType formation : formations) {
+        SquadGroup squad;
+        squad.memberIds = {1, 2, 3, 4, 5, 6, 7};
+        squad.formation = formation;
+        squad.spacing = 1.25f;
+        const auto paths = sf::GenerateFormationPaths(squad, jittered);
+        const auto smoothBaseline = sf::GenerateFormationPaths(squad, clean);
+        REQUIRE(paths.size() == 7);
+        REQUIRE(smoothBaseline.size() == 7);
+        // Slot 0 is always the untouched input, jitter included.
+        CHECK(SamePoints(paths[0].points, jittered));
+        float totalNoisy = 0.0f;
+        float totalBaseline = 0.0f;
+        for (size_t slot = 1; slot < paths.size(); ++slot) {
+            const std::vector<Vec3>& points = paths[slot].points;
+            REQUIRE(points.size() >= 2);
+            const SmoothnessStats stats = AnalyzeSmoothness(points);
+            CHECK_EQ(stats.foldbacks, 0);
+            CHECK(stats.minDot > -0.25f);
+            CHECK_EQ(stats.zeroGroundSegments, 0);
+            CHECK(points.size() < jittered.size());
+            CHECK(stats.minSpacing >= 0.12f);
+            CHECK(stats.maxSpacing <= 0.36f);
+            const float noisyLength = PathLengthXZ(points);
+            const float baselineLength = PathLengthXZ(smoothBaseline[slot].points);
+            CHECK(noisyLength <= baselineLength + 0.9f);
+            if (formation == FormationType::Column) {
+                CHECK(noisyLength < rawLength * 0.9f);
+            }
+            totalNoisy += noisyLength;
+            totalBaseline += baselineLength;
+        }
+        CHECK(totalNoisy <= totalBaseline + 3.0f);
+    }
+}
+
+void TestOriginBlendForwardEntry() {
+    sf::Reset();
+    const std::vector<Vec3> leader = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 3.0f}, {0.0f, 0.0f, 6.0f},
+                                      {0.0f, 0.0f, 9.0f}, {0.0f, 0.0f, 12.0f}};
+    const std::unordered_map<uint32_t, Vec3> origins = {
+        {2, Vec3{0.9f, 0.0f, -1.6f}},
+        {3, Vec3{-1.1f, 0.0f, -2.2f}},
+        {4, Vec3{-0.3f, 0.0f, -3.1f}},
+    };
+    const FormationType formations[] = {FormationType::Column, FormationType::DoubleColumn,
+                                        FormationType::Line, FormationType::Wedge,
+                                        FormationType::Staggered};
+    for (FormationType formation : formations) {
+        SquadGroup squad;
+        squad.memberIds = {1, 2, 3, 4};
+        squad.formation = formation;
+        squad.spacing = 1.25f;
+        const auto paths = sf::GenerateFormationPaths(squad, leader, nullptr, nullptr, nullptr, &origins);
+        REQUIRE(paths.size() == 4);
+        for (size_t slot = 1; slot < paths.size(); ++slot) {
+            const uint32_t id = static_cast<uint32_t>(slot + 1);
+            const Vec3& origin = origins.at(id);
+            const std::vector<Vec3>& points = paths[slot].points;
+            REQUIRE(points.size() >= 2);
+            // The follower starts exactly at its own origin, not at a precomputed rear formation slot.
+            CHECK_POINT(points.front(), origin.x, origin.y, origin.z);
+            const SmoothnessStats stats = AnalyzeSmoothness(points);
+            CHECK_EQ(stats.foldbacks, 0);
+            CHECK(stats.minDot > 0.0f);
+            CHECK_EQ(stats.zeroGroundSegments, 0);
+            // The leader heads straight +Z: every blended/forward segment must make forward progress.
+            CHECK(MinForwardDot(points, 0.0f, 1.0f) > 0.25f);
+            if (formation == FormationType::Column) {
+                const float trail = static_cast<float>(slot) * 1.25f;
+                CHECK_POINT(points.back(), 0.0f, 0.0f, 12.0f - trail);
+            }
         }
     }
-    CHECK_EQ(clearCalls, 4);
+
+    // Short Column path: never extrapolate behind the leader or walk backwards to chase a rear slot.
+    SquadGroup column;
+    column.memberIds = {1, 2, 3};
+    column.formation = FormationType::Column;
+    column.spacing = 1.25f;
+    const std::vector<Vec3> shortLeader = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.6f}};
+    const Vec3 farOrigin{0.0f, 0.0f, -2.0f};
+    const Vec3 alreadyClose{-0.0f, 0.0f, 0.3f};
+    const std::unordered_map<uint32_t, Vec3> shortOrigins = {{2, farOrigin}, {3, alreadyClose}};
+    const auto shortPaths =
+        sf::GenerateFormationPaths(column, shortLeader, nullptr, nullptr, nullptr, &shortOrigins);
+    REQUIRE(shortPaths.size() == 3);
+    const std::vector<Vec3>& approaching = shortPaths[1].points;
+    REQUIRE(approaching.size() >= 3);
+    CHECK_POINT(approaching.front(), farOrigin.x, farOrigin.y, farOrigin.z);
+    float previousDistance = DistanceXZ(approaching.front(), shortLeader.back());
+    CHECK(previousDistance > 1.25f);
+    for (size_t i = 1; i < approaching.size(); ++i) {
+        const float distance = DistanceXZ(approaching[i], shortLeader.back());
+        CHECK(distance <= previousDistance + 1e-3f);
+        CHECK(distance >= 1.25f - 1e-3f);
+        previousDistance = distance;
+    }
+    CHECK_NEAR(previousDistance, 1.25f, 1e-3f);
+    CHECK_NEAR(approaching.back().z, 0.6f - 1.25f, 1e-3f);
+    CHECK(MinForwardDot(approaching, 0.0f, 1.0f) > 0.99f);
+    // Already inside the requested gap: stay put instead of retreating.
+    REQUIRE(shortPaths[2].points.size() == 1);
+    CHECK_POINT(shortPaths[2].points[0], alreadyClose.x, alreadyClose.y, alreadyClose.z);
+}
+
+void TestNarrowDoorCorridorTuck() {
+    sf::Reset();
+    const float wallX0 = 8.7f;
+    const float wallX1 = 9.3f;
+    const float gapHalf = 0.43f;
+    const float wallZ = 50.0f;
+    const auto inWall = [=](const Vec2& point) {
+        return point.x >= wallX0 && point.x <= wallX1 && std::fabs(point.y) >= gapHalf &&
+               std::fabs(point.y) <= wallZ;
+    };
+    const auto isClear = [&inWall](const Vec2& point) { return !inWall(point); };
+    const auto closestClear = [=](const Vec2& point, Vec2& out) {
+        if (!inWall(point)) {
+            out = point;
+            return true;
+        }
+        out = Vec2{std::clamp(point.x, wallX0 + 0.02f, wallX1 - 0.02f),
+                   (point.y >= 0.0f ? 1.0f : -1.0f) * (gapHalf - 0.02f)};
+        return true;
+    };
+    const auto hitsRect = [](const Vec2& a, const Vec2& b, float x0, float x1, float z0, float z1) {
+        float t0 = 0.0f;
+        float t1 = 1.0f;
+        const float dx = b.x - a.x;
+        const float dz = b.y - a.y;
+        const auto clip = [&t0, &t1](float p, float q) {
+            if (std::fabs(p) < 1e-9f) return q >= 0.0f;
+            const float ratio = q / p;
+            if (p < 0.0f) {
+                if (ratio > t1) return false;
+                if (ratio > t0) t0 = ratio;
+            } else {
+                if (ratio < t0) return false;
+                if (ratio < t1) t1 = ratio;
+            }
+            return true;
+        };
+        if (!clip(-dx, a.x - x0) || !clip(dx, x1 - a.x) || !clip(-dz, a.y - z0) ||
+            !clip(dz, z1 - a.y)) {
+            return false;
+        }
+        return t0 <= t1;
+    };
+    const auto lineHits = [=](const Vec2& a, const Vec2& b) {
+        return hitsRect(a, b, wallX0, wallX1, gapHalf, wallZ) ||
+               hitsRect(a, b, wallX0, wallX1, -wallZ, -gapHalf);
+    };
+    std::vector<Vec3> leader;
+    for (int i = 0; i <= 100; ++i) {
+        leader.push_back(Vec3{20.0f * static_cast<float>(i) / 100.0f, 1.5f, 0.0f});
+    }
+
+    const FormationType formations[] = {FormationType::Column, FormationType::DoubleColumn,
+                                        FormationType::Line, FormationType::Wedge,
+                                        FormationType::Staggered};
+    for (FormationType formation : formations) {
+        SquadGroup squad;
+        squad.memberIds = {1, 2, 3, 4, 5, 6, 7};
+        squad.formation = formation;
+        squad.spacing = 1.25f;
+        const auto paths = sf::GenerateFormationPaths(squad, leader, isClear, closestClear, nullptr,
+                                                      nullptr, lineHits);
+        REQUIRE(paths.size() == 7);
+        CHECK(SamePoints(paths[0].points, leader));
+        for (size_t slot = 1; slot < paths.size(); ++slot) {
+            const std::vector<Vec3>& points = paths[slot].points;
+            REQUIRE(points.size() >= 2);
+            const SmoothnessStats stats = AnalyzeSmoothness(points);
+            CHECK_EQ(stats.foldbacks, 0);
+            CHECK(stats.minDot > -0.25f);
+            CHECK_EQ(stats.zeroGroundSegments, 0);
+            for (const Vec3& point : points) {
+                CHECK(isClear(Vec2{point.x, point.z}));
+            }
+            for (size_t i = 1; i < points.size(); ++i) {
+                CHECK(!lineHits(Vec2{points[i - 1].x, points[i - 1].z},
+                                Vec2{points[i].x, points[i].z}));
+            }
+        }
+        if (formation == FormationType::Column) continue;
+
+        // The first follower is wide outside the door, tucks smoothly before it, then fans back out.
+        const std::vector<Vec3>& follower = paths[1].points;
+        const auto widthNear = [&follower](float x) {
+            float best = std::numeric_limits<float>::max();
+            float width = 0.0f;
+            for (const Vec3& point : follower) {
+                const float delta = std::fabs(point.x - x);
+                if (delta < best) {
+                    best = delta;
+                    width = std::fabs(point.z);
+                }
+            }
+            return width;
+        };
+        const float fullWidth = widthNear(3.0f);
+        const float midTuck = widthNear(7.4f);
+        const float tuckedWidth = widthNear(8.4f);
+        const float midExpand = widthNear(10.5f);
+        const float recoveredWidth = widthNear(12.0f);
+        CHECK(fullWidth > 0.1f);
+        CHECK(midTuck > tuckedWidth + 0.005f);
+        CHECK(midTuck < fullWidth - 0.005f);
+        CHECK(tuckedWidth < fullWidth * 0.88f);
+        CHECK(tuckedWidth > 0.0f);
+        CHECK(midExpand > tuckedWidth + 0.005f);
+        CHECK(midExpand < fullWidth - 0.005f);
+        CHECK(recoveredWidth > fullWidth * 0.95f);
+        CHECK(recoveredWidth < fullWidth * 1.05f);
+    }
+}
+
+void TestClosestClearFallback() {
+    sf::Reset();
+    std::vector<Vec3> leader;
+    for (int i = 0; i <= 30; ++i) {
+        leader.push_back(Vec3{0.0f, 0.0f, 6.0f * static_cast<float>(i) / 30.0f});
+    }
+    SquadGroup squad;
+    squad.memberIds = {1, 2};
+    squad.formation = FormationType::Line;
+    squad.spacing = 2.0f;
+    const float cutZ = 3.0f;
+    // Full clearance accepts only the full and 0.75 offsets, plus a narrow island for the snapped point.
+    const auto isClear = [cutZ](const Vec2& point) {
+        if (point.y < cutZ) {
+            return point.x <= 0.01f || point.x >= 1.999f || std::fabs(point.x - 1.8f) < 0.002f;
+        }
+        return point.x <= 1.501f;
+    };
+    int closestCalls = 0;
+    const auto closest = [&closestCalls, cutZ](const Vec2& requested, Vec2& out) {
+        ++closestCalls;
+        if (requested.y < cutZ) {
+            out = Vec2{1.8f, requested.y};
+            return true;
+        }
+        return false;
+    };
+    const auto paths = sf::GenerateFormationPaths(squad, leader, isClear, closest);
+    REQUIRE(paths.size() == 2);
+    REQUIRE(paths[1].points.size() > 3);
+    CHECK(closestCalls > 0);
+    for (const Vec3& point : paths[1].points) {
+        CHECK(isClear(Vec2{point.x, point.z}));
+    }
+    CHECK_NEAR(paths[1].points.front().x, 2.0f, 1e-3f);
+    CHECK_NEAR(paths[1].points.back().x, 1.5f, 1e-3f);
+    bool usedSnappedPoint = false;
+    for (const Vec3& point : paths[1].points) {
+        if (std::fabs(point.x - 1.8f) < 1e-3f) usedSnappedPoint = true;
+    }
+    CHECK(usedSnappedPoint);
+    const SmoothnessStats stats = AnalyzeSmoothness(paths[1].points);
+    CHECK_EQ(stats.foldbacks, 0);
+    CHECK(stats.minDot > 0.5f);
 }
 
 void TestSingleOperatorRecognition() {
@@ -1274,6 +1686,10 @@ int main() {
     RunTest("obstacle avoidance and closest-clear fallback", TestObstacleAvoidance);
     RunTest("split and merge segments", TestSplitAndMergeSegments);
     RunTest("split path preservation for existing member paths", TestSplitPathPreservation);
+    RunTest("V2 jittered L-route smoothness and convergence", TestJitteredLSmoothness);
+    RunTest("V2 origin blend forward entry without U-turn", TestOriginBlendForwardEntry);
+    RunTest("V2 narrow doorway corridor tuck and recovery", TestNarrowDoorCorridorTuck);
+    RunTest("V2 secondary closest-clear snapping fallback", TestClosestClearFallback);
     RunTest("single-operator action recognition", TestSingleOperatorRecognition);
     RunTest("single-operator selection scoring", TestOperatorSelection);
     RunTest("single-operator assignment records", TestSingleOpAssignments);

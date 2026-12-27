@@ -19,6 +19,7 @@
 #include "core/symbols.h"
 #include "core/types.h"
 #include "features/multi_action.h"
+#include "features/plan_history.h"
 #include "features/plan_staging.h"
 #include "features/speed_control.h"
 #include "features/squad_formation.h"
@@ -79,6 +80,16 @@ const uint32_t kGreenU32 = Rgba(96, 224, 138);
 const uint32_t kOrangeU32 = Rgba(255, 168, 64);
 
 constexpr int kQuickSlotCount = 5;
+constexpr float kMinPanelWidth = 460.0f;
+constexpr float kMinPanelHeight = 400.0f;
+constexpr float kSpacingRegenMinDeltaM = 0.05f;
+constexpr int kSpacingRegenMinIntervalMs = 180;
+constexpr float kTooltipIconSize = 16.0f;
+constexpr float kTooltipIconGap = 4.0f;
+constexpr float kTooltipRowSpacingY = 4.0f;
+constexpr int kVkShift = 0x10;
+constexpr int kVkControl = 0x11;
+constexpr int kVkMenu = 0x12;
 
 // eActionType / eGoCode ordinals (the updated ABI header exposes no enum bindings for these).
 constexpr int32_t kActionReloadWeapon = 1;
@@ -180,12 +191,18 @@ void UiTextWrapped(const std::string& text) {
     if (sym::ImGui_TextWrapped.Resolved()) sym::ImGui_TextWrapped("%s", text.c_str());
 }
 
-void UiSameLine() {
-    if (sym::ImGui_SameLine.Resolved()) sym::ImGui_SameLine(0.0f, -1.0f);
+void UiSameLine(float spacing = -1.0f) {
+    if (sym::ImGui_SameLine.Resolved()) sym::ImGui_SameLine(0.0f, spacing);
 }
 
 void UiSeparator() {
     if (sym::ImGui_Separator.Resolved()) sym::ImGui_Separator();
+}
+
+void UiDummy(float width, float height) {
+    if (!sym::ImGui_Dummy.Resolved()) return;
+    ImVec2 size{width, height};
+    sym::ImGui_Dummy(&size);
 }
 
 bool UiButton(const std::string& visible, const std::string& id) {
@@ -198,6 +215,45 @@ bool UiButton(const std::string& visible, const std::string& id) {
     ImVec2 size{0.0f, 0.0f};
     return sym::ImGui_Button(label.c_str(), &size);
 }
+
+float ContentWidth(float winW) {
+    return std::max(160.0f, winW - 24.0f);
+}
+
+float EstimateButtonWidthPx(const std::string& visible) {
+    return EstimateTextWidthPx(visible) + 22.0f;
+}
+
+// Width-aware button flow: emits SameLine only when the estimated button fits the current row.
+class FlowRow {
+  public:
+    explicit FlowRow(float availableWidth, float spacing = 6.0f)
+        : available_(std::max(availableWidth, 1.0f)), spacing_(spacing) {}
+
+    bool Place(float estimatedWidth) {
+        const float w = std::max(estimatedWidth, 0.0f);
+        if (hasAny_ && used_ + spacing_ + w <= available_) {
+            used_ += spacing_ + w;
+            return true;
+        }
+        used_ = w;
+        hasAny_ = true;
+        return false;
+    }
+
+    bool Button(const std::string& visible, const std::string& id) {
+        if (Place(EstimateButtonWidthPx(visible))) UiSameLine();
+        return UiButton(visible, id);
+    }
+
+    float UsedWidth() const { return used_; }
+
+  private:
+    float available_ = 0.0f;
+    float spacing_ = 6.0f;
+    float used_ = 0.0f;
+    bool hasAny_ = false;
+};
 
 bool UiSelectable(const std::string& visible, const std::string& id, bool selected) {
     if (!sym::ImGui_Selectable.Resolved()) return false;
@@ -265,6 +321,27 @@ class WindowScope {
     bool visible_ = false;
 };
 
+// RAII style-color stack that always pops exactly as many colors as it pushed.
+class StyleColorScope {
+  public:
+    void Push(const dk2ml::Enum& colorIdx, uint32_t rgba) {
+        if (!sym::ImGui_PushStyleColorU32.Resolved() || !sym::ImGui_PopStyleColor.Resolved() || !colorIdx.Resolved()) {
+            return;
+        }
+        sym::ImGui_PushStyleColorU32(static_cast<int>(colorIdx.Get()), rgba);
+        ++count_;
+    }
+    ~StyleColorScope() {
+        if (count_ > 0 && sym::ImGui_PopStyleColor.Resolved()) sym::ImGui_PopStyleColor(count_);
+    }
+    StyleColorScope() = default;
+    StyleColorScope(const StyleColorScope&) = delete;
+    StyleColorScope& operator=(const StyleColorScope&) = delete;
+
+  private:
+    int count_ = 0;
+};
+
 struct Draw2D {
     void* dl = nullptr;
     bool line = false;
@@ -273,9 +350,10 @@ struct Draw2D {
     bool rect = false;
     bool rectFilled = false;
     bool text = false;
+    bool image = false;
 
     explicit operator bool() const { return dl != nullptr; }
-    bool HasAny() const { return line || circle || circleFilled || rect || rectFilled || text; }
+    bool HasAny() const { return line || circle || circleFilled || rect || rectFilled || text || image; }
 
     void Line(const ImVec2& a, const ImVec2& b, uint32_t col, float thickness) const {
         if (line && dl) sym::ImDrawList_AddLine(dl, &a, &b, col, thickness);
@@ -293,6 +371,12 @@ struct Draw2D {
     void RectFilled(const ImVec2& minPt, const ImVec2& maxPt, uint32_t col, float rounding, int flags) const {
         if (rectFilled && dl) sym::ImDrawList_AddRectFilled(dl, &minPt, &maxPt, col, rounding, flags);
     }
+    void Image(void* texId, const ImVec2& pMin, const ImVec2& pMax, const ImVec2& uvMin, const ImVec2& uvMax,
+               uint32_t col) const {
+        if (image && dl && texId) {
+            sym::ImDrawList_AddImage(dl, texId, &pMin, &pMax, &uvMin, &uvMax, col);
+        }
+    }
 };
 
 Draw2D AcquireDraw2D() {
@@ -306,6 +390,7 @@ Draw2D AcquireDraw2D() {
     d.rect = sym::ImDrawList_AddRect.Resolved();
     d.rectFilled = sym::ImDrawList_AddRectFilled.Resolved();
     d.text = sym::ImDrawList_AddText.Resolved();
+    d.image = sym::ImDrawList_AddImage.Resolved();
     return d;
 }
 
@@ -323,6 +408,699 @@ void DrawFloatingText(const Draw2D& d, const std::string& text, float centerX, f
     d.RectFilled(minPt, maxPt, Rgba(8, 12, 20, 170), 4.0f, 0);
     const ImVec2 pos{centerX - textW * 0.5f, centerY - textH * 0.5f};
     sym::ImDrawList_AddText(d.dl, &pos, textColor, text.c_str(), nullptr);
+}
+
+// ============================================================================
+// Vector tactical icons (fallback for native textures + inline tooltip icons)
+// ============================================================================
+
+const uint32_t kRedU32 = Rgba(255, 104, 112);
+const uint32_t kPurpleU32 = Rgba(188, 152, 255);
+const uint32_t kWhiteU32 = Rgba(236, 242, 255);
+
+void DrawEyeOutline(const Draw2D& d, const ImVec2& c, float r, uint32_t col, float th) {
+    const ImVec2 p0{c.x - r, c.y};
+    const ImVec2 p1{c.x - r * 0.42f, c.y - r * 0.52f};
+    const ImVec2 p2{c.x + r * 0.42f, c.y - r * 0.52f};
+    const ImVec2 p3{c.x + r, c.y};
+    const ImVec2 p4{c.x + r * 0.42f, c.y + r * 0.52f};
+    const ImVec2 p5{c.x - r * 0.42f, c.y + r * 0.52f};
+    d.Line(p0, p1, col, th);
+    d.Line(p1, p2, col, th);
+    d.Line(p2, p3, col, th);
+    d.Line(p3, p4, col, th);
+    d.Line(p4, p5, col, th);
+    d.Line(p5, p0, col, th);
+}
+
+void DrawXMark(const Draw2D& d, const ImVec2& c, float s, uint32_t col, float th) {
+    d.Line(ImVec2{c.x - s, c.y - s}, ImVec2{c.x + s, c.y + s}, col, th);
+    d.Line(ImVec2{c.x + s, c.y - s}, ImVec2{c.x - s, c.y + s}, col, th);
+}
+
+uint32_t ActionGlyphColor(int32_t actionType) {
+    switch (actionType) {
+        case 3:
+        case 10:
+        case 36:
+            return kGreenU32;
+        case 4:
+        case 5:
+        case 6:
+        case 8:
+        case 9:
+        case 12:
+        case 13:
+        case 14:
+        case 26:
+        case 32:
+        case 33:
+        case 42:
+        case 43:
+            return kCyanU32;
+        case 18:
+        case 37:
+        case 41:
+        case 46:
+        case 48:
+        case 49:
+            return kPurpleU32;
+        case 17:
+        case 23:
+        case 25:
+        case 38:
+        case 50:
+            return kRedU32;
+        case 19:
+        case 20:
+        case 24:
+        case 27:
+        case 28:
+        case 29:
+        case 34:
+        case 35:
+            return kOrangeU32;
+        default:
+            return kGoldU32;
+    }
+}
+
+void DrawActionGlyph(const Draw2D& d, int32_t actionType, const ImVec2& c, float r, uint32_t col) {
+    const float th = std::max(1.15f, r * 0.23f);
+    auto point = [&](float x, float y) -> ImVec2 { return ImVec2{c.x + x * r, c.y + y * r}; };
+    auto line = [&](float x1, float y1, float x2, float y2) { d.Line(point(x1, y1), point(x2, y2), col, th); };
+    auto dot = [&](float x, float y, float rad) { d.CircleFilled(point(x, y), rad * r, col, 12); };
+    auto ring = [&](float x, float y, float rad) { d.Circle(point(x, y), rad * r, col, 18, th); };
+    auto rect = [&](float x1, float y1, float x2, float y2) { d.Rect(point(x1, y1), point(x2, y2), col, 2.0f, 0, th); };
+    auto fillRect = [&](float x1, float y1, float x2, float y2, float rounding) {
+        d.RectFilled(point(x1, y1), point(x2, y2), col, rounding, 0);
+    };
+
+    switch (actionType) {
+        case 0:
+            ring(0.0f, 0.0f, 0.55f);
+            dot(0.0f, 0.0f, 0.18f);
+            break;
+        case 1:  // reload: circular magazine arrow
+            ring(0.0f, 0.05f, 0.68f);
+            line(0.38f, -0.74f, 0.72f, -0.34f);
+            line(0.72f, -0.34f, 0.25f, -0.30f);
+            line(0.0f, -0.28f, 0.0f, 0.40f);
+            break;
+        case 2:  // switch weapon: opposing arrows
+            line(-0.80f, -0.34f, 0.78f, -0.34f);
+            line(0.78f, -0.34f, 0.38f, -0.72f);
+            line(0.78f, -0.34f, 0.38f, 0.04f);
+            line(0.80f, 0.38f, -0.78f, 0.38f);
+            line(-0.78f, 0.38f, -0.38f, 0.02f);
+            line(-0.78f, 0.38f, -0.38f, 0.76f);
+            break;
+        case 3:  // hide: eye with slash
+            DrawEyeOutline(d, c, r, col, th);
+            dot(0.0f, 0.0f, 0.22f);
+            line(-0.68f, 0.68f, 0.68f, -0.68f);
+            break;
+        case 4:  // look at direction
+            DrawEyeOutline(d, c, r, col, th);
+            dot(0.30f, -0.03f, 0.23f);
+            break;
+        case 5:  // locked look direction: padlock
+            rect(-0.42f, -0.08f, 0.42f, 0.55f);
+            line(-0.28f, -0.08f, -0.28f, -0.38f);
+            line(-0.28f, -0.38f, -0.10f, -0.58f);
+            line(-0.10f, -0.58f, 0.10f, -0.58f);
+            line(0.10f, -0.58f, 0.28f, -0.38f);
+            line(0.28f, -0.38f, 0.28f, -0.08f);
+            dot(0.0f, 0.23f, 0.11f);
+            break;
+        case 6:  // look at point: reticle
+            ring(0.0f, 0.0f, 0.62f);
+            dot(0.0f, 0.0f, 0.16f);
+            line(-0.90f, 0.0f, -0.44f, 0.0f);
+            line(0.44f, 0.0f, 0.90f, 0.0f);
+            line(0.0f, -0.90f, 0.0f, -0.44f);
+            line(0.0f, 0.44f, 0.0f, 0.90f);
+            break;
+        case 7:  // wait for GoCode: signal flag
+            line(-0.45f, -0.72f, -0.45f, 0.78f);
+            line(-0.45f, -0.68f, 0.62f, -0.34f);
+            line(0.62f, -0.34f, -0.45f, 0.02f);
+            dot(-0.45f, 0.78f, 0.12f);
+            break;
+        case 8:  // sprint: double chevron
+            line(-0.50f, -0.66f, 0.05f, 0.0f);
+            line(0.05f, 0.0f, -0.50f, 0.66f);
+            line(0.16f, -0.66f, 0.71f, 0.0f);
+            line(0.71f, 0.0f, 0.16f, 0.66f);
+            break;
+        case 9:  // crouch: downward arrow to ground
+            line(0.0f, -0.74f, 0.0f, 0.40f);
+            line(0.0f, 0.40f, -0.48f, -0.02f);
+            line(0.0f, 0.40f, 0.48f, -0.02f);
+            line(-0.76f, 0.76f, 0.76f, 0.76f);
+            break;
+        case 10:  // go silent: muted speaker
+            line(-0.76f, -0.22f, -0.38f, -0.22f);
+            line(-0.38f, -0.22f, 0.06f, -0.62f);
+            line(0.06f, -0.62f, 0.06f, 0.62f);
+            line(0.06f, 0.62f, -0.38f, 0.22f);
+            line(-0.38f, 0.22f, -0.76f, 0.22f);
+            line(-0.76f, 0.22f, -0.76f, -0.22f);
+            line(0.34f, -0.26f, 0.58f, 0.0f);
+            line(0.58f, 0.0f, 0.34f, 0.26f);
+            line(-0.72f, 0.72f, 0.72f, -0.72f);
+            break;
+        case 11:  // always wait: pause bars
+            fillRect(-0.56f, -0.60f, -0.18f, 0.60f, 0.5f);
+            fillRect(0.18f, -0.60f, 0.56f, 0.60f, 0.5f);
+            break;
+        case 12:  // speed sync: linked rings
+            ring(-0.30f, 0.0f, 0.48f);
+            ring(0.30f, 0.0f, 0.48f);
+            break;
+        case 13:  // vault obstacle
+            rect(-0.56f, 0.28f, 0.56f, 0.76f);
+            line(-0.82f, 0.12f, -0.46f, -0.40f);
+            line(-0.46f, -0.40f, 0.08f, -0.66f);
+            line(0.08f, -0.66f, 0.62f, -0.40f);
+            line(0.62f, -0.40f, 0.24f, -0.42f);
+            line(0.62f, -0.40f, 0.52f, 0.0f);
+            break;
+        case 14:  // jump through window
+            rect(-0.56f, -0.72f, 0.56f, 0.72f);
+            line(-0.74f, 0.56f, 0.70f, -0.36f);
+            line(0.70f, -0.36f, 0.26f, -0.36f);
+            line(0.70f, -0.36f, 0.70f, 0.08f);
+            break;
+        case 15:  // grenade launcher
+            line(-0.76f, 0.64f, 0.38f, -0.34f);
+            line(-0.42f, -0.02f, -0.10f, -0.50f);
+            ring(0.52f, -0.46f, 0.28f);
+            dot(0.52f, -0.46f, 0.15f);
+            break;
+        case 16:  // rocket launcher
+            line(-0.80f, 0.64f, 0.44f, -0.36f);
+            line(-0.34f, 0.12f, -0.06f, -0.42f);
+            line(0.44f, -0.36f, 0.90f, -0.56f);
+            line(0.90f, -0.56f, 0.68f, -0.10f);
+            line(0.68f, -0.10f, 0.44f, -0.36f);
+            break;
+        case 17:  // suppress: fan of fire
+            dot(-0.68f, 0.52f, 0.15f);
+            line(-0.62f, 0.52f, 0.86f, -0.58f);
+            line(-0.62f, 0.52f, 0.88f, -0.02f);
+            line(-0.62f, 0.52f, 0.86f, 0.54f);
+            line(-0.32f, 0.24f, -0.06f, -0.38f);
+            break;
+        case 18:  // wait for sync: hourglass
+            line(-0.60f, -0.68f, 0.60f, -0.68f);
+            line(-0.60f, 0.68f, 0.60f, 0.68f);
+            line(-0.48f, -0.68f, 0.48f, 0.68f);
+            line(0.48f, -0.68f, -0.48f, 0.68f);
+            break;
+        case 19:
+            DrawXMark(d, c, r * 0.62f, col, th);
+            break;
+        case 20:  // kick door
+            rect(0.14f, -0.76f, 0.74f, 0.76f);
+            dot(0.54f, 0.10f, 0.09f);
+            line(-0.82f, 0.0f, -0.08f, 0.0f);
+            line(-0.08f, 0.0f, -0.40f, -0.30f);
+            line(-0.08f, 0.0f, -0.40f, 0.30f);
+            break;
+        case 21:  // open door
+            line(-0.72f, -0.72f, -0.18f, -0.72f);
+            line(-0.72f, 0.72f, -0.18f, 0.72f);
+            line(-0.72f, -0.72f, -0.72f, 0.72f);
+            line(-0.18f, -0.72f, 0.04f, -0.40f);
+            line(-0.18f, 0.72f, 0.04f, 0.40f);
+            line(-0.18f, -0.30f, 0.06f, 0.30f);
+            line(0.10f, 0.0f, 0.84f, 0.0f);
+            line(0.84f, 0.0f, 0.46f, -0.34f);
+            line(0.84f, 0.0f, 0.46f, 0.34f);
+            break;
+        case 22:  // close door
+            rect(0.10f, -0.72f, 0.72f, 0.72f);
+            line(0.86f, 0.0f, -0.62f, 0.0f);
+            line(-0.62f, 0.0f, -0.22f, -0.34f);
+            line(-0.62f, 0.0f, -0.22f, 0.34f);
+            break;
+        case 23:  // throw grenade
+            ring(0.0f, 0.16f, 0.50f);
+            dot(0.0f, 0.16f, 0.20f);
+            line(-0.18f, -0.36f, 0.18f, -0.36f);
+            line(0.18f, -0.46f, 0.52f, -0.62f);
+            line(0.52f, -0.62f, 0.64f, -0.36f);
+            ring(0.20f, -0.58f, 0.18f);
+            break;
+        case 24:  // plant explosives
+            rect(-0.66f, -0.20f, 0.66f, 0.56f);
+            line(-0.26f, -0.20f, -0.26f, -0.50f);
+            line(-0.26f, -0.50f, 0.26f, -0.50f);
+            line(0.26f, -0.50f, 0.26f, -0.20f);
+            dot(0.34f, 0.18f, 0.11f);
+            line(-0.38f, 0.18f, -0.04f, 0.18f);
+            line(-0.04f, 0.18f, 0.18f, 0.18f);
+            break;
+        case 25:  // waiting for detonation
+            ring(0.0f, 0.18f, 0.48f);
+            line(0.18f, -0.30f, 0.48f, -0.62f);
+            line(0.58f, -0.72f, 0.82f, -0.56f);
+            line(0.58f, -0.72f, 0.42f, -0.86f);
+            line(0.58f, -0.72f, 0.74f, -0.88f);
+            break;
+        case 26:  // spy camera
+            rect(-0.76f, -0.26f, 0.60f, 0.48f);
+            rect(-0.04f, -0.48f, 0.38f, -0.26f);
+            ring(-0.06f, 0.11f, 0.28f);
+            dot(-0.06f, 0.11f, 0.10f);
+            line(0.42f, -0.08f, 0.70f, -0.08f);
+            break;
+        case 27:  // crowbar
+            line(-0.58f, 0.82f, -0.32f, 0.24f);
+            line(-0.32f, 0.24f, -0.22f, -0.36f);
+            line(-0.22f, -0.36f, 0.04f, -0.70f);
+            line(0.04f, -0.70f, 0.42f, -0.78f);
+            line(0.42f, -0.78f, 0.70f, -0.52f);
+            line(0.70f, -0.52f, 0.50f, -0.38f);
+            break;
+        case 28:  // feet of steel: boot outline
+            line(-0.28f, -0.80f, 0.26f, -0.80f);
+            line(0.26f, -0.80f, 0.30f, 0.02f);
+            line(0.30f, 0.02f, 0.76f, 0.30f);
+            line(0.76f, 0.30f, 0.82f, 0.66f);
+            line(0.82f, 0.66f, -0.28f, 0.66f);
+            line(-0.28f, 0.66f, -0.28f, -0.80f);
+            line(-0.20f, 0.54f, 0.74f, 0.54f);
+            break;
+        case 29:  // dynamic hammer
+            d.Line(point(-0.60f, 0.76f), point(0.22f, -0.22f), col, th);
+            d.Line(point(-0.16f, -0.72f), point(0.72f, 0.08f), col, th * 2.5f);
+            break;
+        case 30:  // pick lock: key
+            ring(-0.54f, -0.30f, 0.28f);
+            line(-0.32f, -0.10f, 0.74f, 0.54f);
+            line(0.30f, 0.28f, 0.08f, 0.64f);
+            line(0.54f, 0.43f, 0.32f, 0.80f);
+            break;
+        case 31:  // lockpick machine: key + motor
+            ring(-0.52f, -0.32f, 0.25f);
+            line(-0.32f, -0.11f, 0.56f, 0.42f);
+            rect(0.36f, 0.44f, 0.80f, 0.78f);
+            line(0.28f, 0.66f, 0.36f, 0.66f);
+            break;
+        case 32:  // clear window
+            rect(-0.70f, -0.68f, 0.70f, 0.68f);
+            line(0.0f, -0.68f, 0.0f, 0.68f);
+            line(-0.70f, 0.0f, 0.70f, 0.0f);
+            line(-0.46f, -0.24f, -0.14f, -0.50f);
+            line(0.20f, 0.24f, 0.48f, 0.48f);
+            break;
+        case 33:  // defuse bomb: pliers
+            line(-0.56f, -0.68f, 0.50f, 0.66f);
+            line(0.56f, -0.68f, -0.50f, 0.66f);
+            ring(-0.52f, 0.70f, 0.22f);
+            ring(0.52f, 0.70f, 0.22f);
+            break;
+        case 34:  // breacher shotgun
+            line(-0.82f, -0.10f, 0.82f, -0.10f);
+            line(-0.82f, 0.12f, 0.38f, 0.12f);
+            line(-0.82f, -0.10f, -0.74f, 0.44f);
+            line(-0.74f, 0.44f, -0.36f, 0.40f);
+            line(-0.36f, 0.40f, -0.14f, 0.12f);
+            line(-0.10f, 0.12f, -0.24f, 0.66f);
+            break;
+        case 35:  // bolt cutter
+            line(-0.66f, -0.74f, 0.44f, 0.40f);
+            line(0.66f, -0.74f, -0.44f, 0.40f);
+            line(0.10f, 0.06f, 0.42f, 0.56f);
+            line(-0.10f, 0.06f, -0.42f, 0.56f);
+            ring(-0.48f, 0.70f, 0.22f);
+            ring(0.48f, 0.70f, 0.22f);
+            break;
+        case 36:  // retrieve evidence: document
+            rect(-0.55f, -0.72f, 0.45f, 0.72f);
+            line(0.15f, -0.72f, 0.45f, -0.42f);
+            line(0.15f, -0.72f, 0.15f, -0.42f);
+            line(0.15f, -0.42f, 0.45f, -0.42f);
+            line(-0.32f, -0.12f, 0.22f, -0.12f);
+            line(-0.32f, 0.14f, 0.22f, 0.14f);
+            line(-0.32f, 0.40f, 0.06f, 0.40f);
+            break;
+        case 37:  // thermal torch: flame
+            line(-0.04f, -0.86f, 0.44f, -0.24f);
+            line(0.44f, -0.24f, 0.40f, 0.24f);
+            line(0.40f, 0.24f, 0.10f, 0.70f);
+            line(0.10f, 0.70f, -0.34f, 0.66f);
+            line(-0.34f, 0.66f, -0.56f, 0.24f);
+            line(-0.56f, 0.24f, -0.34f, -0.10f);
+            line(-0.34f, -0.10f, -0.18f, 0.12f);
+            line(-0.18f, 0.12f, 0.02f, -0.36f);
+            line(0.02f, -0.36f, -0.04f, -0.86f);
+            dot(0.0f, 0.30f, 0.14f);
+            break;
+        case 38:  // sabotage: wrench
+            d.Line(point(-0.64f, 0.74f), point(0.22f, -0.10f), col, th * 1.8f);
+            line(0.02f, -0.48f, 0.14f, -0.78f);
+            line(0.14f, -0.78f, 0.50f, -0.82f);
+            line(0.50f, -0.82f, 0.80f, -0.56f);
+            line(0.80f, -0.56f, 0.74f, -0.26f);
+            line(0.74f, -0.26f, 0.56f, -0.46f);
+            line(0.56f, -0.46f, 0.34f, -0.22f);
+            line(0.34f, -0.22f, 0.22f, -0.10f);
+            break;
+        case 39:  // interact: gear/core
+            ring(0.0f, 0.0f, 0.42f);
+            dot(0.0f, 0.0f, 0.15f);
+            line(0.0f, -0.86f, 0.0f, -0.58f);
+            line(0.0f, 0.58f, 0.0f, 0.86f);
+            line(-0.86f, 0.0f, -0.58f, 0.0f);
+            line(0.58f, 0.0f, 0.86f, 0.0f);
+            break;
+        case 40:  // mount weapon: tripod turret
+            line(-0.80f, 0.74f, 0.80f, 0.74f);
+            line(0.0f, 0.74f, 0.0f, 0.02f);
+            line(0.0f, 0.42f, -0.48f, 0.74f);
+            line(0.0f, 0.42f, 0.48f, 0.74f);
+            d.Line(point(-0.10f, -0.02f), point(0.76f, -0.52f), col, th * 1.6f);
+            ring(0.0f, -0.04f, 0.16f);
+            break;
+        case 41:  // arrest: handcuffs
+            ring(-0.34f, 0.0f, 0.34f);
+            ring(0.34f, 0.0f, 0.34f);
+            line(-0.10f, 0.0f, 0.10f, 0.0f);
+            dot(-0.34f, 0.16f, 0.08f);
+            dot(0.34f, 0.16f, 0.08f);
+            break;
+        case 42:  // follow
+            line(-0.80f, 0.0f, 0.60f, 0.0f);
+            line(0.60f, 0.0f, 0.12f, -0.48f);
+            line(0.60f, 0.0f, 0.12f, 0.48f);
+            break;
+        case 43:  // stop follow
+            line(-0.80f, 0.0f, 0.26f, 0.0f);
+            line(0.26f, 0.0f, -0.10f, -0.36f);
+            line(0.26f, 0.0f, -0.10f, 0.36f);
+            line(0.78f, -0.64f, 0.78f, 0.64f);
+            break;
+        case 44:  // secure hostage: guarded person
+            dot(0.0f, -0.42f, 0.24f);
+            line(-0.58f, 0.66f, -0.42f, 0.12f);
+            line(-0.42f, 0.12f, 0.42f, 0.12f);
+            line(0.42f, 0.12f, 0.58f, 0.66f);
+            line(0.0f, -0.16f, 0.0f, 0.66f);
+            break;
+        case 45:  // evacuate hostage: person moving right
+            dot(-0.38f, -0.34f, 0.22f);
+            line(-0.78f, 0.56f, -0.62f, 0.06f);
+            line(-0.62f, 0.06f, -0.16f, 0.06f);
+            line(-0.16f, 0.06f, 0.04f, 0.56f);
+            line(0.16f, 0.24f, 0.84f, 0.24f);
+            line(0.84f, 0.24f, 0.52f, -0.04f);
+            line(0.84f, 0.24f, 0.52f, 0.52f);
+            break;
+        case 46:  // persuade to reveal: speech bubble
+            rect(-0.76f, -0.66f, 0.76f, 0.34f);
+            line(-0.32f, 0.34f, -0.46f, 0.74f);
+            line(-0.46f, 0.74f, 0.02f, 0.34f);
+            dot(-0.38f, -0.16f, 0.10f);
+            dot(0.0f, -0.16f, 0.10f);
+            dot(0.38f, -0.16f, 0.10f);
+            break;
+        case 47:  // scatter civilians
+            dot(0.0f, 0.0f, 0.17f);
+            line(0.28f, -0.26f, 0.76f, -0.70f);
+            line(0.76f, -0.70f, 0.36f, -0.62f);
+            line(0.76f, -0.70f, 0.66f, -0.30f);
+            line(-0.28f, -0.26f, -0.76f, -0.70f);
+            line(-0.76f, -0.70f, -0.36f, -0.62f);
+            line(-0.76f, -0.70f, -0.66f, -0.30f);
+            line(0.0f, 0.26f, 0.0f, 0.82f);
+            line(0.0f, 0.82f, -0.30f, 0.46f);
+            line(0.0f, 0.82f, 0.30f, 0.46f);
+            break;
+        case 48:  // AI stop follow: robot face halted
+            rect(-0.54f, -0.48f, 0.54f, 0.44f);
+            dot(-0.22f, -0.05f, 0.10f);
+            dot(0.22f, -0.05f, 0.10f);
+            line(0.0f, -0.48f, 0.0f, -0.76f);
+            line(0.48f, 0.60f, 0.86f, 0.60f);
+            break;
+        case 49:  // AI evacuate: robot face + arrow
+            rect(-0.62f, -0.52f, 0.24f, 0.30f);
+            dot(-0.38f, -0.13f, 0.09f);
+            dot(-0.04f, -0.13f, 0.09f);
+            line(-0.30f, 0.48f, 0.82f, 0.48f);
+            line(0.82f, 0.48f, 0.48f, 0.18f);
+            line(0.82f, 0.48f, 0.48f, 0.78f);
+            break;
+        case 50:
+            DrawXMark(d, c, r * 0.68f, col, th);
+            break;
+        default:
+            ring(0.0f, 0.0f, 0.56f);
+            dot(0.0f, 0.0f, 0.15f);
+            break;
+    }
+}
+
+void DrawStatusGlyph(const Draw2D& d, StatusIconKind kind, const ImVec2& c, float r, bool dim) {
+    const float th = std::max(1.15f, r * 0.22f);
+    const uint8_t a = dim ? static_cast<uint8_t>(145) : static_cast<uint8_t>(255);
+    switch (kind) {
+        case StatusIconKind::Concealed: {
+            const uint32_t col = WithAlpha(kGreenU32, a);
+            DrawEyeOutline(d, c, r, col, th);
+            d.CircleFilled(ImVec2{c.x, c.y}, r * 0.22f, col, 12);
+            d.Line(ImVec2{c.x - r * 0.70f, c.y + r * 0.70f}, ImVec2{c.x + r * 0.70f, c.y - r * 0.70f}, col, th);
+            break;
+        }
+        case StatusIconKind::Suspicious: {
+            const uint32_t col = WithAlpha(kGoldU32, a);
+            DrawEyeOutline(d, c, r, col, th);
+            d.CircleFilled(ImVec2{c.x + r * 0.22f, c.y}, r * 0.24f, col, 12);
+            d.Line(ImVec2{c.x + r * 0.40f, c.y - r * 0.78f}, ImVec2{c.x + r * 0.74f, c.y - r * 0.94f}, col, th);
+            break;
+        }
+        case StatusIconKind::Spotted: {
+            const uint32_t col = WithAlpha(kRedU32, a);
+            DrawEyeOutline(d, c, r, col, th);
+            d.CircleFilled(ImVec2{c.x, c.y}, r * 0.30f, col, 12);
+            d.Line(ImVec2{c.x, c.y - r * 0.86f}, ImVec2{c.x, c.y - r * 1.10f}, col, th);
+            d.Line(ImVec2{c.x - r * 0.72f, c.y - r * 0.84f}, ImVec2{c.x - r * 0.90f, c.y - r * 1.06f}, col, th);
+            d.Line(ImVec2{c.x + r * 0.72f, c.y - r * 0.84f}, ImVec2{c.x + r * 0.90f, c.y - r * 1.06f}, col, th);
+            break;
+        }
+        case StatusIconKind::InShadow: {
+            const uint32_t col = WithAlpha(kPurpleU32, a);
+            DrawEyeOutline(d, c, r, col, th);
+            d.CircleFilled(ImVec2{c.x - r * 0.12f, c.y + r * 0.10f}, r * 0.25f, col, 12);
+            d.Line(ImVec2{c.x - r * 0.82f, c.y - r * 0.56f}, ImVec2{c.x - r * 0.30f, c.y - r * 0.94f}, col, th);
+            break;
+        }
+        case StatusIconKind::Crouch:
+            DrawActionGlyph(d, 9, c, r, WithAlpha(kCyanU32, a));
+            break;
+        case StatusIconKind::Standing: {
+            const uint32_t col = WithAlpha(kWhiteU32, a);
+            d.CircleFilled(ImVec2{c.x, c.y - r * 0.58f}, r * 0.22f, col, 12);
+            d.Line(ImVec2{c.x, c.y - r * 0.26f}, ImVec2{c.x, c.y + r * 0.28f}, col, th);
+            d.Line(ImVec2{c.x - r * 0.54f, c.y + r * 0.02f}, ImVec2{c.x, c.y - r * 0.10f}, col, th);
+            d.Line(ImVec2{c.x, c.y - r * 0.10f}, ImVec2{c.x + r * 0.54f, c.y + r * 0.02f}, col, th);
+            d.Line(ImVec2{c.x, c.y + r * 0.28f}, ImVec2{c.x - r * 0.38f, c.y + r * 0.86f}, col, th);
+            d.Line(ImVec2{c.x, c.y + r * 0.28f}, ImVec2{c.x + r * 0.38f, c.y + r * 0.86f}, col, th);
+            break;
+        }
+        case StatusIconKind::Sprint:
+            DrawActionGlyph(d, 8, c, r, WithAlpha(kCyanU32, a));
+            break;
+        case StatusIconKind::Silent:
+            DrawActionGlyph(d, 10, c, r, WithAlpha(kGreenU32, a));
+            break;
+        case StatusIconKind::AlwaysWait:
+            DrawActionGlyph(d, 11, c, r, WithAlpha(kGoldU32, a));
+            break;
+        case StatusIconKind::SpeedSync:
+            DrawActionGlyph(d, 12, c, r, WithAlpha(kCyanU32, a));
+            break;
+        case StatusIconKind::GoCode:
+            DrawActionGlyph(d, 7, c, r, WithAlpha(kGoldU32, a));
+            break;
+        case StatusIconKind::MultiAction: {
+            const uint32_t col = WithAlpha(kGoldU32, a);
+            for (int i = -1; i <= 1; ++i) {
+                const float y = c.y + static_cast<float>(i) * r * 0.48f;
+                d.CircleFilled(ImVec2{c.x - r * 0.62f, y}, r * 0.15f, col, 10);
+                d.Line(ImVec2{c.x - r * 0.26f, y}, ImVec2{c.x + r * 0.74f, y}, col, th);
+            }
+            break;
+        }
+        case StatusIconKind::SyncPoint:
+            DrawActionGlyph(d, 18, c, r, WithAlpha(kCyanU32, a));
+            break;
+        default: {
+            const uint32_t col = WithAlpha(kWhiteU32, a);
+            d.Circle(c, r * 0.62f, col, 18, th);
+            d.CircleFilled(c, r * 0.16f, col, 10);
+            break;
+        }
+    }
+}
+
+enum ExtraGlyph : int32_t {
+    kGlyphNone = 0,
+    kGlyphExposed = 1,
+    kGlyphWalking = 2,
+    kGlyphStandardRoe = 3,
+    kGlyphFreeLook = 4,
+};
+
+void DrawExtraGlyph(const Draw2D& d, int32_t extra, const ImVec2& c, float r, bool dim) {
+    const float th = std::max(1.15f, r * 0.22f);
+    const uint8_t a = dim ? static_cast<uint8_t>(145) : static_cast<uint8_t>(255);
+    switch (extra) {
+        case kGlyphExposed: {
+            const uint32_t col = WithAlpha(kGoldU32, a);
+            DrawEyeOutline(d, c, r, col, th);
+            d.CircleFilled(ImVec2{c.x, c.y}, r * 0.26f, col, 12);
+            break;
+        }
+        case kGlyphWalking: {
+            const uint32_t col = WithAlpha(kCyanU32, a);
+            d.CircleFilled(ImVec2{c.x + r * 0.18f, c.y - r * 0.58f}, r * 0.21f, col, 12);
+            d.Line(ImVec2{c.x + r * 0.10f, c.y - r * 0.30f}, ImVec2{c.x - r * 0.08f, c.y + r * 0.20f}, col, th);
+            d.Line(ImVec2{c.x - r * 0.08f, c.y + r * 0.20f}, ImVec2{c.x - r * 0.46f, c.y + r * 0.78f}, col, th);
+            d.Line(ImVec2{c.x - r * 0.08f, c.y + r * 0.20f}, ImVec2{c.x + r * 0.34f, c.y + r * 0.72f}, col, th);
+            d.Line(ImVec2{c.x + r * 0.08f, c.y - r * 0.12f}, ImVec2{c.x - r * 0.44f, c.y + r * 0.06f}, col, th);
+            d.Line(ImVec2{c.x + r * 0.08f, c.y - r * 0.12f}, ImVec2{c.x + r * 0.54f, c.y - r * 0.28f}, col, th);
+            break;
+        }
+        case kGlyphStandardRoe: {
+            const uint32_t col = WithAlpha(kGoldU32, a);
+            const ImVec2 p1{c.x - r * 0.58f, c.y - r * 0.56f};
+            const ImVec2 p2{c.x + r * 0.58f, c.y - r * 0.56f};
+            const ImVec2 p3{c.x + r * 0.54f, c.y + r * 0.08f};
+            const ImVec2 p4{c.x, c.y + r * 0.76f};
+            const ImVec2 p5{c.x - r * 0.54f, c.y + r * 0.08f};
+            d.Line(p1, p2, col, th);
+            d.Line(p2, p3, col, th);
+            d.Line(p3, p4, col, th);
+            d.Line(p4, p5, col, th);
+            d.Line(p5, p1, col, th);
+            d.Line(ImVec2{c.x - r * 0.24f, c.y + r * 0.02f}, ImVec2{c.x - r * 0.04f, c.y + r * 0.22f}, col, th);
+            d.Line(ImVec2{c.x - r * 0.04f, c.y + r * 0.22f}, ImVec2{c.x + r * 0.32f, c.y - r * 0.20f}, col, th);
+            break;
+        }
+        case kGlyphFreeLook:
+        default: {
+            const uint32_t col = WithAlpha(kCyanU32, a);
+            DrawEyeOutline(d, c, r, col, th);
+            d.CircleFilled(ImVec2{c.x, c.y}, r * 0.24f, col, 12);
+            break;
+        }
+    }
+}
+
+struct TooltipIcon {
+    bool isAction = false;
+    int32_t actionType = 0;
+    StatusIconKind status = StatusIconKind::None;
+    int32_t extra = kGlyphNone;
+};
+
+TooltipIcon StatusTip(StatusIconKind kind) {
+    TooltipIcon icon;
+    icon.status = kind;
+    return icon;
+}
+
+TooltipIcon ActionTip(int32_t actionType) {
+    TooltipIcon icon;
+    icon.isAction = true;
+    icon.actionType = actionType;
+    return icon;
+}
+
+TooltipIcon ExtraTip(int32_t extra) {
+    TooltipIcon icon;
+    icon.extra = extra;
+    return icon;
+}
+
+GameIconInfo ResolveTooltipIconTexture(const TooltipIcon& icon) {
+    if (icon.isAction) return bridge::GetActionIcon(icon.actionType);
+    if (icon.extra == kGlyphNone && icon.status != StatusIconKind::None) return bridge::GetStatusIcon(icon.status);
+    return GameIconInfo{};
+}
+
+void DrawTooltipVectorIcon(const Draw2D& d, const TooltipIcon& icon, const ImVec2& center, bool dim) {
+    const float r = 5.6f;
+    if (icon.isAction) {
+        const uint32_t col = dim ? WithAlpha(ActionGlyphColor(icon.actionType), 145) : ActionGlyphColor(icon.actionType);
+        DrawActionGlyph(d, icon.actionType, center, r, col);
+    } else if (icon.status != StatusIconKind::None) {
+        DrawStatusGlyph(d, icon.status, center, r, dim);
+    } else {
+        DrawExtraGlyph(d, icon.extra, center, r, dim);
+    }
+}
+
+void DrawMicroNumber(const Draw2D& d, float rightX, float bottomY, int value) {
+    static const uint8_t kDigits[10][5] = {
+        {7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 7, 1, 7}, {5, 5, 7, 1, 1},
+        {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 2, 2, 2}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7},
+    };
+    if (value < 0) return;
+    const std::string digits = std::to_string(value);
+    constexpr float kPxW = 1.15f;
+    constexpr float kPxH = 1.25f;
+    constexpr float kGap = 1.0f;
+    const float digitW = 3.0f * kPxW;
+    const float textW = static_cast<float>(digits.size()) * digitW +
+                        static_cast<float>(digits.size() > 1 ? digits.size() - 1 : 0) * kGap;
+    const float chipW = textW + 2.8f;
+    const float chipH = 5.0f * kPxH + 2.2f;
+    const ImVec2 chipMin{rightX - chipW, bottomY - chipH};
+    const ImVec2 chipMax{rightX, bottomY};
+    d.RectFilled(chipMin, chipMax, Rgba(6, 10, 18, 240), 2.0f, 0);
+    const float startX = chipMin.x + 1.4f;
+    const float startY = chipMin.y + 1.1f;
+    const uint32_t digitCol = Rgba(255, 242, 198, 255);
+    for (size_t di = 0; di < digits.size(); ++di) {
+        const int digit = digits[di] - '0';
+        if (digit < 0 || digit > 9) continue;
+        const float ox = startX + static_cast<float>(di) * (digitW + kGap);
+        for (int row = 0; row < 5; ++row) {
+            for (int col = 0; col < 3; ++col) {
+                if ((kDigits[digit][row] & (1u << (2 - col))) == 0) continue;
+                const ImVec2 pMin{ox + static_cast<float>(col) * kPxW, startY + static_cast<float>(row) * kPxH};
+                const ImVec2 pMax{pMin.x + kPxW, pMin.y + kPxH};
+                d.RectFilled(pMin, pMax, digitCol, 0.0f, 0);
+            }
+        }
+    }
+}
+
+void DrawMiniActionBadge(const Draw2D& d, float centerX, float centerY, int32_t actionType, int ordinal) {
+    const float half = 10.0f;
+    const ImVec2 minPt{centerX - half, centerY - half};
+    const ImVec2 maxPt{centerX + half, centerY + half};
+    d.RectFilled(minPt, maxPt, Rgba(10, 15, 25, 238), 5.0f, 0);
+    d.Rect(minPt, maxPt, Rgba(255, 206, 110, 235), 5.0f, 0, 1.4f);
+    const GameIconInfo icon = bridge::GetActionIcon(actionType);
+    bool drewNative = false;
+    if (icon.valid && icon.texId && sym::ImDrawList_AddImage.Resolved()) {
+        const ImVec2 imgMin{centerX - 8.0f, centerY - 8.0f};
+        const ImVec2 imgMax{centerX + 6.0f, centerY + 6.0f};
+        ImVec2 uvMin = icon.uv0;
+        ImVec2 uvMax = icon.uv1;
+        d.Image(icon.texId, imgMin, imgMax, uvMin, uvMax, Rgba(255, 255, 255, 255));
+        drewNative = true;
+    }
+    if (!drewNative) {
+        DrawActionGlyph(d, actionType, ImVec2{centerX - 0.8f, centerY - 0.8f}, 5.8f, ActionGlyphColor(actionType));
+    }
+    DrawMicroNumber(d, centerX + 9.0f, centerY + 9.0f, ordinal);
 }
 
 // ============================================================================
@@ -362,6 +1140,10 @@ struct UiRuntime {
     bool singleOpAuto = true;
     int singleOpActionIdx = 0;
     uint32_t manualOperatorId = 0;
+    float spacingRegenLastValue = 1.25f;
+    Clock::time_point spacingRegenLastAt{};
+    Clock::time_point spacingRegenLastEdit{};
+    bool spacingRegenPending = false;
 
     // Sync points
     SyncPointMode syncCreateMode = SyncPointMode::WaitForTarget;
@@ -375,11 +1157,71 @@ struct UiRuntime {
 };
 
 UiRuntime g_ui;
+UiCallbacks g_callbacks;
 static char s_namedSlotBuf[64] = "";
 
 // ============================================================================
 // Domain helpers
 // ============================================================================
+
+int NormalizeSquadModifierVk(int vk) {
+    if (vk == kVkControl || vk == kVkShift) return vk;
+    return kVkMenu;
+}
+
+std::string SquadModifierLabel(int vk) {
+    switch (NormalizeSquadModifierVk(vk)) {
+        case kVkControl: return St("hotkey_mod_ctrl");
+        case kVkShift: return St("hotkey_mod_shift");
+        default: return St("hotkey_mod_alt");
+    }
+}
+
+std::string VirtualKeyName(int vk) {
+    if (vk >= 0x41 && vk <= 0x5A) return std::string(1, static_cast<char>(vk));
+    if (vk >= 0x30 && vk <= 0x39) return std::string(1, static_cast<char>(vk));
+    if (vk >= 0x70 && vk <= 0x7B) return Fmt("F%d", vk - 0x70 + 1);
+    switch (vk) {
+        case 0x6B: return "Numpad +";
+        case 0x6D: return "Numpad -";
+        case 0x6A: return "Numpad *";
+        case 0x6F: return "Numpad /";
+        case 0x6E: return "Numpad .";
+        case 0x0D: return "Enter";
+        case 0x20: return "Space";
+        case 0x09: return "Tab";
+        default: return Fmt("VK_%02X", static_cast<unsigned int>(vk & 0xFF));
+    }
+}
+
+template <typename Fn>
+auto MutatePlan(const char* reason, Fn&& fn) -> decltype(std::forward<Fn>(fn)()) {
+    if (g_callbacks.onBeforePlanMutate) g_callbacks.onBeforePlanMutate(reason ? reason : "");
+    auto result = fn();
+    if (g_callbacks.onAfterPlanMutate) g_callbacks.onAfterPlanMutate(reason ? reason : "");
+    return result;
+}
+
+bool RequestUndo() {
+    bool ok = false;
+    if (g_callbacks.onRequestUndo) ok = g_callbacks.onRequestUndo();
+    SetStatusToast(St(ok ? "toast_undo_done" : "toast_undo_unavailable"));
+    return ok;
+}
+
+bool RequestRedo() {
+    bool ok = false;
+    if (g_callbacks.onRequestRedo) ok = g_callbacks.onRequestRedo();
+    SetStatusToast(St(ok ? "toast_redo_done" : "toast_redo_unavailable"));
+    return ok;
+}
+
+void ResetSpacingRegenTracking(float spacing, Clock::time_point now) {
+    g_ui.spacingRegenLastValue = spacing;
+    g_ui.spacingRegenLastAt = now;
+    g_ui.spacingRegenLastEdit = now;
+    g_ui.spacingRegenPending = false;
+}
 
 const TrooperSnapshot* FindTrooper(const std::vector<TrooperSnapshot>& list, uint32_t id) {
     if (id == 0) return nullptr;
@@ -596,7 +1438,7 @@ void RefreshSlots(bool force) {
     g_ui.slotsNextRefresh = now + std::chrono::seconds(1);
 }
 
-void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
+void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
     if (!g_ui.quickSlotInit) {
         g_ui.quickSlot = std::clamp(plan_staging::GetActiveQuickSlot(), 0, kQuickSlotCount - 1);
         g_ui.quickSlotInit = true;
@@ -606,12 +1448,24 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
     EnsureSelectedTrooper(troopers);
     RefreshSlots(false);
 
-    UiText(St("plan_quick_slots"));
+    {
+        const std::string historyFmt = St("plan_history_status_fmt");
+        const std::string historyText = Fmt(historyFmt.c_str(), static_cast<int>(plan_history::UndoDepth()),
+                                           static_cast<int>(plan_history::RedoDepth()));
+        UiTextColored(kColCyan, historyText);
+        FlowRow historyRow(ContentWidth(winW), 6.0f);
+        if (historyRow.Button(St("btn_undo"), "plan_history_undo")) RequestUndo();
+        if (historyRow.Button(St("btn_redo"), "plan_history_redo")) RequestRedo();
+    }
+
+    const std::string quickLabel = St("plan_quick_slots");
+    FlowRow quickRow(ContentWidth(winW), 5.0f);
+    quickRow.Place(EstimateTextWidthPx(quickLabel));
+    UiText(quickLabel);
     for (int i = 0; i < kQuickSlotCount; ++i) {
-        if (i > 0) UiSameLine();
         std::string visible = std::to_string(i + 1);
         if (g_ui.quickSlot == i) visible = "[" + visible + "]";
-        if (UiButton(visible, "plan_quick_" + std::to_string(i))) {
+        if (quickRow.Button(visible, "plan_quick_" + std::to_string(i))) {
             g_ui.quickSlot = i;
             plan_staging::SetActiveQuickSlot(i);
             g_ui.selectedSlotId = QuickSlotId(i);
@@ -633,24 +1487,26 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
     std::string selectedName = TrooperNameById(troopers, g_ui.selectedTrooperId);
     std::string selFmt = St("plan_selected_trooper_fmt");
     UiText(Fmt(selFmt.c_str(), selectedName.c_str()));
-    UiSameLine();
     if (TrooperCombo("plan_trooper", troopers, g_ui.selectedTrooperId, "sync_select_trooper")) {
         g_ui.selectedWpIndex = 0;
     }
 
-    UiText(St("plan_named_slot_label"));
-    UiSameLine();
+    const std::string namedLabel = St("plan_named_slot_label");
+    const float inputWidth = std::clamp(winW - 240.0f, 120.0f, 460.0f);
+    FlowRow namedRow(ContentWidth(winW), 6.0f);
+    namedRow.Place(EstimateTextWidthPx(namedLabel));
+    UiText(namedLabel);
+    if (namedRow.Place(inputWidth)) UiSameLine();
     if (sym::ImGui_InputTextEx.Resolved()) {
         const std::string inputLabel = "##tps_plan_named_slot";
         const std::string hint = St("plan_named_slot_hint");
-        const ImVec2 inputSize{0.0f, 0.0f};
+        const ImVec2 inputSize{inputWidth, 0.0f};
         sym::ImGui_InputTextEx(inputLabel.c_str(), hint.c_str(), s_namedSlotBuf,
                                static_cast<int>(sizeof(s_namedSlotBuf)), &inputSize, 0, nullptr, nullptr);
     } else {
         UiTextColored(kColMuted, St("plan_named_slot_hint"));
     }
-    UiSameLine();
-    if (UiButton(St("plan_btn_save_named"), "plan_save_named")) {
+    if (namedRow.Button(St("plan_btn_save_named"), "plan_save_named")) {
         const std::string name = TrimAsciiWhitespace(s_namedSlotBuf);
         if (name.empty()) {
             SetStatusToast(St("toast_named_slot_empty"));
@@ -670,7 +1526,8 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
         }
     }
 
-    if (UiButton(St("plan_btn_save"), "plan_save")) {
+    FlowRow planActions(ContentWidth(winW), 6.0f);
+    if (planActions.Button(St("plan_btn_save"), "plan_save")) {
         bool ok = plan_staging::CaptureAndSaveCurrentPlan(
             g_ui.selectedSlotId, targetName, troopers, multi_action::GetAllQueues(), sync_points::GetAllRules(),
             squad_formation::GetAllSquads());
@@ -681,31 +1538,33 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
             SetStatusToast(St("toast_plan_save_failed"));
         }
     }
-    UiSameLine();
-    if (UiButton(St("plan_btn_load_full"), "plan_load_full")) {
+    if (planActions.Button(St("plan_btn_load_full"), "plan_load_full")) {
         StagedPlan loaded;
         if (plan_staging::LoadAndPreparePlan(g_ui.selectedSlotId, 0, loaded)) {
-            std::unordered_map<uint32_t, uint32_t> resolvedIds;
-            for (const auto& tp : loaded.troopers) {
-                const uint32_t resolvedId = ResolveStagedTrooperId(tp, troopers);
-                if (resolvedId == 0) continue;
-                bridge::SubmitTrooperPlanWithActions(resolvedId, tp.waypoints, tp.nativeActions);
-                if (tp.trooperId != 0 && resolvedId != tp.trooperId) resolvedIds[tp.trooperId] = resolvedId;
-            }
-            RemapPlanTrooperIds(loaded, resolvedIds);
-            multi_action::ReplaceAllQueues(loaded.multiActions);
-            sync_points::ReplaceAllRules(loaded.syncRules);
-            squad_formation::ReplaceAllSquads(loaded.squads);
-            BroadcastQueues();
-            BroadcastRules();
-            BroadcastSquads();
+            MutatePlan("ui_plan_load_full", [&]() -> bool {
+                std::unordered_map<uint32_t, uint32_t> resolvedIds;
+                for (const auto& tp : loaded.troopers) {
+                    const uint32_t resolvedId = ResolveStagedTrooperId(tp, troopers);
+                    if (resolvedId == 0) continue;
+                    bridge::SubmitTrooperPlanWithActions(resolvedId, tp.waypoints, tp.nativeActions);
+                    if (tp.trooperId != 0 && resolvedId != tp.trooperId) resolvedIds[tp.trooperId] = resolvedId;
+                }
+                RemapPlanTrooperIds(loaded, resolvedIds);
+                multi_action::ReplaceAllQueues(loaded.multiActions);
+                sync_points::ReplaceAllRules(loaded.syncRules);
+                squad_formation::ReplaceAllSquads(loaded.squads);
+                BroadcastQueues();
+                BroadcastRules();
+                BroadcastSquads();
+                return true;
+            });
             SetStatusToast(St("toast_plan_loaded"));
         } else {
             SetStatusToast(St("toast_plan_load_failed"));
         }
     }
 
-    if (UiButton(St("plan_btn_load_selected"), "plan_load_selected")) {
+    if (planActions.Button(St("plan_btn_load_selected"), "plan_load_selected")) {
         uint32_t onlyId = g_ui.selectedTrooperId;
         if (onlyId == 0) {
             SetStatusToast(St("toast_no_trooper_selected"));
@@ -720,20 +1579,24 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
                     }
                 }
                 if (selectedPlan) {
-                    bridge::SubmitTrooperPlanWithActions(onlyId, selectedPlan->waypoints, selectedPlan->nativeActions);
-                    std::vector<WaypointActionQueue> allQueues = multi_action::GetAllQueues();
-                    allQueues.erase(
-                        std::remove_if(allQueues.begin(), allQueues.end(),
-                                       [onlyId](const WaypointActionQueue& q) { return q.trooperId == onlyId; }),
-                        allQueues.end());
-                    for (const auto& q : loaded.multiActions) {
-                        if (q.trooperId != selectedPlan->trooperId) continue;
-                        WaypointActionQueue restored = q;
-                        restored.trooperId = onlyId;
-                        allQueues.push_back(std::move(restored));
-                    }
-                    multi_action::ReplaceAllQueues(allQueues);
-                    BroadcastQueues();
+                    MutatePlan("ui_plan_load_selected", [&]() -> bool {
+                        bridge::SubmitTrooperPlanWithActions(onlyId, selectedPlan->waypoints,
+                                                             selectedPlan->nativeActions);
+                        std::vector<WaypointActionQueue> allQueues = multi_action::GetAllQueues();
+                        allQueues.erase(
+                            std::remove_if(allQueues.begin(), allQueues.end(),
+                                           [onlyId](const WaypointActionQueue& q) { return q.trooperId == onlyId; }),
+                            allQueues.end());
+                        for (const auto& q : loaded.multiActions) {
+                            if (q.trooperId != selectedPlan->trooperId) continue;
+                            WaypointActionQueue restored = q;
+                            restored.trooperId = onlyId;
+                            allQueues.push_back(std::move(restored));
+                        }
+                        multi_action::ReplaceAllQueues(allQueues);
+                        BroadcastQueues();
+                        return true;
+                    });
                     SetStatusToast(St("toast_trooper_plan_loaded"));
                 } else {
                     SetStatusToast(St("toast_plan_load_failed"));
@@ -743,8 +1606,7 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
             }
         }
     }
-    UiSameLine();
-    if (UiButton(St("plan_btn_delete"), "plan_delete")) {
+    if (planActions.Button(St("plan_btn_delete"), "plan_delete")) {
         if (plan_staging::DeleteSlot(g_ui.selectedSlotId)) {
             SetStatusToast(St("toast_slot_deleted"));
             RefreshSlots(true);
@@ -782,7 +1644,8 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
 // Tab 2: Multi-Action Queue
 // ============================================================================
 
-void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers) {
+void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
+    UiTextWrapped(St("ma_fusion_hint"));
     if (troopers.empty()) {
         UiTextColored(kColWarn, St("ma_no_troopers"));
         return;
@@ -833,6 +1696,8 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers) {
             g_ui.selectedActionIdx = 0;
         }
         const int32_t chosenType = choices[static_cast<size_t>(g_ui.selectedActionIdx)];
+        FlowRow addRow(ContentWidth(winW), 8.0f);
+        (void)addRow.Place(std::min(ContentWidth(winW) * 0.55f, 320.0f));
         if (sym::ImGui_BeginCombo.Resolved() && sym::ImGui_EndCombo.Resolved()) {
             if (sym::ImGui_BeginCombo("##tps_ma_action_combo", i18n::ActionTypeLabel(chosenType), 0)) {
                 for (size_t i = 0; i < choices.size(); ++i) {
@@ -845,16 +1710,16 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers) {
                 sym::ImGui_EndCombo();
             }
         }
-        UiSameLine();
-        if (UiButton(St("ma_btn_add_action"), "ma_add")) {
+        if (addRow.Button(St("ma_btn_add_action"), "ma_add")) {
             QueuedAction action;
             action.actionType = chosenType;
             if (chosenType == kActionWaitForGoCode) {
                 action.goCode = kGoCodeA;
             }
             const Vec3 anchor = trooper->pathPoints[static_cast<size_t>(g_ui.selectedWpIndex)];
-            uint32_t queueItemId =
-                multi_action::AppendAction(trooper->entityId, g_ui.selectedWpIndex, anchor, action);
+            uint32_t queueItemId = MutatePlan("ui_multi_action_add", [&]() -> uint32_t {
+                return multi_action::AppendAction(trooper->entityId, g_ui.selectedWpIndex, anchor, action);
+            });
             if (queueItemId != 0) {
                 BroadcastQueues();
                 SetStatusToast(St("toast_action_queued"));
@@ -882,27 +1747,42 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers) {
     std::string itemFmt = St("ma_queue_item_fmt");
     for (size_t i = 0; i < queueCopy.items.size(); ++i) {
         const QueuedAction& item = queueCopy.items[i];
-        UiText(Fmt(itemFmt.c_str(), static_cast<int>(i + 1), i18n::ActionTypeLabel(item.actionType)));
-        UiSameLine();
+        const std::string itemText = Fmt(itemFmt.c_str(), static_cast<int>(i + 1), i18n::ActionTypeLabel(item.actionType));
+        FlowRow itemRow(ContentWidth(winW), 5.0f);
+        itemRow.Place(EstimateTextWidthPx(itemText));
+        UiText(itemText);
         std::string suffix = std::to_string(item.queueItemId) + "_" + std::to_string(i);
-        if (UiButton(St("ma_btn_move_up"), "ma_up_" + suffix)) {
-            if (multi_action::MoveActionUp(trooper->entityId, g_ui.selectedWpIndex, item.queueItemId)) {
+        if (itemRow.Button(St("ma_btn_move_up"), "ma_up_" + suffix)) {
+            const uint32_t trooperId = trooper->entityId;
+            const int32_t wpIndex = g_ui.selectedWpIndex;
+            const uint32_t itemId = item.queueItemId;
+            if (MutatePlan("ui_multi_action_move_up", [&]() -> bool {
+                    return multi_action::MoveActionUp(trooperId, wpIndex, itemId);
+                })) {
                 anyChanged = true;
             } else {
                 anyFailed = true;
             }
         }
-        UiSameLine();
-        if (UiButton(St("ma_btn_move_down"), "ma_down_" + suffix)) {
-            if (multi_action::MoveActionDown(trooper->entityId, g_ui.selectedWpIndex, item.queueItemId)) {
+        if (itemRow.Button(St("ma_btn_move_down"), "ma_down_" + suffix)) {
+            const uint32_t trooperId = trooper->entityId;
+            const int32_t wpIndex = g_ui.selectedWpIndex;
+            const uint32_t itemId = item.queueItemId;
+            if (MutatePlan("ui_multi_action_move_down", [&]() -> bool {
+                    return multi_action::MoveActionDown(trooperId, wpIndex, itemId);
+                })) {
                 anyChanged = true;
             } else {
                 anyFailed = true;
             }
         }
-        UiSameLine();
-        if (UiButton(St("ma_btn_remove"), "ma_remove_" + suffix)) {
-            if (multi_action::RemoveAction(trooper->entityId, g_ui.selectedWpIndex, item.queueItemId)) {
+        if (itemRow.Button(St("ma_btn_remove"), "ma_remove_" + suffix)) {
+            const uint32_t trooperId = trooper->entityId;
+            const int32_t wpIndex = g_ui.selectedWpIndex;
+            const uint32_t itemId = item.queueItemId;
+            if (MutatePlan("ui_multi_action_remove", [&]() -> bool {
+                    return multi_action::RemoveAction(trooperId, wpIndex, itemId);
+                })) {
                 anyChanged = true;
             } else {
                 anyFailed = true;
@@ -918,7 +1798,9 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers) {
 
     UiSeparator();
     if (UiButton(St("ma_btn_clear_queue"), "ma_clear")) {
-        if (multi_action::ClearQueue(trooper->entityId, g_ui.selectedWpIndex)) {
+        const uint32_t trooperId = trooper->entityId;
+        const int32_t wpIndex = g_ui.selectedWpIndex;
+        if (MutatePlan("ui_multi_action_clear", [&]() -> bool { return multi_action::ClearQueue(trooperId, wpIndex); })) {
             BroadcastQueues();
             SetStatusToast(St("toast_queue_cleared"));
         } else {
@@ -931,16 +1813,10 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers) {
 // Tab 3: Squad & Formation
 // ============================================================================
 
-void GenerateFormationForSquad(const SquadGroup& squad, const std::vector<TrooperSnapshot>& troopers) {
-    if (squad.memberIds.empty()) {
-        SetStatusToast(St("toast_formation_generate_failed"));
-        return;
-    }
+bool GenerateFormationLegacy(const SquadGroup& squad, const std::vector<TrooperSnapshot>& troopers) {
+    if (squad.memberIds.empty()) return false;
     const TrooperSnapshot* leader = FindTrooper(troopers, squad.memberIds[0]);
-    if (!leader || leader->pathPoints.empty()) {
-        SetStatusToast(St("squad_no_leader_path"));
-        return;
-    }
+    if (!leader || leader->pathPoints.empty()) return false;
     std::unordered_map<uint32_t, std::vector<Vec3>> existingMemberPaths;
     existingMemberPaths.reserve(squad.memberIds.size());
     for (uint32_t memberId : squad.memberIds) {
@@ -958,7 +1834,39 @@ void GenerateFormationForSquad(const SquadGroup& squad, const std::vector<Troope
         if (memberPath.points.empty()) continue;
         if (bridge::SubmitTrooperPath(memberPath.trooperId, memberPath.points, nullptr)) ++submitted;
     }
-    SetStatusToast(St(submitted > 0 ? "toast_formation_generated" : "toast_formation_generate_failed"));
+    return submitted > 0;
+}
+
+bool RunSquadRegeneration(uint32_t squadId, const std::vector<TrooperSnapshot>& troopers, bool allowLegacyFallback) {
+    if (g_callbacks.onRegenerateSquadPaths) return g_callbacks.onRegenerateSquadPaths(squadId, troopers);
+    if (!allowLegacyFallback) return false;
+    const SquadGroup* squad = squad_formation::FindSquad(squadId);
+    if (!squad) return false;
+    return GenerateFormationLegacy(*squad, troopers);
+}
+
+void RefreshSpacingRegenReference() {
+    ResetSpacingRegenTracking(g_ui.formationSpacing, Clock::now());
+}
+
+void TickPendingSpacingRegen(const std::vector<TrooperSnapshot>& troopers) {
+    if (!g_ui.spacingRegenPending) return;
+    const Clock::time_point now = Clock::now();
+    const auto sinceUpdateMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - g_ui.spacingRegenLastAt).count();
+    const auto sinceEditMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - g_ui.spacingRegenLastEdit).count();
+    const float delta = std::fabs(g_ui.formationSpacing - g_ui.spacingRegenLastValue);
+    const bool throttledStep = sinceUpdateMs >= kSpacingRegenMinIntervalMs && delta >= kSpacingRegenMinDeltaM;
+    const bool settledEdit = sinceEditMs >= kSpacingRegenMinIntervalMs && delta > 0.0005f;
+    if (!throttledStep && !settledEdit) return;
+    const uint32_t activeId = squad_formation::GetActiveSquadId();
+    if (activeId != 0 && squad_formation::FindSquad(activeId)) {
+        RunSquadRegeneration(activeId, troopers, true);
+    }
+    g_ui.spacingRegenLastValue = g_ui.formationSpacing;
+    g_ui.spacingRegenLastAt = now;
+    g_ui.spacingRegenPending = false;
 }
 
 std::vector<SyncParticipant> BuildMergeBarrierParticipants(const SquadGroup& squad,
@@ -995,8 +1903,8 @@ std::vector<SyncParticipant> BuildMergeBarrierParticipants(const SquadGroup& squ
     return participants;
 }
 
-void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
-    const auto& cfg = config::Get();
+void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
+    ModConfig& cfg = config::Get();
     std::vector<SquadGroup> squads = squad_formation::GetAllSquads();
     uint32_t activeId = squad_formation::GetActiveSquadId();
     SquadGroup active;
@@ -1017,10 +1925,15 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
             g_ui.formationSpacing = active.spacing;
             g_ui.manualOperatorId = active.memberIds.empty() ? 0 : active.memberIds[0];
         }
+        ResetSpacingRegenTracking(g_ui.formationSpacing, Clock::now());
+        g_ui.spacingRegenLastAt = Clock::now() - std::chrono::milliseconds(kSpacingRegenMinIntervalMs);
     }
     if (g_ui.formationSpacing < 0.6f) g_ui.formationSpacing = cfg.defaultFormationSpacing;
 
-    UiTextWrapped(St("squad_hint_ctrl_click"));
+    {
+        const std::string hintFmt = St("squad_hint_ctrl_click");
+        UiTextWrapped(Fmt(hintFmt.c_str(), SquadModifierLabel(cfg.vkSquadModifier).c_str()));
+    }
     UiSeparator();
     UiText(St("squad_section_list"));
     if (squads.empty()) {
@@ -1042,7 +1955,8 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
         }
     }
 
-    if (UiButton(St("squad_btn_create"), "squad_create")) {
+    FlowRow squadListActions(ContentWidth(winW), 6.0f);
+    if (squadListActions.Button(St("squad_btn_create"), "squad_create")) {
         int n = static_cast<int>(squads.size()) + 1;
         std::string fmt = St("squad_default_name_fmt");
         std::string name = Fmt(fmt.c_str(), n);
@@ -1060,7 +1974,9 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
                 name = Fmt(fmt.c_str(), n);
             }
         }
-        uint32_t newId = squad_formation::CreateSquad(name, {}, g_ui.formationChoice, g_ui.formationSpacing);
+        uint32_t newId = MutatePlan("ui_squad_create", [&]() -> uint32_t {
+            return squad_formation::CreateSquad(name, {}, g_ui.formationChoice, g_ui.formationSpacing);
+        });
         if (newId != 0) {
             squad_formation::SetActiveSquad(newId);
             g_ui.activeSquadSeen = 0xFFFFFFFFu;
@@ -1070,11 +1986,10 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
             SetStatusToast(St("toast_squad_create_failed"));
         }
     }
-    UiSameLine();
-    if (UiButton(St("squad_btn_delete"), "squad_delete")) {
+    if (squadListActions.Button(St("squad_btn_delete"), "squad_delete")) {
         if (!hasActive) {
             SetStatusToast(St("toast_squad_delete_failed"));
-        } else if (squad_formation::DeleteSquad(activeId)) {
+        } else if (MutatePlan("ui_squad_delete", [&]() -> bool { return squad_formation::DeleteSquad(activeId); })) {
             g_ui.activeSquadSeen = 0xFFFFFFFFu;
             BroadcastSquads();
             SetStatusToast(St("toast_squad_deleted"));
@@ -1107,6 +2022,8 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
                 } else if (squad_formation::ToggleMemberInActiveSquad(t.entityId)) {
                     g_ui.activeSquadSeen = 0xFFFFFFFFu;
                     BroadcastSquads();
+                    RunSquadRegeneration(activeId, troopers, true);
+                    RefreshSpacingRegenReference();
                     SetStatusToast(St("toast_squad_member_updated"));
                 } else {
                     SetStatusToast(St("toast_squad_member_update_failed"));
@@ -1126,6 +2043,8 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
             if (hasActive) {
                 if (squad_formation::SetSquadFormation(activeId, f, g_ui.formationSpacing)) {
                     BroadcastSquads();
+                    RunSquadRegeneration(activeId, troopers, true);
+                    RefreshSpacingRegenReference();
                     SetStatusToast(St("toast_squad_formation_updated"));
                 } else {
                     SetStatusToast(St("toast_squad_formation_failed"));
@@ -1139,17 +2058,29 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
             if (hasActive) {
                 if (squad_formation::SetSquadFormation(activeId, g_ui.formationChoice, g_ui.formationSpacing)) {
                     BroadcastSquads();
+                    const Clock::time_point now = Clock::now();
+                    g_ui.spacingRegenPending = true;
+                    g_ui.spacingRegenLastEdit = now;
                 } else {
+                    g_ui.spacingRegenPending = false;
                     SetStatusToast(St("toast_squad_formation_failed"));
                 }
             }
         }
+        if (hasActive) TickPendingSpacingRegen(troopers);
     }
     if (UiButton(St("squad_btn_generate"), "squad_generate")) {
         if (!hasActive) {
             SetStatusToast(St("toast_squad_select_first"));
+        } else if (active.memberIds.empty()) {
+            SetStatusToast(St("toast_formation_generate_failed"));
+        } else if (!FindTrooper(troopers, active.memberIds[0]) ||
+                   FindTrooper(troopers, active.memberIds[0])->pathPoints.empty()) {
+            SetStatusToast(St("squad_no_leader_path"));
         } else {
-            GenerateFormationForSquad(active, troopers);
+            const bool ok = RunSquadRegeneration(activeId, troopers, true);
+            RefreshSpacingRegenReference();
+            SetStatusToast(St(ok ? "toast_formation_generated" : "toast_formation_generate_failed"));
         }
     }
 
@@ -1180,20 +2111,22 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
             UiTextColored(kColWarn, St("squad_no_leader_path"));
         }
     }
-    if (UiButton(St("squad_btn_mark_split"), "squad_mark_split")) {
+    FlowRow splitRow(ContentWidth(winW), 6.0f);
+    if (splitRow.Button(St("squad_btn_mark_split"), "squad_mark_split")) {
         if (!hasActive) {
             SetStatusToast(St("toast_squad_select_first"));
         } else if (leaderWpCount <= 0) {
             SetStatusToast(St("squad_no_leader_path"));
         } else if (squad_formation::MarkSplitPoint(activeId, g_ui.squadLeaderWp)) {
             BroadcastSquads();
+            RunSquadRegeneration(activeId, troopers, true);
+            RefreshSpacingRegenReference();
             SetStatusToast(St("toast_split_marked"));
         } else {
             SetStatusToast(St("toast_split_failed"));
         }
     }
-    UiSameLine();
-    if (UiButton(St("squad_btn_mark_merge"), "squad_mark_merge")) {
+    if (splitRow.Button(St("squad_btn_mark_merge"), "squad_mark_merge")) {
         if (!hasActive) {
             SetStatusToast(St("toast_squad_select_first"));
         } else if (leaderWpCount <= 0) {
@@ -1209,6 +2142,8 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
             } else if (squad_formation::MarkMergePoint(activeId, g_ui.squadLeaderWp, true, mergeSyncId)) {
                 BroadcastSquads();
                 BroadcastRules();
+                RunSquadRegeneration(activeId, troopers, true);
+                RefreshSpacingRegenReference();
                 SetStatusToast(St("toast_merge_barrier_created"));
             } else {
                 sync_points::DeleteRule(mergeSyncId);
@@ -1216,13 +2151,18 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
             }
         } else if (squad_formation::MarkMergePoint(activeId, g_ui.squadLeaderWp, false, 0)) {
             BroadcastSquads();
+            RunSquadRegeneration(activeId, troopers, true);
+            RefreshSpacingRegenReference();
             SetStatusToast(St("toast_merge_marked"));
         } else {
             SetStatusToast(St("toast_merge_failed"));
         }
     }
-    UiSameLine();
-    UiCheckbox(St("squad_auto_sync_merge"), "squad_auto_sync_merge", &g_ui.autoSyncMerge);
+    {
+        const std::string autoSyncLabel = St("squad_auto_sync_merge");
+        if (splitRow.Place(EstimateTextWidthPx(autoSyncLabel) + 28.0f)) UiSameLine();
+        UiCheckbox(autoSyncLabel, "squad_auto_sync_merge", &g_ui.autoSyncMerge);
+    }
     if (hasActive) {
         UiText(St("squad_splits_header"));
         if (active.splits.empty()) {
@@ -1330,12 +2270,17 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
                 action.actionType = assign.actionType;
                 action.targetEntityId = assign.targetEntityId;
                 action.targetPos = interactionPos;
-                const uint32_t queueItemId =
-                    multi_action::AppendAction(assign.assignedTrooperId, assign.leaderWpIndex, anchorPos, action);
-                if (queueItemId == 0 || !squad_formation::SetSingleOpAssignment(activeId, assign)) {
-                    if (queueItemId != 0) {
+                const bool applied = MutatePlan("ui_squad_singleop_apply", [&]() -> bool {
+                    const uint32_t queueItemId =
+                        multi_action::AppendAction(assign.assignedTrooperId, assign.leaderWpIndex, anchorPos, action);
+                    if (queueItemId == 0) return false;
+                    if (!squad_formation::SetSingleOpAssignment(activeId, assign)) {
                         multi_action::RemoveAction(assign.assignedTrooperId, assign.leaderWpIndex, queueItemId);
+                        return false;
                     }
+                    return true;
+                });
+                if (!applied) {
                     SetStatusToast(St("toast_singleop_failed"));
                 } else {
                     BroadcastQueues();
@@ -1384,8 +2329,10 @@ void CreateWaitRule(const std::vector<TrooperSnapshot>& troopers) {
     std::string waiterName = TrooperName(*waiter);
     std::string triggerName = TrooperName(*trigger);
     std::string label = Fmt("%s -> %s", waiterName.c_str(), triggerName.c_str());
-    uint32_t id = sync_points::CreateWaitForTargetRule(label, waiter->entityId, g_ui.syncWaiterWp, waiterPos,
-                                                       trigger->entityId, g_ui.syncTriggerWp, triggerPos, delayMs);
+    uint32_t id = MutatePlan("ui_sync_create_wait", [&]() -> uint32_t {
+        return sync_points::CreateWaitForTargetRule(label, waiter->entityId, g_ui.syncWaiterWp, waiterPos,
+                                                    trigger->entityId, g_ui.syncTriggerWp, triggerPos, delayMs);
+    });
     if (id != 0) {
         BroadcastRules();
         SetStatusToast(St("toast_sync_created"));
@@ -1417,7 +2364,9 @@ void CreateBarrierRule(const std::vector<TrooperSnapshot>& troopers) {
     int32_t delayMs = static_cast<int32_t>(std::lround(delaySec * 1000.0f));
     std::string modeName = i18n::SyncModeLabel(SyncPointMode::AllReachBarrier);
     std::string label = Fmt("%s (%d)", modeName.c_str(), static_cast<int>(participants.size()));
-    uint32_t id = sync_points::CreateAllReachBarrierRule(label, participants, delayMs);
+    uint32_t id = MutatePlan("ui_sync_create_barrier", [&]() -> uint32_t {
+        return sync_points::CreateAllReachBarrierRule(label, participants, delayMs);
+    });
     if (id != 0) {
         BroadcastRules();
         SetStatusToast(St("toast_sync_created"));
@@ -1427,17 +2376,17 @@ void CreateBarrierRule(const std::vector<TrooperSnapshot>& troopers) {
     }
 }
 
-void RenderSyncTab(const std::vector<TrooperSnapshot>& troopers) {
+void RenderSyncTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
     UiText(St("sync_section_create"));
     bool waitMode = g_ui.syncCreateMode == SyncPointMode::WaitForTarget;
     {
+        FlowRow modeRow(ContentWidth(winW), 6.0f);
         std::string waitText = i18n::SyncModeLabel(SyncPointMode::WaitForTarget);
         std::string waitLabel = waitMode ? ("[" + waitText + "]") : waitText;
-        if (UiButton(waitLabel, "sync_mode_wait")) g_ui.syncCreateMode = SyncPointMode::WaitForTarget;
-        UiSameLine();
+        if (modeRow.Button(waitLabel, "sync_mode_wait")) g_ui.syncCreateMode = SyncPointMode::WaitForTarget;
         std::string barrierText = i18n::SyncModeLabel(SyncPointMode::AllReachBarrier);
         std::string barrierLabel = !waitMode ? ("[" + barrierText + "]") : barrierText;
-        if (UiButton(barrierLabel, "sync_mode_barrier")) {
+        if (modeRow.Button(barrierLabel, "sync_mode_barrier")) {
             g_ui.syncCreateMode = SyncPointMode::AllReachBarrier;
         }
     }
@@ -1543,10 +2492,13 @@ void RenderSyncTab(const std::vector<TrooperSnapshot>& troopers) {
         sync_points::GetRuleProgress(rule, arrived, required);
         std::string modeName = i18n::SyncModeLabel(rule.mode);
         std::string name = rule.label.empty() ? modeName : rule.label;
-        UiTextColored(kColGold, Fmt(titleFmt.c_str(), static_cast<int>(rule.syncId), name.c_str()));
-        UiSameLine();
-        if (UiButton(St("sync_btn_delete"), "sync_delete_" + std::to_string(rule.syncId))) {
-            if (sync_points::DeleteRule(rule.syncId)) {
+        const std::string titleText = Fmt(titleFmt.c_str(), static_cast<int>(rule.syncId), name.c_str());
+        FlowRow ruleRow(ContentWidth(winW), 6.0f);
+        ruleRow.Place(EstimateTextWidthPx(titleText));
+        UiTextColored(kColGold, titleText);
+        if (ruleRow.Button(St("sync_btn_delete"), "sync_delete_" + std::to_string(rule.syncId))) {
+            const uint32_t syncId = rule.syncId;
+            if (MutatePlan("ui_sync_delete", [&]() -> bool { return sync_points::DeleteRule(syncId); })) {
                 deletedAny = true;
             } else {
                 SetStatusToast(St("toast_sync_delete_failed"));
@@ -1566,7 +2518,7 @@ void RenderSyncTab(const std::vector<TrooperSnapshot>& troopers) {
 // Tab 5: Speed & Settings
 // ============================================================================
 
-void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost) {
+void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost, float winW) {
     ModConfig& cfg = config::Get();
 
     std::string curText = SpeedText(currentSpeed);
@@ -1576,12 +2528,12 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost) {
     bool canSpeed = cfg.enableSpeedControl &&
                     speed_control::CanLocalChangeSpeed(isCoop, isHost, static_cast<int>(cfg.coopSpeedPerm));
     UiText(St("speed_presets"));
+    FlowRow presetRow(ContentWidth(winW), 5.0f);
     for (int i = 0; i < speed_control::kSpeedPresetCount; ++i) {
-        if (i > 0) UiSameLine();
         float preset = speed_control::kSpeedPresets[i];
         std::string visible = SpeedText(preset);
         if (std::fabs(currentSpeed - preset) < 0.02f) visible = "[" + visible + "]";
-        if (UiButton(visible, "speed_preset_" + std::to_string(i))) {
+        if (presetRow.Button(visible, "speed_preset_" + std::to_string(i))) {
             if (canSpeed) {
                 speed_control::SetTargetMultiplier(preset);
                 BroadcastSpeed();
@@ -1596,23 +2548,22 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost) {
     UiText(St("settings_language"));
     Language pref = i18n::GetLanguagePreference();
     {
+        FlowRow langRow(ContentWidth(winW), 6.0f);
         bool selAuto = pref == Language::Auto;
         std::string autoLabel = selAuto ? ("[" + St("lang_auto") + "]") : St("lang_auto");
-        if (UiButton(autoLabel, "lang_auto")) {
+        if (langRow.Button(autoLabel, "lang_auto")) {
             cfg.language = Language::Auto;
             i18n::SetLanguagePreference(Language::Auto);
         }
-        UiSameLine();
         bool selZh = pref == Language::ZhCN;
         std::string zhLabel = selZh ? ("[" + St("lang_zh_cn") + "]") : St("lang_zh_cn");
-        if (UiButton(zhLabel, "lang_zh_cn")) {
+        if (langRow.Button(zhLabel, "lang_zh_cn")) {
             cfg.language = Language::ZhCN;
             i18n::SetLanguagePreference(Language::ZhCN);
         }
-        UiSameLine();
         bool selEn = pref == Language::EnUS;
         std::string enLabel = selEn ? ("[" + St("lang_en_us") + "]") : St("lang_en_us");
-        if (UiButton(enLabel, "lang_en_us")) {
+        if (langRow.Button(enLabel, "lang_en_us")) {
             cfg.language = Language::EnUS;
             i18n::SetLanguagePreference(Language::EnUS);
         }
@@ -1637,6 +2588,55 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost) {
     UiText(St("settings_ui"));
     UiCheckbox(St("set_toggle_hud_bar"), "toggle_hud_bar", &cfg.showHudSpeedBar);
     UiCheckbox(St("set_toggle_overlay_badges"), "toggle_overlay_badges", &cfg.showOverlayBadges);
+    UiText(St("settings_panel_opacity"));
+    UiSliderFloat("", "settings_panel_opacity_slider", &cfg.panelBgAlpha, 0.25f, 1.0f, "%.2f");
+    UiTextWrapped(St("settings_resize_hint"));
+
+    UiSeparator();
+    UiText(St("settings_hotkeys"));
+    UiText(St("settings_squad_modifier"));
+    int currentMod = NormalizeSquadModifierVk(cfg.vkSquadModifier);
+    if (cfg.vkSquadModifier != currentMod) cfg.vkSquadModifier = currentMod;
+    {
+        struct ModOption {
+            int vk;
+            const char* labelKey;
+            const char* id;
+        };
+        const ModOption options[] = {
+            {kVkMenu, "hotkey_mod_alt", "squad_mod_alt"},
+            {kVkControl, "hotkey_mod_ctrl", "squad_mod_ctrl"},
+            {kVkShift, "hotkey_mod_shift", "squad_mod_shift"},
+        };
+        FlowRow modRow(ContentWidth(winW), 6.0f);
+        for (const auto& opt : options) {
+            const std::string name = St(opt.labelKey);
+            const std::string label = currentMod == opt.vk ? ("[" + name + "]") : name;
+            if (modRow.Button(label, opt.id)) {
+                cfg.vkSquadModifier = opt.vk;
+                currentMod = opt.vk;
+            }
+        }
+    }
+    UiTextWrapped(St("settings_squad_modifier_hint"));
+    {
+        auto hotkeyLine = [&](const char* fmtKey, const std::string& value, const ImVec4& color) {
+            const std::string fmt = St(fmtKey);
+            UiTextColored(color, Fmt(fmt.c_str(), value.c_str()));
+        };
+        const std::string ctrlPrefix = "Ctrl+";
+        hotkeyLine("hotkey_line_toggle_panel_fmt", VirtualKeyName(cfg.vkTogglePanel), kColNormal);
+        hotkeyLine("hotkey_line_speed_up_fmt", VirtualKeyName(cfg.vkSpeedUp), kColNormal);
+        hotkeyLine("hotkey_line_speed_down_fmt", VirtualKeyName(cfg.vkSpeedDown), kColNormal);
+        hotkeyLine("hotkey_line_speed_toggle_fmt", VirtualKeyName(cfg.vkSpeedToggle), kColNormal);
+        hotkeyLine("hotkey_line_quick_save_fmt", VirtualKeyName(cfg.vkQuickSavePlan), kColNormal);
+        hotkeyLine("hotkey_line_quick_load_fmt", VirtualKeyName(cfg.vkQuickLoadPlan), kColNormal);
+        hotkeyLine("hotkey_line_squad_split_merge_fmt",
+                   "Ctrl+Shift+" + VirtualKeyName(cfg.vkSquadSplitMerge), kColNormal);
+        hotkeyLine("hotkey_line_squad_toggle_fmt", SquadModifierLabel(currentMod), kColNormal);
+        hotkeyLine("hotkey_line_undo_fmt", ctrlPrefix + VirtualKeyName(cfg.vkUndo), kColCyan);
+        hotkeyLine("hotkey_line_redo_fmt", ctrlPrefix + VirtualKeyName(cfg.vkRedo), kColCyan);
+    }
 
     UiSeparator();
     UiText(St("settings_coop"));
@@ -1656,10 +2656,15 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost) {
     UiSeparator();
     if (UiButton(St("settings_btn_save"), "save_settings")) {
         bool ok = false;
-        const DK2ML_API* api = bridge::Api();
-        if (api && api->GetConfigDir()) {
-            std::wstring dir = api->GetConfigDir();
-            if (!dir.empty()) ok = config::Save(dir);
+        if (g_callbacks.onSaveConfig) {
+            g_callbacks.onSaveConfig();
+            ok = true;
+        } else {
+            const DK2ML_API* api = bridge::Api();
+            if (api && api->GetConfigDir()) {
+                std::wstring dir = api->GetConfigDir();
+                if (!dir.empty()) ok = config::Save(dir);
+            }
         }
         SetStatusToast(St(ok ? "toast_settings_saved" : "toast_settings_save_failed"));
     }
@@ -1716,12 +2721,24 @@ void DrawMultiActionBadges(const Draw2D& d, const std::vector<TrooperSnapshot>& 
         }
         ImVec2 sp{};
         if (!bridge::WorldToScreen(world, sp)) continue;
-        if (!OnScreen(sp, display, 32.0f)) continue;
-        d.CircleFilled(sp, 13.0f, Rgba(18, 22, 30, 225), 24);
-        d.Circle(sp, 13.0f, kGoldU32, 24, 2.2f);
-        d.CircleFilled(sp, 2.2f, Rgba(255, 255, 255, 220), 10);
-        std::string countText = Fmt("x%d", static_cast<int>(q.items.size()));
-        DrawFloatingText(d, countText, sp.x, sp.y, Rgba(255, 235, 170));
+        if (!OnScreen(sp, display, 64.0f)) continue;
+        const int count = static_cast<int>(q.items.size());
+        const int first = std::max(q.activeIndex, 0);
+        if (first >= count) continue;
+        if (q.hasNativeFirst) {
+            // Native Action #1 is drawn by the game at sp; follow-ups start just to its right.
+            for (int i = first; i < count; ++i) {
+                const float cx = sp.x + 22.0f + 24.0f * static_cast<float>(i - first);
+                DrawMiniActionBadge(d, cx, sp.y, q.items[static_cast<size_t>(i)].actionType, i + 2);
+            }
+        } else {
+            DrawMiniActionBadge(d, sp.x, sp.y, q.items[static_cast<size_t>(first)].actionType, first + 1);
+            int slot = 0;
+            for (int i = first + 1; i < count; ++i, ++slot) {
+                const float cx = sp.x + 24.0f + 24.0f * static_cast<float>(slot);
+                DrawMiniActionBadge(d, cx, sp.y, q.items[static_cast<size_t>(i)].actionType, i + 1);
+            }
+        }
     }
 }
 
@@ -1880,6 +2897,8 @@ void RenderHudSpeedBar(float currentSpeed, bool isCoop, bool isHost, const ImVec
             UiSameLine();
         }
         if (UiButton("TPS", "hud_toggle_panel")) ToggleMainPanel();
+        UiSameLine();
+        if (UiButton(St("btn_undo"), "hud_undo")) RequestUndo();
         if (isCoop) {
             UiSameLine();
             std::string fmt = St("hud_coop_badge_fmt");
@@ -1892,35 +2911,68 @@ void RenderHudSpeedBar(float currentSpeed, bool isCoop, bool isHost, const ImVec
 // Main tactical panel
 // ============================================================================
 
+void ApplyPanelBackgroundStyle(StyleColorScope& style, float alpha) {
+    const uint8_t a = static_cast<uint8_t>(std::lround(std::clamp(alpha, 0.25f, 1.0f) * 255.0f));
+    // Only background roles are translucent; text keeps the default fully opaque style color.
+    style.Push(sym::ImGuiCol_WindowBg, Rgba(14, 19, 29, a));
+    style.Push(sym::ImGuiCol_ChildBg, Rgba(18, 24, 36, a));
+    style.Push(sym::ImGuiCol_PopupBg, Rgba(21, 28, 42, a));
+    style.Push(sym::ImGuiCol_TitleBg, Rgba(22, 30, 45, a));
+    style.Push(sym::ImGuiCol_TitleBgActive, Rgba(30, 44, 66, a));
+}
+
 void RenderMainPanel(const std::vector<TrooperSnapshot>& troopers, float currentSpeed, bool isCoop, bool isHost,
                      const ImVec2& display) {
-    float initW = std::min(920.0f, std::max(540.0f, display.x * 0.45f));
-    float initH = std::min(780.0f, std::max(520.0f, display.y * 0.80f));
+    ModConfig& cfg = config::Get();
+    const float panelAlpha = std::clamp(cfg.panelBgAlpha, 0.25f, 1.0f);
+    if (cfg.panelBgAlpha != panelAlpha) cfg.panelBgAlpha = panelAlpha;
+    const float initW = std::clamp(cfg.panelWidth, kMinPanelWidth, 2400.0f);
+    const float initH = std::clamp(cfg.panelHeight, kMinPanelHeight, 1600.0f);
     sym::SetNextWindowSize(initW, initH, CondFirstUseEver());
     sym::SetNextWindowPos(std::max(24.0f, (display.x - initW) * 0.5f), std::max(24.0f, (display.y - initH) * 0.30f),
                           CondFirstUseEver(), 0.0f, 0.0f);
     std::string title = St("panel_title") + "###tps_main_panel";
-    if (WindowScope window(title, &g_ui.mainOpen, 0); window) {
+    StyleColorScope styleColors;
+    ApplyPanelBackgroundStyle(styleColors, panelAlpha);
+    WindowScope window(title, &g_ui.mainOpen, 0);
+    if (window) {
+        float winW = initW;
+        ImVec2 measured{};
+        if (sym::GetCurrentImGuiWindowSize(measured)) {
+            const ImVec2 clampedSize{std::max(measured.x, kMinPanelWidth), std::max(measured.y, kMinPanelHeight)};
+            if ((measured.x < kMinPanelWidth || measured.y < kMinPanelHeight) && sym::ImGui_SetWindowSize.Resolved()) {
+                sym::ImGui_SetWindowSize(&clampedSize, CondAlways());
+            }
+            winW = clampedSize.x;
+            if (cfg.panelWidth != clampedSize.x) cfg.panelWidth = clampedSize.x;
+            if (cfg.panelHeight != clampedSize.y) cfg.panelHeight = clampedSize.y;
+        } else {
+            winW = cfg.panelWidth;
+        }
+        UiText(St("settings_panel_opacity_short"));
+        UiSameLine();
+        UiSliderFloat("", "top_panel_alpha", &cfg.panelBgAlpha, 0.25f, 1.0f, "%.2f");
+        UiSeparator();
         if (sym::ImGui_BeginTabBar.Resolved() && sym::ImGui_EndTabBar.Resolved()) {
             if (sym::ImGui_BeginTabBar("tps_main_tabs", 0)) {
                 if (UiTabItemBegin(St("tab_plan"), "tab_plan")) {
-                    RenderPlanTab(troopers);
+                    RenderPlanTab(troopers, winW);
                     UiTabItemEnd();
                 }
                 if (UiTabItemBegin(St("tab_multi_action"), "tab_multi_action")) {
-                    RenderMultiActionTab(troopers);
+                    RenderMultiActionTab(troopers, winW);
                     UiTabItemEnd();
                 }
                 if (UiTabItemBegin(St("tab_squad"), "tab_squad")) {
-                    RenderSquadTab(troopers);
+                    RenderSquadTab(troopers, winW);
                     UiTabItemEnd();
                 }
                 if (UiTabItemBegin(St("tab_sync"), "tab_sync")) {
-                    RenderSyncTab(troopers);
+                    RenderSyncTab(troopers, winW);
                     UiTabItemEnd();
                 }
                 if (UiTabItemBegin(St("tab_speed"), "tab_speed")) {
-                    RenderSpeedSettingsTab(currentSpeed, isCoop, isHost);
+                    RenderSpeedSettingsTab(currentSpeed, isCoop, isHost, winW);
                     UiTabItemEnd();
                 }
                 sym::ImGui_EndTabBar();
@@ -1962,13 +3014,21 @@ std::string LookModeLabel(int32_t mode) {
 struct TooltipLine {
     std::string text;
     ImVec4 color;
+    std::vector<TooltipIcon> icons;
+    bool dimIcons = false;
 };
 
 void RenderHoverTooltip(const HoverPathInfo& info, const ImVec2& display) {
     if (!info.valid) return;
     std::string lineFmt = St("tooltip_line_fmt");
-    auto makeLine = [&lineFmt](const std::string& label, const std::string& value) -> TooltipLine {
-        return TooltipLine{Fmt(lineFmt.c_str(), label.c_str(), value.c_str()), kColNormal};
+    auto makeLine = [&lineFmt](const std::string& label, const std::string& value, std::vector<TooltipIcon> icons,
+                               bool dimIcons = false) -> TooltipLine {
+        TooltipLine line;
+        line.text = Fmt(lineFmt.c_str(), label.c_str(), value.c_str());
+        line.color = kColNormal;
+        line.icons = std::move(icons);
+        line.dimIcons = dimIcons;
+        return line;
     };
 
     std::vector<TooltipLine> lines;
@@ -1993,60 +3053,91 @@ void RenderHoverTooltip(const HoverPathInfo& info, const ImVec2& display) {
         std::string fmt = St("tooltip_squad_tag_fmt");
         title = Fmt(fmt.c_str(), trooperName.c_str(), St("tooltip_squad_word").c_str(), squadName.c_str());
     }
-    lines.push_back(TooltipLine{title, kColGold});
+    lines.push_back(TooltipLine{title, kColGold, {}, false});
 
     // Stance
-    lines.push_back(makeLine(St("tooltip_label_stance"), St(info.isCrouched ? "stance_crouched" : "stance_standing")));
+    lines.push_back(makeLine(St("tooltip_label_stance"), St(info.isCrouched ? "stance_crouched" : "stance_standing"),
+                             {StatusTip(info.isCrouched ? StatusIconKind::Crouch : StatusIconKind::Standing)}));
 
     // Concealment
     const char* concealKey = info.isSpotted ? "conceal_spotted" : (info.isConcealed ? "conceal_hidden" : "conceal_exposed");
-    lines.push_back(makeLine(St("tooltip_label_concealment"), St(concealKey)));
+    std::vector<TooltipIcon> concealIcons;
+    if (info.isSpotted) {
+        concealIcons.push_back(StatusTip(StatusIconKind::Spotted));
+    } else if (info.isConcealed) {
+        concealIcons.push_back(StatusTip(StatusIconKind::Concealed));
+    } else {
+        concealIcons.push_back(ExtraTip(kGlyphExposed));
+    }
+    lines.push_back(makeLine(St("tooltip_label_concealment"), St(concealKey), std::move(concealIcons)));
 
     // Movement (+ speed sync)
     std::string movement = St(info.isSprinting ? "move_sprinting" : "move_walking");
     if (info.isSpeedSync) movement += St("movement_speed_sync_suffix");
-    lines.push_back(makeLine(St("tooltip_label_movement"), movement));
+    std::vector<TooltipIcon> movementIcons;
+    movementIcons.push_back(info.isSprinting ? StatusTip(StatusIconKind::Sprint) : ExtraTip(kGlyphWalking));
+    if (info.isSpeedSync) movementIcons.push_back(StatusTip(StatusIconKind::SpeedSync));
+    lines.push_back(makeLine(St("tooltip_label_movement"), movement, std::move(movementIcons)));
 
     // ROE
     std::string roe;
-    if (info.isSilent) roe = St("roe_silent");
+    std::vector<TooltipIcon> roeIcons;
+    if (info.isSilent) {
+        roe = St("roe_silent");
+        roeIcons.push_back(StatusTip(StatusIconKind::Silent));
+    }
     if (info.isAlwaysWait) {
         if (!roe.empty()) roe += St("list_separator");
         roe += St("roe_always_wait");
+        roeIcons.push_back(StatusTip(StatusIconKind::AlwaysWait));
     }
-    if (roe.empty()) roe = St("roe_standard");
-    lines.push_back(makeLine(St("tooltip_label_roe"), roe));
+    if (roe.empty()) {
+        roe = St("roe_standard");
+        roeIcons.push_back(ExtraTip(kGlyphStandardRoe));
+    }
+    lines.push_back(makeLine(St("tooltip_label_roe"), roe, std::move(roeIcons)));
 
     // Look mode
-    lines.push_back(makeLine(St("tooltip_label_look_mode"), LookModeLabel(info.lookMode)));
+    std::vector<TooltipIcon> lookIcons;
+    switch (info.lookMode) {
+        case 1: lookIcons.push_back(ActionTip(kActionLookAtDir)); break;
+        case 2: lookIcons.push_back(ActionTip(kActionLookAtDirLocked)); break;
+        case 3: lookIcons.push_back(ActionTip(kActionLookAtPoint)); break;
+        default: lookIcons.push_back(ExtraTip(kGlyphFreeLook)); break;
+    }
+    lines.push_back(makeLine(St("tooltip_label_look_mode"), LookModeLabel(info.lookMode), std::move(lookIcons)));
 
     // Pending GoCode
-    lines.push_back(makeLine(St("tooltip_label_gocode"), GoCodeLabel(info.pendingGoCode)));
+    lines.push_back(makeLine(St("tooltip_label_gocode"), GoCodeLabel(info.pendingGoCode),
+                             {StatusTip(StatusIconKind::GoCode)}, info.pendingGoCode == 0));
 
     // Queued multi-actions
     if (info.queuedActionTypes.empty()) {
-        lines.push_back(makeLine(St("tooltip_label_queued_actions"), St("common_none")));
+        lines.push_back(makeLine(St("tooltip_label_queued_actions"), St("common_none"),
+                                 {StatusTip(StatusIconKind::MultiAction)}, true));
     } else {
         std::string headerFmt = St("tooltip_header_fmt");
-        lines.push_back(TooltipLine{Fmt(headerFmt.c_str(), St("tooltip_label_queued_actions").c_str()), kColCyan});
+        lines.push_back(TooltipLine{Fmt(headerFmt.c_str(), St("tooltip_label_queued_actions").c_str()), kColCyan,
+                                    {StatusTip(StatusIconKind::MultiAction)}, false});
         std::string itemFmt = St("tooltip_item_fmt");
         for (size_t i = 0; i < info.queuedActionTypes.size(); ++i) {
             std::string item = Fmt(itemFmt.c_str(), static_cast<int>(i + 1),
                                    i18n::ActionTypeLabel(info.queuedActionTypes[i]));
-            lines.push_back(TooltipLine{item, kColNormal});
+            lines.push_back(TooltipLine{item, kColNormal, {ActionTip(info.queuedActionTypes[i])}, false});
         }
     }
 
     // Sync point IDs
     if (info.activeSyncIds.empty()) {
-        lines.push_back(makeLine(St("tooltip_label_sync_points"), St("common_none")));
+        lines.push_back(makeLine(St("tooltip_label_sync_points"), St("common_none"),
+                                 {StatusTip(StatusIconKind::SyncPoint)}, true));
     } else {
         std::string joined;
         for (size_t i = 0; i < info.activeSyncIds.size(); ++i) {
             if (i > 0) joined += St("list_separator");
             joined += Fmt("S%u", static_cast<unsigned int>(info.activeSyncIds[i]));
         }
-        lines.push_back(makeLine(St("tooltip_label_sync_points"), joined));
+        lines.push_back(makeLine(St("tooltip_label_sync_points"), joined, {StatusTip(StatusIconKind::SyncPoint)}));
     }
 
     // Distance & estimated ETA
@@ -2054,18 +3145,28 @@ void RenderHoverTooltip(const HoverPathInfo& info, const ImVec2& display) {
     float eta = std::isfinite(info.estimatedEtaSec) ? std::max(0.0f, info.estimatedEtaSec) : 0.0f;
     {
         std::string fmt = St("distance_value_fmt");
-        lines.push_back(makeLine(St("tooltip_label_distance"), Fmt(fmt.c_str(), static_cast<double>(distance))));
+        lines.push_back(makeLine(St("tooltip_label_distance"), Fmt(fmt.c_str(), static_cast<double>(distance)), {}));
     }
     {
         std::string fmt = St("eta_value_fmt");
-        lines.push_back(makeLine(St("tooltip_label_eta"), Fmt(fmt.c_str(), static_cast<double>(eta))));
+        lines.push_back(makeLine(St("tooltip_label_eta"), Fmt(fmt.c_str(), static_cast<double>(eta)), {}));
     }
 
     // Clamp estimated tooltip bounds inside the display so it never spills off-screen.
     float maxWidth = 0.0f;
-    for (const auto& line : lines) maxWidth = std::max(maxWidth, EstimateTextWidthPx(line.text));
-    float estWidth = maxWidth + 24.0f;
-    float estHeight = static_cast<float>(lines.size()) * 18.0f + 22.0f;
+    float estContentHeight = 0.0f;
+    for (const auto& line : lines) {
+        float lineWidth = EstimateTextWidthPx(line.text);
+        if (line.icons.empty()) {
+            estContentHeight += 13.0f + kTooltipRowSpacingY;
+        } else {
+            lineWidth += static_cast<float>(line.icons.size()) * (kTooltipIconSize + kTooltipIconGap);
+            estContentHeight += kTooltipIconSize + kTooltipRowSpacingY;
+        }
+        maxWidth = std::max(maxWidth, lineWidth);
+    }
+    float estWidth = maxWidth + 28.0f;
+    float estHeight = estContentHeight + 20.0f;
     float x = info.screenPos.x + 18.0f;
     float y = info.screenPos.y + 18.0f;
     float maxX = std::max(8.0f, display.x - estWidth - 8.0f);
@@ -2077,8 +3178,37 @@ void RenderHoverTooltip(const HoverPathInfo& info, const ImVec2& display) {
                             &sym::ImGuiWinFlag_AlwaysAutoResize, &sym::ImGuiWinFlag_NoSavedSettings,
                             &sym::ImGuiWinFlag_NoFocusOnAppearing, &sym::ImGuiWinFlag_NoInputs});
     sym::SetNextWindowPos(x, y, CondAlways(), 0.0f, 0.0f);
+    Draw2D tooltipDraw = AcquireDraw2D();
     if (WindowScope window("##tps_hover_tooltip", nullptr, flags); window) {
-        for (const auto& line : lines) UiTextColored(line.color, line.text);
+        constexpr float kTooltipWindowPadding = 8.0f;
+        const float contentX = x + kTooltipWindowPadding;
+        float rowTop = y + kTooltipWindowPadding;
+        for (const auto& line : lines) {
+            const float textWidth = EstimateTextWidthPx(line.text);
+            UiTextColored(line.color, line.text);
+            size_t iconSlot = 0;
+            for (const auto& icon : line.icons) {
+                const GameIconInfo tex = ResolveTooltipIconTexture(icon);
+                if (tex.valid && tex.texId && sym::ImGui_Image.Resolved()) {
+                    UiSameLine(kTooltipIconGap);
+                    const ImVec2 iconSize{kTooltipIconSize, kTooltipIconSize};
+                    ImVec2 uv0 = tex.uv0;
+                    ImVec2 uv1 = tex.uv1;
+                    const ImVec4 tint{1.0f, 1.0f, 1.0f, line.dimIcons ? 0.55f : 1.0f};
+                    const ImVec4 border{0.0f, 0.0f, 0.0f, 0.0f};
+                    sym::ImGui_Image(tex.texId, &iconSize, &uv0, &uv1, &tint, &border);
+                } else if (tooltipDraw.dl && tooltipDraw.HasAny()) {
+                    UiSameLine(kTooltipIconGap);
+                    UiDummy(kTooltipIconSize, kTooltipIconSize);
+                    const float slotX = contentX + textWidth + kTooltipIconGap +
+                                        static_cast<float>(iconSlot) * (kTooltipIconSize + kTooltipIconGap);
+                    const ImVec2 center{slotX + kTooltipIconSize * 0.5f, rowTop + kTooltipIconSize * 0.5f};
+                    DrawTooltipVectorIcon(tooltipDraw, icon, center, line.dimIcons);
+                }
+                ++iconSlot;
+            }
+            rowTop += (line.icons.empty() ? 13.0f : kTooltipIconSize) + kTooltipRowSpacingY;
+        }
     }
 }
 
@@ -2119,6 +3249,10 @@ void Init() {
     g_ui.selectedSlotId = QuickSlotId(0);
 }
 
+void SetCallbacks(UiCallbacks callbacks) {
+    g_callbacks = std::move(callbacks);
+}
+
 void ToggleMainPanel() {
     g_ui.mainOpen = !g_ui.mainOpen;
 }
@@ -2146,6 +3280,7 @@ void RenderFrame(const std::vector<TrooperSnapshot>& troopers, const HoverPathIn
     if (cfg.showOverlayBadges) RenderWorldOverlays(troopers, display);
     if (cfg.showHudSpeedBar) RenderHudSpeedBar(currentSpeed, isCoop, isHost, display);
     if (g_ui.mainOpen) RenderMainPanel(troopers, currentSpeed, isCoop, isHost, display);
+    TickPendingSpacingRegen(troopers);
     if (hoverInfo.valid && cfg.enablePathHover) RenderHoverTooltip(hoverInfo, display);
     RenderStatusToast(display);
 }

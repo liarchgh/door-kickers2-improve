@@ -123,6 +123,15 @@ void TestCompleteness() {
         "action_dynamic_hammer", "action_timebomb_defuse", "action_interact",
         "formation_column", "formation_double_column", "formation_line", "formation_wedge",
         "formation_staggered", "sync_mode_wait_for_target", "sync_mode_all_reach_barrier",
+        "btn_undo", "btn_redo", "plan_history_status_fmt",
+        "ma_fusion_hint", "settings_panel_opacity", "settings_panel_opacity_short",
+        "settings_resize_hint", "settings_hotkeys", "settings_squad_modifier",
+        "settings_squad_modifier_hint", "hotkey_mod_alt", "hotkey_mod_ctrl", "hotkey_mod_shift",
+        "hotkey_line_toggle_panel_fmt", "hotkey_line_speed_up_fmt", "hotkey_line_speed_down_fmt",
+        "hotkey_line_speed_toggle_fmt", "hotkey_line_quick_save_fmt", "hotkey_line_quick_load_fmt",
+        "hotkey_line_squad_split_merge_fmt", "hotkey_line_squad_toggle_fmt",
+        "hotkey_line_undo_fmt", "hotkey_line_redo_fmt",
+        "toast_undo_done", "toast_redo_done", "toast_undo_unavailable", "toast_redo_unavailable",
     };
     for (const char* key : requiredKeys) {
         Check(std::strcmp(Tr(key), key) != 0, std::string("dictionary contains key: ") + key);
@@ -357,6 +366,115 @@ void TestFormationAndSyncLabels() {
     SetLanguagePreference(Language::Auto);
 }
 
+template <typename... Args>
+std::string Format(const char* fmt, Args... args) {
+    char buf[512];
+    std::snprintf(buf, sizeof(buf), fmt, args...);
+    return std::string(buf);
+}
+
+void TestV11UiAndHotkeyStrings() {
+    using namespace tps::i18n;
+    SetGameChineseDetected(false);
+
+    const char* newTextKeys[] = {
+        "btn_undo", "btn_redo", "plan_history_status_fmt",
+        "toast_undo_done", "toast_redo_done", "toast_undo_unavailable", "toast_redo_unavailable",
+        "ma_fusion_hint", "settings_panel_opacity", "settings_panel_opacity_short",
+        "settings_resize_hint", "settings_hotkeys", "settings_squad_modifier",
+        "settings_squad_modifier_hint",
+        "hotkey_line_toggle_panel_fmt", "hotkey_line_speed_up_fmt", "hotkey_line_speed_down_fmt",
+        "hotkey_line_speed_toggle_fmt", "hotkey_line_quick_save_fmt", "hotkey_line_quick_load_fmt",
+        "hotkey_line_squad_split_merge_fmt", "hotkey_line_squad_toggle_fmt",
+        "hotkey_line_undo_fmt", "hotkey_line_redo_fmt",
+    };
+    for (const char* key : newTextKeys) {
+        SetLanguagePreference(Language::EnUS);
+        std::string en = KeyText(key);
+        SetLanguagePreference(Language::ZhCN);
+        std::string zh = KeyText(key);
+        Check(!en.empty() && IsValidUtf8(en), std::string("v1.1 EnUS non-empty UTF-8: ") + key);
+        Check(!zh.empty() && IsValidUtf8(zh), std::string("v1.1 ZhCN non-empty UTF-8: ") + key);
+        Check(en != zh, std::string("v1.1 EnUS and ZhCN differ: ") + key);
+        Check(HasCjk(zh), std::string("v1.1 ZhCN contains CJK: ") + key);
+    }
+    for (Language lang : {Language::EnUS, Language::ZhCN}) {
+        SetLanguagePreference(lang);
+        Check(KeyText("settings_squad_modifier_hint").find("Alt") != std::string::npos,
+              "modifier hint documents the default Alt key");
+        const std::string resizeHint = KeyText("settings_resize_hint");
+        Check(resizeHint.find("460") != std::string::npos && resizeHint.find("400") != std::string::npos,
+              "resize hint documents the 460 x 400 minimum size");
+        Check(KeyText("ma_fusion_hint").size() > 20, "multi-action fusion hint is present and descriptive");
+    }
+    SetLanguagePreference(Language::EnUS);
+    Check(KeyText("squad_btn_generate") == "Regenerate Paths", "manual regeneration button is relabeled in EnUS");
+    SetLanguagePreference(Language::ZhCN);
+    Check(KeyText("squad_btn_generate") == "重新生成路径", "manual regeneration button is relabeled in ZhCN");
+
+    const char* modifierKeys[] = {"hotkey_mod_alt", "hotkey_mod_ctrl", "hotkey_mod_shift"};
+    const char* modifierNames[] = {"Alt", "Ctrl", "Shift"};
+    for (size_t i = 0; i < 3; ++i) {
+        for (Language lang : {Language::EnUS, Language::ZhCN}) {
+            SetLanguagePreference(lang);
+            const std::string text = KeyText(modifierKeys[i]);
+            Check(text == modifierNames[i], std::string("modifier label is stable: ") + modifierKeys[i]);
+            Check(IsValidUtf8(text), std::string("modifier label is valid UTF-8: ") + modifierKeys[i]);
+        }
+    }
+
+    // Dynamic shortcuts: old hard-coded Ctrl hint is now a %s format string.
+    for (Language lang : {Language::EnUS, Language::ZhCN}) {
+        SetLanguagePreference(lang);
+        const std::string hintFmt = KeyText("squad_hint_ctrl_click");
+        Check(hintFmt.find("%s") != std::string::npos, "squad_hint_ctrl_click keeps a %s modifier placeholder");
+        Check(hintFmt.find("%%s") == std::string::npos, "squad_hint_ctrl_click uses single %s placeholder");
+        Check(hintFmt.find("Ctrl") == std::string::npos, "squad_hint_ctrl_click no longer hard-codes Ctrl");
+        Check(IsValidUtf8(hintFmt), "squad_hint_ctrl_click format is valid UTF-8");
+        if (lang == Language::ZhCN) {
+            Check(HasCjk(KeyText("settings_panel_opacity")) && HasCjk(KeyText("squad_hint_ctrl_click")),
+                  "v1.1 localized labels contain CJK in ZhCN");
+        }
+        for (const char* mod : modifierNames) {
+            const std::string rendered = Format(hintFmt.c_str(), mod);
+            Check(rendered.find(mod) != std::string::npos, std::string("squad hint renders modifier ") + mod);
+            Check(rendered.find("%s") == std::string::npos, "squad hint leaves no raw placeholder");
+        }
+    }
+
+    const char* hotkeyFormatKeys[] = {
+        "hotkey_line_toggle_panel_fmt", "hotkey_line_speed_up_fmt", "hotkey_line_speed_down_fmt",
+        "hotkey_line_speed_toggle_fmt", "hotkey_line_quick_save_fmt", "hotkey_line_quick_load_fmt",
+        "hotkey_line_squad_split_merge_fmt", "hotkey_line_squad_toggle_fmt",
+        "hotkey_line_undo_fmt", "hotkey_line_redo_fmt",
+    };
+    for (const char* key : hotkeyFormatKeys) {
+        for (Language lang : {Language::EnUS, Language::ZhCN}) {
+            SetLanguagePreference(lang);
+            const std::string fmt = KeyText(key);
+            Check(fmt.find("%s") != std::string::npos, std::string("hotkey line has %s placeholder: ") + key);
+            const std::string rendered = Format(fmt.c_str(), "Ctrl+Z");
+            Check(rendered.find("Ctrl+Z") != std::string::npos,
+                  std::string("hotkey line renders dynamic key name: ") + key);
+            Check(rendered.find("%s") == std::string::npos,
+                  std::string("hotkey line leaves no raw placeholder: ") + key);
+        }
+    }
+
+    for (Language lang : {Language::EnUS, Language::ZhCN}) {
+        SetLanguagePreference(lang);
+        std::string undoLine = Format(KeyText("hotkey_line_undo_fmt").c_str(), "Ctrl+Z");
+        std::string redoLine = Format(KeyText("hotkey_line_redo_fmt").c_str(), "Ctrl+Y");
+        Check(undoLine.find("Ctrl+Z") != std::string::npos, "undo hotkey line includes Ctrl+Z");
+        Check(redoLine.find("Ctrl+Y") != std::string::npos, "redo hotkey line includes Ctrl+Y");
+        std::string history = Format(KeyText("plan_history_status_fmt").c_str(), 3, 2);
+        Check(history.find('3') != std::string::npos && history.find('2') != std::string::npos,
+              "history status renders undo and redo counts");
+    }
+
+    SetLanguagePreference(Language::Auto);
+}
+
 } // namespace
 
 int main() {
@@ -365,6 +483,7 @@ int main() {
     TestAutoLanguageAndSwitching();
     TestActionTypeLabels();
     TestFormationAndSyncLabels();
+    TestV11UiAndHotkeyStrings();
 
     std::printf("[test_i18n] %d checks executed, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -27,6 +27,7 @@ using tps::QueuedAction;
 using tps::RawActionWP;
 using tps::Vec3;
 using tps::WaypointActionQueue;
+namespace ma = tps::multi_action;
 
 float FloatFromBits(uint32_t bits) {
     float value = 0.0f;
@@ -56,7 +57,8 @@ bool SameQueuedAction(const QueuedAction& a, const QueuedAction& b) {
 bool SameQueue(const WaypointActionQueue& a, const WaypointActionQueue& b) {
     if (a.trooperId != b.trooperId || a.wpIndex != b.wpIndex ||
         !SameVec3(a.anchorPos, b.anchorPos) || a.activeIndex != b.activeIndex ||
-        a.completed != b.completed || a.items.size() != b.items.size()) {
+        a.completed != b.completed || a.hasNativeFirst != b.hasNativeFirst ||
+        a.items.size() != b.items.size()) {
         return false;
     }
     for (size_t i = 0; i < a.items.size(); ++i) {
@@ -135,7 +137,7 @@ void TestEmptyAndReset() {
     out.type = 777;
     CHECK(!tps::multi_action::OnMountedActionCompleted(1, 0, out));
     CHECK(out.type == 777);
-    CHECK(tps::multi_action::EncodeAllQueues() == "MAQ1,0,END");
+    CHECK(tps::multi_action::EncodeAllQueues() == "MAQ2,0,END");
     std::vector<WaypointActionQueue> decoded;
     WaypointActionQueue sentinel;
     sentinel.trooperId = 5;
@@ -1114,6 +1116,7 @@ void ExpectRejected(const std::string& payload, const std::string& label) {
     sentinel.trooperId = 77;
     sentinel.wpIndex = 3;
     sentinel.completed = true;
+    sentinel.hasNativeFirst = true;
     sentinel.activeIndex = 1;
     sentinel.items = {MakeAction(9)};
     sentinel.items[0].queueItemId = 4242;
@@ -1142,6 +1145,7 @@ void TestCodecRoundTripAllFields() {
     CHECK(defaults.wpIndex == -1);
     CHECK(defaults.activeIndex == 0);
     CHECK(!defaults.completed);
+    CHECK(!defaults.hasNativeFirst);
     CHECK(defaults.items.empty());
 
     WaypointActionQueue rich;
@@ -1150,6 +1154,7 @@ void TestCodecRoundTripAllFields() {
     rich.anchorPos = Vec3{1.25f, -2.5f, 3.75f};
     rich.activeIndex = 1;
     rich.completed = false;
+    rich.hasNativeFirst = true;
 
     QueuedAction a0;
     a0.queueItemId = 4000000000u;
@@ -1180,6 +1185,7 @@ void TestCodecRoundTripAllFields() {
     extreme.anchorPos = Vec3{denormal, posInf, negInf};
     extreme.activeIndex = 2;
     extreme.completed = true;
+    extreme.hasNativeFirst = true;
     QueuedAction b0 = MakeAction(77);
     b0.queueItemId = 0;
     b0.actionType = -77;
@@ -1195,7 +1201,7 @@ void TestCodecRoundTripAllFields() {
 
     const std::string payload = tps::multi_action::EncodeAllQueues();
     CHECK(payload == tps::multi_action::EncodeAllQueues());
-    CHECK(payload.rfind("MAQ1,", 0) == 0);
+    CHECK(payload.rfind("MAQ2,", 0) == 0);
     CHECK(payload.size() > 5 && payload.compare(payload.size() - 4, 4, ",END") == 0);
     for (unsigned char c : payload) {
         CHECK(c >= 0x20 && c <= 0x7e);
@@ -1242,13 +1248,14 @@ void TestCodecRuntimeContinuation() {
     CHECK(tps::multi_action::OnMountedActionCompleted(70, 2, out));
     CHECK(out.type == 12);
     const std::string midPayload = tps::multi_action::EncodeAllQueues();
-    CHECK(midPayload != "MAQ1,0,END");
+    CHECK(midPayload != "MAQ2,0,END");
     std::vector<WaypointActionQueue> decoded;
     CHECK(tps::multi_action::DecodeAllQueues(midPayload, decoded));
     CHECK(decoded.size() == 1);
     if (decoded.size() == 1) {
         CHECK(decoded[0].activeIndex == 1);
         CHECK(!decoded[0].completed);
+        CHECK(!decoded[0].hasNativeFirst);
         CHECK(decoded[0].items.size() == 3);
         if (decoded[0].items.size() == 3) {
             CHECK(decoded[0].items[0].queueItemId == a);
@@ -1274,6 +1281,7 @@ void TestCodecRuntimeContinuation() {
     if (finalDecoded.size() == 1) {
         CHECK(finalDecoded[0].completed);
         CHECK(finalDecoded[0].activeIndex == 3);
+        CHECK(!finalDecoded[0].hasNativeFirst);
     }
     CHECK(tps::multi_action::AppendAction(70, 2, anchor, MakeAction(14)) == c + 1);
 }
@@ -1285,18 +1293,19 @@ void TestCodecMalformedPayloads() {
     CHECK(id == 1);
     const std::string valid = tps::multi_action::EncodeAllQueues();
     const auto tokens = SplitTokens(valid);
-    CHECK(tokens.size() == 26);
-    if (tokens.size() != 26) return;
-    CHECK(tokens[0] == "MAQ1");
+    CHECK(tokens.size() == 27);
+    if (tokens.size() != 27) return;
+    CHECK(tokens[0] == "MAQ2");
     CHECK(tokens[1] == "1");
-    CHECK(tokens[25] == "END");
-    // Token index map: 0 magic, 1 queueCount, 2..9 queue header, 10..24 item, 25 terminator.
+    CHECK(tokens[26] == "END");
+    // Token index map: 0 magic, 1 queueCount, 2..10 queue header, 11..25 item, 26 terminator.
     CHECK(tokens[2] == "8");
     CHECK(tokens[3] == "1");
     CHECK(tokens[7] == "0");
     CHECK(tokens[8] == "0");
-    CHECK(tokens[9] == "1");
-    CHECK(tokens[24] == "277");
+    CHECK(tokens[9] == "0");
+    CHECK(tokens[10] == "1");
+    CHECK(tokens[25] == "277");
 
     const std::string nulTerminated = valid + std::string(1, '\0');
     ExpectRejected("", "empty");
@@ -1304,10 +1313,11 @@ void TestCodecMalformedPayloads() {
         "MAQ1",         "MAQ1,",          "MAQ1,0",          "MAQ1,0,",          "MAQ1,0,END,",
         "MAQ1,0,END,1", "MAQ1,0,END,END", "MAQ1,0,END ",     " MAQ1,0,END",      "MAQ1,0,END\r\n",
         "MAQ1,0,END\n", "MAQ1,0,END\t",    "MAQ1;0;END",      "MAQ1 0 END",       "MAQ1,0,end",
-        "maq1,0,END",   "MAQ2,0,END",      ",MAQ1,0,END",     "MAQ1,,END",        "MAQ1,0,END,,",
+        "maq1,0,END",   "MAQ3,0,END",      ",MAQ1,0,END",     "MAQ1,,END",        "MAQ1,0,END,,",
         "MAQ1,-1,END",  "MAQ1,+0,END",     "MAQ1,00,END",     "MAQ1,0.0,END",     "MAQ1,0 ",
         "MAQ1,4294967296,END", "MAQ1,999999999999999999999,END", "MAQ1,1,END", "MAQ1,2,END",
-        "MAQ1,4294967295,END",
+        "MAQ1,4294967295,END", "MAQ0,0,END", "MAQ10,0,END", "MAQ20,0,END", "MAQ2,1,END",
+        "MAQ2,0,END,0",
     };
     for (const char* payload : structural) ExpectRejected(payload, payload);
     ExpectRejected(nulTerminated, "embedded/trailing NUL");
@@ -1331,7 +1341,8 @@ void TestCodecMalformedPayloads() {
     }
 
     const std::vector<std::pair<size_t, std::string>> badTokens = {
-        {0, "MAQ2"}, {0, "MAQ10"}, {0, "maq1"}, {0, "MAQ1 "},
+        {0, "MAQ1"}, {0, "MAQ0"}, {0, "MAQ3"}, {0, "MAQ10"}, {0, "MAQ20"}, {0, "maq2"},
+        {0, "MAQ2 "}, {0, "MAQ1 "},
         {1, "-1"}, {1, "+1"}, {1, "01"}, {1, "abc"}, {1, "4294967296"}, {1, "99999999999999999999"},
         {1, " 1"}, {1, "1 "}, {1, "0x1"}, {1, "1.0"},
         {2, "-1"}, {2, "+1"}, {2, "01"}, {2, "abc"}, {2, "4294967296"},
@@ -1341,19 +1352,22 @@ void TestCodecMalformedPayloads() {
         {4, "0000000 "}, {4, "+0000000"}, {4, "0000000\n"},
         {7, "-1"}, {7, "2"}, {7, "01"}, {7, "+0"}, {7, "abc"}, {7, "2147483648"},
         {8, "2"}, {8, "true"}, {8, "-1"}, {8, "01"}, {8, "False"},
-        {9, "-1"}, {9, "+1"}, {9, "02"}, {9, "abc"}, {9, "4294967296"}, {9, "2"}, {9, "0"},
-        {10, "-1"}, {10, "+1"}, {10, "01"}, {10, "abc"}, {10, "4294967296"},
-        {11, "2147483648"}, {11, "-2147483649"}, {11, "1.5"}, {11, "+1"}, {11, "abc"},
-        {12, "-1"}, {12, "+1"}, {12, "01"}, {12, "abc"}, {12, "4294967296"},
-        {13, "2147483648"}, {13, "+1"}, {13, "01"}, {13, "abc"}, {13, "1.5"},
-        {23, "2147483648"}, {23, "-2147483649"}, {23, "+1"}, {23, "-0"}, {23, "abc"},
-        {24, "32768"}, {24, "-32769"}, {24, "+1"}, {24, "-0"}, {24, "abc"}, {24, "1.0"},
+        {9, "2"}, {9, "true"}, {9, "-1"}, {9, "+1"}, {9, "01"}, {9, "02"}, {9, "00"},
+        {9, "abc"}, {9, "False"}, {9, "4294967296"}, {9, "1.0"},
+        {10, "-1"}, {10, "+1"}, {10, "01"}, {10, "02"}, {10, "abc"}, {10, "4294967296"},
+        {10, "2"}, {10, "0"},
+        {11, "-1"}, {11, "+1"}, {11, "01"}, {11, "abc"}, {11, "4294967296"},
+        {12, "2147483648"}, {12, "-2147483649"}, {12, "1.5"}, {12, "+1"}, {12, "abc"},
+        {13, "-1"}, {13, "+1"}, {13, "01"}, {13, "abc"}, {13, "4294967296"},
+        {14, "2147483648"}, {14, "+1"}, {14, "01"}, {14, "abc"}, {14, "1.5"},
+        {24, "2147483648"}, {24, "-2147483649"}, {24, "+1"}, {24, "-0"}, {24, "abc"},
+        {25, "32768"}, {25, "-32769"}, {25, "+1"}, {25, "-0"}, {25, "abc"}, {25, "1.0"},
     };
     for (const auto& mutation : badTokens) {
         ExpectRejected(ReplaceToken(valid, mutation.first, mutation.second),
                        "token " + std::to_string(mutation.first) + " -> " + mutation.second);
     }
-    for (size_t index = 14; index <= 22; ++index) {
+    for (size_t index = 15; index <= 23; ++index) {
         for (const char* bad : {"0000000", "000000000", "abcdefg", "ABCDEF12", "0000000g",
                                 "0000000 ", "+0000000", "-0000000"}) {
             ExpectRejected(ReplaceToken(valid, index, bad),
@@ -1385,11 +1399,949 @@ void TestCodecMalformedPayloads() {
     if (decoded.size() == 1) {
         CHECK(decoded[0].trooperId == 8);
         CHECK(decoded[0].wpIndex == 1);
+        CHECK(!decoded[0].hasNativeFirst);
         CHECK(decoded[0].items.size() == 1);
         if (decoded[0].items.size() == 1) {
             CHECK(decoded[0].items[0].queueItemId == id);
             CHECK(decoded[0].items[0].actionType == 55);
         }
+    }
+}
+
+RawActionWP MakeRawSentinel(int32_t markerType) {
+    RawActionWP raw{};
+    raw.type = markerType;
+    raw.targetId = 0xBADu;
+    raw.flags = 0xDEADBEEFu;
+    raw.state = 42;
+    raw.ownerId = 999;
+    raw.wpIndex = -7;
+    raw.origin = Vec3{9.0f, 8.0f, 7.0f};
+    raw.gocode = -99;
+    raw.inventoryItem = -4;
+    raw.waitForClearTime = 111;
+    raw._pad = 9;
+    raw.direction = Vec3{-8.0f, -8.0f, -8.0f};
+    raw.v1 = Vec3{-7.0f, -7.0f, -7.0f};
+    raw.v2 = Vec3{-6.0f, -6.0f, -6.0f};
+    return raw;
+}
+
+void TestNativeFirstAppendSuppressesHoldAndMount() {
+    ma::Reset();
+    const Vec3 anchor{10.5f, -2.25f, 4.75f};
+    QueuedAction firstFollowUp = MakeAction(2);
+    CHECK(firstFollowUp.queueItemId == 0);
+    const uint32_t firstId = ma::AppendFollowUpAfterNative(900, 3, anchor, firstFollowUp);
+    CHECK(firstId != 0);
+    const WaypointActionQueue* queue = ma::FindQueue(900, 3);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(queue->trooperId == 900);
+    CHECK(queue->wpIndex == 3);
+    CHECK(SameVec3(queue->anchorPos, anchor));
+    CHECK(queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 0);
+    CHECK(!queue->completed);
+    CHECK(queue->items.size() == 1);
+    if (queue->items.size() == 1) {
+        QueuedAction expected = MakeAction(2);
+        expected.queueItemId = firstId;
+        CHECK(SameQueuedAction(queue->items[0], expected));
+    }
+
+    // Native ActionWP #1 owns the arrival: follow-ups neither hold nor mount before it finishes.
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(900, 3, anchor));
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(900, 3, anchor, 100.0f));
+    const RawActionWP sentinel = MakeRawSentinel(777);
+    RawActionWP out = sentinel;
+    CHECK(!ma::TryConsumePendingMount(900, 3, anchor, out));
+    CHECK(SameRawAction(out, sentinel));
+    CHECK(!ma::TryConsumePendingMount(900, 3, anchor, out, 100.0f));
+    CHECK(SameRawAction(out, sentinel));
+    CHECK(!ma::TryConsumePendingMount(901, 3, anchor, out));
+    CHECK(!ma::TryConsumePendingMount(900, 4, anchor, out));
+    CHECK(SameRawAction(out, sentinel));
+
+    // A second follow-up before native completion keeps the native-first flag and order.
+    const uint32_t secondId = ma::AppendFollowUpAfterNative(900, 3, anchor, MakeAction(3));
+    CHECK(secondId != 0 && secondId > firstId);
+    queue = ma::FindQueue(900, 3);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 0);
+    CHECK(!queue->completed);
+    CHECK((ItemIds(*queue) == std::vector<uint32_t>{firstId, secondId}));
+    CHECK((ActionTypes(*queue) == std::vector<int32_t>{2, 3}));
+    CHECK(SameVec3(queue->anchorPos, anchor));
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(900, 3, anchor));
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(900, 3, anchor, 100.0f));
+    CHECK(!ma::TryConsumePendingMount(900, 3, anchor, out));
+    CHECK(!ma::TryConsumePendingMount(900, 3, anchor, out, 100.0f));
+    CHECK(SameRawAction(out, sentinel));
+
+    // Suppression is scoped to the native-first key; a regular queue still holds and mounts.
+    const Vec3 otherAnchor{-3.5f, 0.5f, 2.25f};
+    const uint32_t regularId = ma::AppendAction(901, 3, otherAnchor, MakeAction(7));
+    CHECK(regularId != 0 && regularId > secondId);
+    const WaypointActionQueue* regular = ma::FindQueue(901, 3);
+    CHECK(regular != nullptr);
+    if (regular) {
+        CHECK(!regular->hasNativeFirst);
+        CHECK(regular->activeIndex == 0);
+        CHECK(!regular->completed);
+    }
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(901, 3, otherAnchor));
+    RawActionWP regularOut = sentinel;
+    CHECK(ma::TryConsumePendingMount(901, 3, otherAnchor, regularOut));
+    CHECK(regularOut.type == 7);
+    CHECK(!ma::TryConsumePendingMount(901, 3, otherAnchor, regularOut));
+    CHECK(SameRawAction(out, sentinel));
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(900, 3, anchor));
+    queue = ma::FindQueue(900, 3);
+    CHECK(queue != nullptr && queue->hasNativeFirst && queue->activeIndex == 0 && !queue->completed);
+}
+
+void TestNativeFirstCompletionAdvancesAndReleases() {
+    ma::Reset();
+    const Vec3 anchor{-6.5f, 1.25f, 3.25f};
+    const uint32_t firstId = ma::AppendFollowUpAfterNative(500, 3, anchor, MakeAction(2));
+    const uint32_t secondId = ma::AppendFollowUpAfterNative(500, 3, anchor, MakeAction(3));
+    CHECK(firstId != 0 && secondId > firstId);
+    const RawActionWP sentinel = MakeRawSentinel(777);
+    RawActionWP out = sentinel;
+    CHECK(!ma::TryConsumePendingMount(500, 3, anchor, out));
+    CHECK(SameRawAction(out, sentinel));
+
+    // Native Action #1 completed: flip the flag and hand off items[0] as already mounted.
+    CHECK(ma::OnNativeFirstActionCompleted(500, 3, out));
+    QueuedAction expectedFirst = MakeAction(2);
+    expectedFirst.queueItemId = firstId;
+    CheckMappedRaw(out, expectedFirst, 500, 3, anchor);
+    const WaypointActionQueue* queue = ma::FindQueue(500, 3);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(!queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 0);
+    CHECK(!queue->completed);
+    CHECK((ItemIds(*queue) == std::vector<uint32_t>{firstId, secondId}));
+
+    // Follow-ups now hold at the anchor, but items[0] is already mounted and must not be consumed again.
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(500, 3, anchor));
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(500, 3, Vec3{anchor.x + 0.2f, anchor.y, anchor.z - 0.2f}));
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(500, 3, Vec3{anchor.x + 0.5f, anchor.y, anchor.z}));
+    const RawActionWP probeSentinel = MakeRawSentinel(778);
+    RawActionWP probe = probeSentinel;
+    CHECK(!ma::TryConsumePendingMount(500, 3, anchor, probe));
+    CHECK(!ma::TryConsumePendingMount(500, 3, anchor, probe, 100.0f));
+    CHECK(SameRawAction(probe, probeSentinel));
+    CHECK(!ma::PromoteNativeFirstToQueue(500, 3));
+    probe = probeSentinel;
+    CHECK(!ma::TryConsumePendingMount(500, 3, anchor, probe));
+    CHECK(SameRawAction(probe, probeSentinel));
+    RawActionWP repeatOut = sentinel;
+    CHECK(!ma::OnNativeFirstActionCompleted(500, 3, repeatOut));
+    CHECK(SameRawAction(repeatOut, sentinel));
+    queue = ma::FindQueue(500, 3);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(!queue->hasNativeFirst && queue->activeIndex == 0 && !queue->completed &&
+          queue->items.size() == 2);
+
+    // Completing items[0] continues with items[1] and marks it mounted.
+    RawActionWP next{};
+    CHECK(ma::OnMountedActionCompleted(500, 3, next));
+    QueuedAction expectedSecond = MakeAction(3);
+    expectedSecond.queueItemId = secondId;
+    CheckMappedRaw(next, expectedSecond, 500, 3, anchor);
+    const RawActionWP secondRaw = next;
+    queue = ma::FindQueue(500, 3);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(queue->activeIndex == 1);
+        CHECK(!queue->completed);
+        CHECK(!queue->hasNativeFirst);
+        CHECK((ActionTypes(*queue) == std::vector<int32_t>{2, 3}));
+    }
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(500, 3, anchor));
+    probe = probeSentinel;
+    CHECK(!ma::TryConsumePendingMount(500, 3, anchor, probe));
+    CHECK(SameRawAction(probe, probeSentinel));
+
+    // Completing items[1] releases the trooper without writing another action.
+    RawActionWP releaseOut = secondRaw;
+    CHECK(!ma::OnMountedActionCompleted(500, 3, releaseOut));
+    CHECK(SameRawAction(releaseOut, secondRaw));
+    queue = ma::FindQueue(500, 3);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(queue->completed);
+        CHECK(queue->activeIndex == 2);
+        CHECK(queue->items.size() == 2);
+        CHECK(!queue->hasNativeFirst);
+    }
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(500, 3, anchor));
+    RawActionWP afterRelease = secondRaw;
+    CHECK(!ma::TryConsumePendingMount(500, 3, anchor, afterRelease));
+    CHECK(SameRawAction(afterRelease, secondRaw));
+    CHECK(!ma::OnMountedActionCompleted(500, 3, afterRelease));
+    CHECK(SameRawAction(afterRelease, secondRaw));
+    CHECK(!ma::OnNativeFirstActionCompleted(500, 3, afterRelease));
+    CHECK(SameRawAction(afterRelease, secondRaw));
+
+    // A single follow-up releases immediately when its mounted action finishes.
+    ma::Reset();
+    const Vec3 soloAnchor{8.0f, 0.5f, -2.0f};
+    const uint32_t soloId = ma::AppendFollowUpAfterNative(501, 0, soloAnchor, MakeAction(9));
+    CHECK(soloId != 0);
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(501, 0, soloAnchor));
+    RawActionWP solo{};
+    CHECK(ma::OnNativeFirstActionCompleted(501, 0, solo));
+    QueuedAction expectedSolo = MakeAction(9);
+    expectedSolo.queueItemId = soloId;
+    CheckMappedRaw(solo, expectedSolo, 501, 0, soloAnchor);
+    const RawActionWP soloRaw = solo;
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(501, 0, soloAnchor));
+    RawActionWP soloProbe = probeSentinel;
+    CHECK(!ma::TryConsumePendingMount(501, 0, soloAnchor, soloProbe));
+    CHECK(SameRawAction(soloProbe, probeSentinel));
+    CHECK(!ma::OnMountedActionCompleted(501, 0, solo));
+    CHECK(SameRawAction(solo, soloRaw));
+    queue = ma::FindQueue(501, 0);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(queue->completed);
+        CHECK(queue->activeIndex == 1);
+        CHECK(!queue->hasNativeFirst);
+        CHECK(queue->items.size() == 1);
+    }
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(501, 0, soloAnchor));
+    soloProbe = probeSentinel;
+    CHECK(!ma::TryConsumePendingMount(501, 0, soloAnchor, soloProbe));
+    CHECK(SameRawAction(soloProbe, probeSentinel));
+}
+
+void TestAppendFollowUpExistingQueuePreservesState() {
+    // A panel-created queue keeps hasNativeFirst=false and its mounted marker across follow-up appends.
+    ma::Reset();
+    const Vec3 anchor{4.25f, -1.5f, 8.0f};
+    const uint32_t regularId = ma::AppendAction(10, 0, anchor, MakeAction(1));
+    CHECK(regularId == 1);
+    const WaypointActionQueue* queue = ma::FindQueue(10, 0);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(!queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 0);
+
+    const uint32_t followId = ma::AppendFollowUpAfterNative(10, 0, anchor, MakeAction(2));
+    CHECK(followId == 2);
+    queue = ma::FindQueue(10, 0);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(!queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 0);
+    CHECK(!queue->completed);
+    CHECK((ItemIds(*queue) == std::vector<uint32_t>{regularId, followId}));
+    CHECK((ActionTypes(*queue) == std::vector<int32_t>{1, 2}));
+
+    RawActionWP out{};
+    CHECK(ma::TryConsumePendingMount(10, 0, anchor, out));
+    QueuedAction expectedFirst = MakeAction(1);
+    expectedFirst.queueItemId = regularId;
+    CheckMappedRaw(out, expectedFirst, 10, 0, anchor);
+    const RawActionWP firstMounted = out;
+    CHECK(!ma::TryConsumePendingMount(10, 0, anchor, out));
+    CHECK(SameRawAction(out, firstMounted));
+
+    const uint32_t thirdId = ma::AppendFollowUpAfterNative(10, 0, anchor, MakeAction(3));
+    CHECK(thirdId == 3);
+    const RawActionWP probeSentinel = MakeRawSentinel(777);
+    RawActionWP probe = probeSentinel;
+    CHECK(!ma::TryConsumePendingMount(10, 0, anchor, probe));
+    CHECK(SameRawAction(probe, probeSentinel));
+    queue = ma::FindQueue(10, 0);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(!queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 0);
+    CHECK(!queue->completed);
+    CHECK((ItemIds(*queue) == std::vector<uint32_t>{regularId, followId, thirdId}));
+    CHECK((ActionTypes(*queue) == std::vector<int32_t>{1, 2, 3}));
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(10, 0, anchor));
+    RawActionWP next{};
+    CHECK(ma::OnMountedActionCompleted(10, 0, next));
+    QueuedAction expectedFollow = MakeAction(2);
+    expectedFollow.queueItemId = followId;
+    CheckMappedRaw(next, expectedFollow, 10, 0, anchor);
+    CHECK(ma::OnMountedActionCompleted(10, 0, next));
+    QueuedAction expectedThird = MakeAction(3);
+    expectedThird.queueItemId = thirdId;
+    CheckMappedRaw(next, expectedThird, 10, 0, anchor);
+    CHECK(!ma::OnMountedActionCompleted(10, 0, next));
+    queue = ma::FindQueue(10, 0);
+    CHECK(queue != nullptr && queue->completed && queue->activeIndex == 3 && !queue->hasNativeFirst);
+
+    // Appending after native completion keeps the cleared flag and does not remount items[0].
+    ma::Reset();
+    const uint32_t nativeFirstId = ma::AppendFollowUpAfterNative(50, 0, anchor, MakeAction(40));
+    const uint32_t nativeSecondId = ma::AppendFollowUpAfterNative(50, 0, anchor, MakeAction(41));
+    RawActionWP raw{};
+    CHECK(ma::OnNativeFirstActionCompleted(50, 0, raw));
+    CHECK(raw.type == 40);
+    const uint32_t addedId = ma::AppendFollowUpAfterNative(50, 0, anchor, MakeAction(42));
+    CHECK(addedId > nativeSecondId);
+    queue = ma::FindQueue(50, 0);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(!queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 0);
+    CHECK(!queue->completed);
+    CHECK((ItemIds(*queue) == std::vector<uint32_t>{nativeFirstId, nativeSecondId, addedId}));
+    CHECK((ActionTypes(*queue) == std::vector<int32_t>{40, 41, 42}));
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(50, 0, anchor));
+    probe = probeSentinel;
+    CHECK(!ma::TryConsumePendingMount(50, 0, anchor, probe));
+    CHECK(SameRawAction(probe, probeSentinel));
+    CHECK(ma::OnMountedActionCompleted(50, 0, raw));
+    CHECK(raw.type == 41);
+    CHECK(ma::OnMountedActionCompleted(50, 0, raw));
+    CHECK(raw.type == 42);
+    const RawActionWP lastMapped = raw;
+    CHECK(!ma::OnMountedActionCompleted(50, 0, raw));
+    CHECK(SameRawAction(raw, lastMapped));
+    queue = ma::FindQueue(50, 0);
+    CHECK(queue != nullptr && queue->completed && queue->activeIndex == 3 && !queue->hasNativeFirst);
+}
+
+void TestAppendFollowUpRevivesCompletedQueues() {
+    // A completed panel queue is revived at its newly appended tail with the mounted marker reset.
+    ma::Reset();
+    const Vec3 anchor{3.5f, 0.25f, -4.75f};
+    const uint32_t a = ma::AppendAction(20, 1, anchor, MakeAction(10));
+    const uint32_t b = ma::AppendAction(20, 1, anchor, MakeAction(11));
+    RawActionWP out{};
+    CHECK(ma::OnMountedActionCompleted(20, 1, out));
+    CHECK(out.type == 11);
+    const RawActionWP lastRegular = out;
+    CHECK(!ma::OnMountedActionCompleted(20, 1, out));
+    CHECK(SameRawAction(out, lastRegular));
+    const WaypointActionQueue* queue = ma::FindQueue(20, 1);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(queue->completed);
+    CHECK(!queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 2);
+
+    const uint32_t c = ma::AppendFollowUpAfterNative(20, 1, anchor, MakeAction(12));
+    CHECK(c > b);
+    queue = ma::FindQueue(20, 1);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(!queue->hasNativeFirst);
+    CHECK(!queue->completed);
+    CHECK(queue->activeIndex == 2);
+    CHECK((ItemIds(*queue) == std::vector<uint32_t>{a, b, c}));
+    CHECK((ActionTypes(*queue) == std::vector<int32_t>{10, 11, 12}));
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(20, 1, anchor));
+    const RawActionWP sentinel = MakeRawSentinel(777);
+    RawActionWP revived = sentinel;
+    CHECK(ma::TryConsumePendingMount(20, 1, anchor, revived));
+    QueuedAction expectedC = MakeAction(12);
+    expectedC.queueItemId = c;
+    CheckMappedRaw(revived, expectedC, 20, 1, anchor);
+    const RawActionWP revivedMounted = revived;
+    CHECK(!ma::TryConsumePendingMount(20, 1, anchor, revived));
+    CHECK(SameRawAction(revived, revivedMounted));
+    RawActionWP releaseOut = lastRegular;
+    CHECK(!ma::OnMountedActionCompleted(20, 1, releaseOut));
+    CHECK(SameRawAction(releaseOut, lastRegular));
+    queue = ma::FindQueue(20, 1);
+    CHECK(queue != nullptr && queue->completed && queue->activeIndex == 3 && !queue->hasNativeFirst);
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(20, 1, anchor));
+
+    // A native-first queue that finished all follow-ups is revived without restoring native-first.
+    ma::Reset();
+    const Vec3 nativeAnchor{-2.25f, 1.0f, 5.5f};
+    const uint32_t n0 = ma::AppendFollowUpAfterNative(30, 2, nativeAnchor, MakeAction(20));
+    const uint32_t n1 = ma::AppendFollowUpAfterNative(30, 2, nativeAnchor, MakeAction(21));
+    RawActionWP raw{};
+    CHECK(ma::OnNativeFirstActionCompleted(30, 2, raw));
+    CHECK(raw.type == 20);
+    CHECK(ma::OnMountedActionCompleted(30, 2, raw));
+    CHECK(raw.type == 21);
+    CHECK(!ma::OnMountedActionCompleted(30, 2, raw));
+    queue = ma::FindQueue(30, 2);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(queue->completed);
+    CHECK(!queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 2);
+    const uint32_t revivedId = ma::AppendFollowUpAfterNative(30, 2, nativeAnchor, MakeAction(22));
+    CHECK(revivedId > n1);
+    queue = ma::FindQueue(30, 2);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(!queue->completed);
+    CHECK(!queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 2);
+    CHECK((ItemIds(*queue) == std::vector<uint32_t>{n0, n1, revivedId}));
+    CHECK((ActionTypes(*queue) == std::vector<int32_t>{20, 21, 22}));
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(30, 2, nativeAnchor));
+    RawActionWP mount = sentinel;
+    CHECK(ma::TryConsumePendingMount(30, 2, nativeAnchor, mount));
+    QueuedAction expectedRevived = MakeAction(22);
+    expectedRevived.queueItemId = revivedId;
+    CheckMappedRaw(mount, expectedRevived, 30, 2, nativeAnchor);
+    const RawActionWP revivedRaw = mount;
+    CHECK(!ma::TryConsumePendingMount(30, 2, nativeAnchor, mount));
+    CHECK(SameRawAction(mount, revivedRaw));
+    CHECK(!ma::OnMountedActionCompleted(30, 2, mount));
+    CHECK(SameRawAction(mount, revivedRaw));
+    queue = ma::FindQueue(30, 2);
+    CHECK(queue != nullptr && queue->completed && queue->activeIndex == 3 && !queue->hasNativeFirst);
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(30, 2, nativeAnchor));
+
+    // Restored completed native-first queue: completed/mounted reset, hasNativeFirst stays true.
+    ma::Reset();
+    const Vec3 snapshotAnchor{-7.0f, 2.0f, 1.5f};
+    WaypointActionQueue snapshot;
+    snapshot.trooperId = 40;
+    snapshot.wpIndex = 5;
+    snapshot.anchorPos = snapshotAnchor;
+    snapshot.activeIndex = 0;
+    snapshot.completed = true;
+    snapshot.hasNativeFirst = true;
+    QueuedAction existing = MakeAction(30);
+    existing.queueItemId = 700;
+    snapshot.items = {existing};
+    ma::ReplaceAllQueues({snapshot});
+    const uint32_t appendedId = ma::AppendFollowUpAfterNative(40, 5, snapshotAnchor, MakeAction(31));
+    CHECK(appendedId == 701);
+    queue = ma::FindQueue(40, 5);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(queue->hasNativeFirst);
+    CHECK(!queue->completed);
+    CHECK(queue->activeIndex == 0);
+    CHECK((ItemIds(*queue) == std::vector<uint32_t>{700, appendedId}));
+    CHECK((ActionTypes(*queue) == std::vector<int32_t>{30, 31}));
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(40, 5, snapshotAnchor));
+    RawActionWP probe = sentinel;
+    CHECK(!ma::TryConsumePendingMount(40, 5, snapshotAnchor, probe));
+    CHECK(SameRawAction(probe, sentinel));
+    RawActionWP firstOut{};
+    CHECK(ma::OnNativeFirstActionCompleted(40, 5, firstOut));
+    QueuedAction expectedExisting = MakeAction(30);
+    expectedExisting.queueItemId = 700;
+    CheckMappedRaw(firstOut, expectedExisting, 40, 5, snapshotAnchor);
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(40, 5, snapshotAnchor));
+    CHECK(ma::OnMountedActionCompleted(40, 5, firstOut));
+    QueuedAction expectedAppended = MakeAction(31);
+    expectedAppended.queueItemId = appendedId;
+    CheckMappedRaw(firstOut, expectedAppended, 40, 5, snapshotAnchor);
+    CHECK(!ma::OnMountedActionCompleted(40, 5, firstOut));
+    queue = ma::FindQueue(40, 5);
+    CHECK(queue != nullptr && queue->completed && queue->activeIndex == 2 && !queue->hasNativeFirst);
+}
+
+void TestNativeFirstExplicitIdsAndAllocator() {
+    ma::Reset();
+    const Vec3 anchor{1.0f, 2.0f, 3.0f};
+    QueuedAction explicitHigh = MakeAction(1);
+    explicitHigh.queueItemId = 500;
+    CHECK(ma::AppendFollowUpAfterNative(10, 0, anchor, explicitHigh) == 500);
+    const uint32_t afterHigh = ma::AppendFollowUpAfterNative(10, 0, anchor, MakeAction(2));
+    CHECK(afterHigh == 501);
+    QueuedAction explicitLow = MakeAction(3);
+    explicitLow.queueItemId = 7;
+    CHECK(ma::AppendFollowUpAfterNative(10, 0, anchor, explicitLow) == 7);
+    const uint32_t acrossKeys = ma::AppendFollowUpAfterNative(10, 1, anchor, MakeAction(4));
+    CHECK(acrossKeys == 502);
+    const WaypointActionQueue* queue = ma::FindQueue(10, 0);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(queue->hasNativeFirst);
+        CHECK((ItemIds(*queue) == std::vector<uint32_t>{500, 501, 7}));
+        CHECK((ActionTypes(*queue) == std::vector<int32_t>{1, 2, 3}));
+    }
+    const WaypointActionQueue* other = ma::FindQueue(10, 1);
+    CHECK(other != nullptr);
+    if (other) {
+        CHECK(other->hasNativeFirst);
+        CHECK(other->items.size() == 1);
+        if (other->items.size() == 1) CHECK(other->items[0].queueItemId == 502);
+    }
+    CHECK(ma::AppendAction(10, 2, anchor, MakeAction(5)) == 503);
+    const WaypointActionQueue* regular = ma::FindQueue(10, 2);
+    CHECK(regular != nullptr);
+    if (regular) CHECK(!regular->hasNativeFirst);
+}
+
+void TestPromoteNativeFirstToQueue() {
+    ma::Reset();
+    const Vec3 anchor{-3.25f, 1.5f, 7.75f};
+    const RawActionWP sentinel = MakeRawSentinel(321);
+    RawActionWP probe = sentinel;
+    CHECK(!ma::PromoteNativeFirstToQueue(123, 4));
+    const uint32_t firstId = ma::AppendFollowUpAfterNative(60, 4, anchor, MakeAction(50));
+    const uint32_t secondId = ma::AppendFollowUpAfterNative(60, 4, anchor, MakeAction(51));
+    CHECK(firstId != 0 && secondId > firstId);
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(60, 4, anchor));
+    CHECK(!ma::TryConsumePendingMount(60, 4, anchor, probe));
+    CHECK(SameRawAction(probe, sentinel));
+    CHECK(!ma::PromoteNativeFirstToQueue(60, 5));
+    CHECK(!ma::PromoteNativeFirstToQueue(61, 4));
+    const WaypointActionQueue* queue = ma::FindQueue(60, 4);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 0);
+    CHECK(!queue->completed);
+    CHECK((ItemIds(*queue) == std::vector<uint32_t>{firstId, secondId}));
+
+    // Deleting native Action #1 in planning promotes items[0] to the first queued action.
+    CHECK(ma::PromoteNativeFirstToQueue(60, 4));
+    queue = ma::FindQueue(60, 4);
+    CHECK(queue != nullptr);
+    if (!queue) return;
+    CHECK(!queue->hasNativeFirst);
+    CHECK(queue->activeIndex == 0);
+    CHECK(!queue->completed);
+    CHECK((ItemIds(*queue) == std::vector<uint32_t>{firstId, secondId}));
+    CHECK((ActionTypes(*queue) == std::vector<int32_t>{50, 51}));
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(60, 4, anchor));
+    CHECK(ma::TryConsumePendingMount(60, 4, anchor, probe));
+    QueuedAction expectedFirst = MakeAction(50);
+    expectedFirst.queueItemId = firstId;
+    CheckMappedRaw(probe, expectedFirst, 60, 4, anchor);
+    const RawActionWP firstMounted = probe;
+    CHECK(!ma::TryConsumePendingMount(60, 4, anchor, probe));
+    CHECK(SameRawAction(probe, firstMounted));
+
+    // Repeating promotion is refused and never clears the mounted marker.
+    CHECK(!ma::PromoteNativeFirstToQueue(60, 4));
+    RawActionWP dup = sentinel;
+    CHECK(!ma::TryConsumePendingMount(60, 4, anchor, dup));
+    CHECK(SameRawAction(dup, sentinel));
+    queue = ma::FindQueue(60, 4);
+    CHECK(queue != nullptr && !queue->hasNativeFirst && queue->activeIndex == 0 && !queue->completed);
+
+    // The native completion callback has nothing to hand off once items[0] is already promoted.
+    RawActionWP nativeOut = sentinel;
+    CHECK(!ma::OnNativeFirstActionCompleted(60, 4, nativeOut));
+    CHECK(SameRawAction(nativeOut, sentinel));
+    queue = ma::FindQueue(60, 4);
+    CHECK(queue != nullptr && !queue->hasNativeFirst && queue->activeIndex == 0 && !queue->completed);
+    RawActionWP next{};
+    CHECK(ma::OnMountedActionCompleted(60, 4, next));
+    QueuedAction expectedSecond = MakeAction(51);
+    expectedSecond.queueItemId = secondId;
+    CheckMappedRaw(next, expectedSecond, 60, 4, anchor);
+    const RawActionWP lastMapped = next;
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(60, 4, anchor));
+    CHECK(!ma::OnMountedActionCompleted(60, 4, next));
+    CHECK(SameRawAction(next, lastMapped));
+    queue = ma::FindQueue(60, 4);
+    CHECK(queue != nullptr && queue->completed && queue->activeIndex == 2 && !queue->hasNativeFirst);
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(60, 4, anchor));
+    RawActionWP afterRelease = sentinel;
+    CHECK(!ma::TryConsumePendingMount(60, 4, anchor, afterRelease));
+    CHECK(SameRawAction(afterRelease, sentinel));
+
+    // A regular queue refuses promotion without touching its mounted marker.
+    ma::Reset();
+    const uint32_t regularId = ma::AppendAction(70, 1, anchor, MakeAction(60));
+    CHECK(regularId != 0);
+    CHECK(!ma::PromoteNativeFirstToQueue(70, 1));
+    RawActionWP regular{};
+    CHECK(ma::TryConsumePendingMount(70, 1, anchor, regular));
+    CHECK(regular.type == 60);
+    const RawActionWP regularMounted = regular;
+    CHECK(!ma::PromoteNativeFirstToQueue(70, 1));
+    RawActionWP regularProbe = regular;
+    CHECK(!ma::TryConsumePendingMount(70, 1, anchor, regularProbe));
+    CHECK(SameRawAction(regularProbe, regularMounted));
+    queue = ma::FindQueue(70, 1);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(!queue->hasNativeFirst);
+        CHECK(queue->activeIndex == 0);
+        CHECK(!queue->completed);
+        CHECK(queue->items.size() == 1);
+    }
+}
+
+void TestOnNativeFirstFailureGuards() {
+    ma::Reset();
+    const Vec3 anchor{2.5f, -3.0f, 4.5f};
+    const RawActionWP sentinel = MakeRawSentinel(555);
+    RawActionWP out = sentinel;
+    CHECK(!ma::OnNativeFirstActionCompleted(1, 0, out));
+    CHECK(SameRawAction(out, sentinel));
+
+    // A regular queue has hasNativeFirst=false and is never taken over by the native callback.
+    CHECK(ma::AppendAction(2, 1, anchor, MakeAction(5)) != 0);
+    RawActionWP regularOut = sentinel;
+    CHECK(!ma::OnNativeFirstActionCompleted(2, 1, regularOut));
+    CHECK(SameRawAction(regularOut, sentinel));
+    const WaypointActionQueue* queue = ma::FindQueue(2, 1);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(!queue->hasNativeFirst);
+        CHECK(queue->activeIndex == 0);
+        CHECK(!queue->completed);
+    }
+    RawActionWP regularMount{};
+    CHECK(ma::TryConsumePendingMount(2, 1, anchor, regularMount));
+    CHECK(regularMount.type == 5);
+
+    WaypointActionQueue completedNative;
+    completedNative.trooperId = 3;
+    completedNative.wpIndex = 4;
+    completedNative.anchorPos = anchor;
+    completedNative.activeIndex = 2;
+    completedNative.completed = true;
+    completedNative.hasNativeFirst = true;
+    QueuedAction doneA = MakeAction(6);
+    doneA.queueItemId = 30;
+    QueuedAction doneB = MakeAction(7);
+    doneB.queueItemId = 31;
+    completedNative.items = {doneA, doneB};
+    WaypointActionQueue emptyNative;
+    emptyNative.trooperId = 4;
+    emptyNative.wpIndex = 6;
+    emptyNative.anchorPos = anchor;
+    emptyNative.activeIndex = 0;
+    emptyNative.completed = false;
+    emptyNative.hasNativeFirst = true;
+    ma::ReplaceAllQueues({completedNative, emptyNative});
+
+    RawActionWP completedOut = sentinel;
+    CHECK(!ma::OnNativeFirstActionCompleted(3, 4, completedOut));
+    CHECK(SameRawAction(completedOut, sentinel));
+    queue = ma::FindQueue(3, 4);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(queue->hasNativeFirst);
+        CHECK(queue->completed);
+        CHECK(queue->activeIndex == 2);
+        CHECK(queue->items.size() == 2);
+    }
+
+    RawActionWP emptyOut = sentinel;
+    CHECK(!ma::OnNativeFirstActionCompleted(4, 6, emptyOut));
+    CHECK(SameRawAction(emptyOut, sentinel));
+    queue = ma::FindQueue(4, 6);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(queue->hasNativeFirst);
+        CHECK(!queue->completed);
+        CHECK(queue->activeIndex == 0);
+        CHECK(queue->items.empty());
+    }
+
+    ma::Reset();
+    CHECK(ma::AppendFollowUpAfterNative(5, 0, anchor, MakeAction(8)) != 0);
+    RawActionWP wrongKeyOut = sentinel;
+    CHECK(!ma::OnNativeFirstActionCompleted(5, 1, wrongKeyOut));
+    CHECK(!ma::OnNativeFirstActionCompleted(6, 0, wrongKeyOut));
+    CHECK(SameRawAction(wrongKeyOut, sentinel));
+    queue = ma::FindQueue(5, 0);
+    CHECK(queue != nullptr);
+    if (queue) {
+        CHECK(queue->hasNativeFirst);
+        CHECK(!queue->completed);
+        CHECK(queue->activeIndex == 0);
+        CHECK(queue->items.size() == 1);
+    }
+}
+
+std::string ConvertMaq2ToLegacyMaq1(const std::string& payload) {
+    auto tokens = SplitTokens(payload);
+    if (tokens.size() < 2 || tokens[0] != "MAQ2") return std::string();
+    tokens[0] = "MAQ1";
+    const uint32_t queueCount = static_cast<uint32_t>(std::stoul(tokens[1]));
+    size_t index = 2;
+    for (uint32_t q = 0; q < queueCount; ++q) {
+        if (index + 8 >= tokens.size()) return std::string();
+        const uint32_t itemCount = static_cast<uint32_t>(std::stoul(tokens[index + 8]));
+        tokens.erase(tokens.begin() + static_cast<std::ptrdiff_t>(index + 7));
+        index += 8 + static_cast<size_t>(itemCount) * 15;
+    }
+    return JoinTokens(tokens);
+}
+
+void TestCodecMaq2PreservesNativeFirst() {
+    ma::Reset();
+    const Vec3 anchorA{6.5f, -2.25f, 3.75f};
+    const Vec3 anchorB{-4.0f, 1.5f, 9.25f};
+    const uint32_t id0 = ma::AppendFollowUpAfterNative(70, 2, anchorA, MakeAction(11));
+    const uint32_t id1 = ma::AppendFollowUpAfterNative(70, 2, anchorA, MakeAction(12));
+    const uint32_t regularId = ma::AppendAction(71, 0, anchorB, MakeAction(13));
+    CHECK(id0 != 0 && id1 > id0 && regularId > id1);
+    const auto before = ma::GetAllQueues();
+    CHECK(before.size() == 2);
+    if (before.size() == 2) {
+        CHECK(before[0].trooperId == 70 && before[0].wpIndex == 2);
+        CHECK(before[0].hasNativeFirst);
+        CHECK(before[1].trooperId == 71 && before[1].wpIndex == 0);
+        CHECK(!before[1].hasNativeFirst);
+    }
+
+    const std::string payload = ma::EncodeAllQueues();
+    CHECK(payload.rfind("MAQ2,2,", 0) == 0);
+    const auto tokens = SplitTokens(payload);
+    CHECK(tokens.size() == 66);
+    if (tokens.size() == 66) {
+        // Per-queue header: trooper, wp, anchor x/y/z, activeIndex, completed, hasNativeFirst, itemCount.
+        CHECK(tokens[2] == "70");
+        CHECK(tokens[3] == "2");
+        CHECK(tokens[7] == "0");
+        CHECK(tokens[8] == "0");
+        CHECK(tokens[9] == "1");
+        CHECK(tokens[10] == "2");
+        CHECK(tokens[41] == "71");
+        CHECK(tokens[42] == "0");
+        CHECK(tokens[46] == "0");
+        CHECK(tokens[47] == "0");
+        CHECK(tokens[48] == "0");
+        CHECK(tokens[49] == "1");
+        CHECK(tokens[65] == "END");
+    }
+
+    std::vector<WaypointActionQueue> decoded(1, WaypointActionQueue{});
+    CHECK(ma::DecodeAllQueues(payload, decoded));
+    CHECK(SameQueueList(decoded, before));
+    CHECK(decoded.size() == 2);
+    if (decoded.size() == 2) {
+        CHECK(decoded[0].hasNativeFirst);
+        CHECK(!decoded[1].hasNativeFirst);
+        CHECK((ItemIds(decoded[0]) == std::vector<uint32_t>{id0, id1}));
+        CHECK((ActionTypes(decoded[1]) == std::vector<int32_t>{13}));
+    }
+
+    // Restoring the round-tripped queues preserves native-first suppression and regular queue behavior.
+    ma::Reset();
+    ma::ReplaceAllQueues(decoded);
+    CHECK(ma::EncodeAllQueues() == payload);
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(70, 2, anchorA));
+    const RawActionWP sentinel = MakeRawSentinel(777);
+    RawActionWP probe = sentinel;
+    CHECK(!ma::TryConsumePendingMount(70, 2, anchorA, probe));
+    CHECK(SameRawAction(probe, sentinel));
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(71, 0, anchorB));
+    RawActionWP regularOut{};
+    CHECK(ma::TryConsumePendingMount(71, 0, anchorB, regularOut));
+    QueuedAction expectedRegular = MakeAction(13);
+    expectedRegular.queueItemId = regularId;
+    CheckMappedRaw(regularOut, expectedRegular, 71, 0, anchorB);
+    const RawActionWP regularMapped = regularOut;
+    CHECK(!ma::TryConsumePendingMount(71, 0, anchorB, regularOut));
+    CHECK(SameRawAction(regularOut, regularMapped));
+
+    RawActionWP first{};
+    CHECK(ma::OnNativeFirstActionCompleted(70, 2, first));
+    QueuedAction expectedFirst = MakeAction(11);
+    expectedFirst.queueItemId = id0;
+    CheckMappedRaw(first, expectedFirst, 70, 2, anchorA);
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(70, 2, anchorA));
+    probe = sentinel;
+    CHECK(!ma::TryConsumePendingMount(70, 2, anchorA, probe));
+    CHECK(SameRawAction(probe, sentinel));
+    CHECK(ma::OnMountedActionCompleted(70, 2, first));
+    QueuedAction expectedSecond = MakeAction(12);
+    expectedSecond.queueItemId = id1;
+    CheckMappedRaw(first, expectedSecond, 70, 2, anchorA);
+    const RawActionWP secondRaw = first;
+    CHECK(!ma::OnMountedActionCompleted(70, 2, first));
+    CHECK(SameRawAction(first, secondRaw));
+    const WaypointActionQueue* nativeQueue = ma::FindQueue(70, 2);
+    CHECK(nativeQueue != nullptr);
+    if (nativeQueue) {
+        CHECK(nativeQueue->completed);
+        CHECK(!nativeQueue->hasNativeFirst);
+        CHECK(nativeQueue->activeIndex == 2);
+        CHECK(nativeQueue->items.size() == 2);
+    }
+
+    // Re-encoding after the native transition persists completed=false/true flags independently.
+    const auto afterTransition = ma::GetAllQueues();
+    const std::string afterPayload = ma::EncodeAllQueues();
+    CHECK(afterPayload.rfind("MAQ2,2,", 0) == 0);
+    std::vector<WaypointActionQueue> afterDecoded;
+    CHECK(ma::DecodeAllQueues(afterPayload, afterDecoded));
+    CHECK(SameQueueList(afterDecoded, afterTransition));
+    CHECK(afterDecoded.size() == 2);
+    if (afterDecoded.size() == 2) {
+        CHECK(afterDecoded[0].completed);
+        CHECK(!afterDecoded[0].hasNativeFirst);
+        CHECK(afterDecoded[0].activeIndex == 2);
+        CHECK(!afterDecoded[1].hasNativeFirst);
+        CHECK(afterDecoded[1].activeIndex == 0);
+        CHECK(!afterDecoded[1].completed);
+    }
+}
+
+void TestCodecMaq1BackwardCompatibility() {
+    ma::Reset();
+    std::vector<WaypointActionQueue> decoded(1, WaypointActionQueue{});
+    CHECK(ma::DecodeAllQueues("MAQ1,0,END", decoded));
+    CHECK(decoded.empty());
+    CHECK(ma::EncodeAllQueues() == "MAQ2,0,END");
+
+    // A legacy v1 queue has no hasNativeFirst token, so decoding defaults it to false.
+    const Vec3 anchorA{12.5f, -3.25f, 6.75f};
+    const uint32_t id0 = ma::AppendFollowUpAfterNative(90, 2, anchorA, MakeAction(41));
+    const uint32_t id1 = ma::AppendFollowUpAfterNative(90, 2, anchorA, MakeAction(42));
+    CHECK(id0 != 0 && id1 > id0);
+    const auto nativeSnapshot = ma::GetAllQueues();
+    CHECK(nativeSnapshot.size() == 1);
+    if (nativeSnapshot.size() == 1) CHECK(nativeSnapshot[0].hasNativeFirst);
+    const std::string legacy = ConvertMaq2ToLegacyMaq1(ma::EncodeAllQueues());
+    const auto legacyTokens = SplitTokens(legacy);
+    CHECK(legacyTokens.size() == 41);
+    if (legacyTokens.size() == 41) {
+        CHECK(legacyTokens[0] == "MAQ1");
+        CHECK(legacyTokens[1] == "1");
+        CHECK(legacyTokens[9] == "2");
+        CHECK(legacyTokens[40] == "END");
+    }
+    decoded.assign(1, WaypointActionQueue{});
+    CHECK(ma::DecodeAllQueues(legacy, decoded));
+    CHECK(decoded.size() == 1);
+    if (decoded.size() == 1) {
+        CHECK(!decoded[0].hasNativeFirst);
+        CHECK(decoded[0].activeIndex == 0);
+        CHECK(!decoded[0].completed);
+        CHECK((ItemIds(decoded[0]) == std::vector<uint32_t>{id0, id1}));
+        CHECK((ActionTypes(decoded[0]) == std::vector<int32_t>{41, 42}));
+        if (nativeSnapshot.size() == 1) {
+            WaypointActionQueue expectedLegacy = nativeSnapshot[0];
+            expectedLegacy.hasNativeFirst = false;
+            CHECK(SameQueue(decoded[0], expectedLegacy));
+        }
+    }
+
+    // Legacy payloads remain strict: a stray v2 flag token, trailing token or missing terminator is rejected.
+    {
+        auto tokens = SplitTokens(legacy);
+        tokens.insert(tokens.begin() + static_cast<std::ptrdiff_t>(9), "0");
+        ExpectRejected(JoinTokens(tokens), "legacy payload with extra v2 flag token");
+    }
+    ExpectRejected(legacy + ",0", "legacy trailing token");
+    ExpectRejected(legacy.substr(0, legacy.size() - 1), "legacy missing terminator character");
+    ExpectRejected("MAQ1,1,8,1,00000000,00000000,00000000,0,0,1,END",
+                   "legacy itemCount without item tokens");
+
+    // Defaulting to false makes a restored v1 queue behave like a regular queue: hold and mount items[0].
+    ma::Reset();
+    ma::ReplaceAllQueues(decoded);
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(90, 2, anchorA));
+    RawActionWP mounted{};
+    CHECK(ma::TryConsumePendingMount(90, 2, anchorA, mounted));
+    QueuedAction expectedFirst = MakeAction(41);
+    expectedFirst.queueItemId = id0;
+    CheckMappedRaw(mounted, expectedFirst, 90, 2, anchorA);
+    const RawActionWP firstMounted = mounted;
+    CHECK(!ma::TryConsumePendingMount(90, 2, anchorA, mounted));
+    CHECK(SameRawAction(mounted, firstMounted));
+    CHECK(ma::OnMountedActionCompleted(90, 2, mounted));
+    QueuedAction expectedSecond = MakeAction(42);
+    expectedSecond.queueItemId = id1;
+    CheckMappedRaw(mounted, expectedSecond, 90, 2, anchorA);
+    CHECK(!ma::OnMountedActionCompleted(90, 2, mounted));
+    const auto finalSnapshot = ma::GetAllQueues();
+    CHECK(finalSnapshot.size() == 1);
+    if (finalSnapshot.size() == 1) {
+        CHECK(finalSnapshot[0].completed);
+        CHECK(!finalSnapshot[0].hasNativeFirst);
+        CHECK(finalSnapshot[0].activeIndex == 2);
+    }
+
+    // Upgrading a v1 queue re-encodes it as MAQ2 with hasNativeFirst=0.
+    const std::string upgraded = ma::EncodeAllQueues();
+    CHECK(upgraded.rfind("MAQ2,", 0) == 0);
+    const auto upgradedTokens = SplitTokens(upgraded);
+    CHECK(upgradedTokens.size() == 42);
+    if (upgradedTokens.size() == 42) {
+        CHECK(upgradedTokens[0] == "MAQ2");
+        CHECK(upgradedTokens[9] == "0");
+        CHECK(upgradedTokens[10] == "2");
+        CHECK(upgradedTokens[41] == "END");
+    }
+    std::vector<WaypointActionQueue> reDecoded;
+    CHECK(ma::DecodeAllQueues(upgraded, reDecoded));
+    CHECK(SameQueueList(reDecoded, finalSnapshot));
+
+    // Multi-queue legacy payload: every queue defaults hasNativeFirst=false and keeps its own items.
+    ma::Reset();
+    const Vec3 anchorB{-2.0f, 0.5f, 4.0f};
+    const uint32_t a0 = ma::AppendFollowUpAfterNative(60, 3, anchorB, MakeAction(50));
+    const uint32_t a1 = ma::AppendFollowUpAfterNative(60, 3, anchorB, MakeAction(51));
+    const uint32_t b0 = ma::AppendAction(61, 0, anchorA, MakeAction(52));
+    const uint32_t b1 = ma::AppendAction(61, 0, anchorA, MakeAction(53));
+    CHECK(a0 == 1 && a1 == 2 && b0 == 3 && b1 == 4);
+    const auto mixedSnapshot = ma::GetAllQueues();
+    CHECK(mixedSnapshot.size() == 2);
+    if (mixedSnapshot.size() == 2) {
+        CHECK(mixedSnapshot[0].hasNativeFirst);
+        CHECK(!mixedSnapshot[1].hasNativeFirst);
+    }
+    const std::string multiLegacy = ConvertMaq2ToLegacyMaq1(ma::EncodeAllQueues());
+    CHECK(multiLegacy.rfind("MAQ1,2,", 0) == 0);
+    std::vector<WaypointActionQueue> multiDecoded;
+    CHECK(ma::DecodeAllQueues(multiLegacy, multiDecoded));
+    CHECK(multiDecoded.size() == 2);
+    if (multiDecoded.size() == 2) {
+        CHECK(!multiDecoded[0].hasNativeFirst);
+        CHECK(!multiDecoded[1].hasNativeFirst);
+        CHECK((ItemIds(multiDecoded[0]) == std::vector<uint32_t>{a0, a1}));
+        CHECK((ItemIds(multiDecoded[1]) == std::vector<uint32_t>{b0, b1}));
+        CHECK((ActionTypes(multiDecoded[0]) == std::vector<int32_t>{50, 51}));
+        CHECK((ActionTypes(multiDecoded[1]) == std::vector<int32_t>{52, 53}));
+        if (mixedSnapshot.size() == 2) {
+            WaypointActionQueue expectedA = mixedSnapshot[0];
+            expectedA.hasNativeFirst = false;
+            WaypointActionQueue expectedB = mixedSnapshot[1];
+            expectedB.hasNativeFirst = false;
+            CHECK(SameQueue(multiDecoded[0], expectedA));
+            CHECK(SameQueue(multiDecoded[1], expectedB));
+        }
+    }
+
+    // Both restored legacy queues are independently active and mount items[0] without waiting for native input.
+    ma::Reset();
+    ma::ReplaceAllQueues(multiDecoded);
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(60, 3, anchorB));
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(61, 0, anchorA));
+    RawActionWP firstOfA{};
+    CHECK(ma::TryConsumePendingMount(60, 3, anchorB, firstOfA));
+    CHECK(firstOfA.type == 50);
+    CHECK(!ma::TryConsumePendingMount(60, 3, anchorB, firstOfA));
+    CHECK(ma::OnMountedActionCompleted(60, 3, firstOfA));
+    CHECK(firstOfA.type == 51);
+    CHECK(!ma::OnMountedActionCompleted(60, 3, firstOfA));
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(60, 3, anchorB));
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(61, 0, anchorA));
+    RawActionWP firstOfB{};
+    CHECK(ma::TryConsumePendingMount(61, 0, anchorA, firstOfB));
+    CHECK(firstOfB.type == 52);
+    CHECK(!ma::TryConsumePendingMount(61, 0, anchorA, firstOfB));
+    CHECK(ma::OnMountedActionCompleted(61, 0, firstOfB));
+    CHECK(firstOfB.type == 53);
+    CHECK(!ma::OnMountedActionCompleted(61, 0, firstOfB));
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(61, 0, anchorA));
+    const std::string multiUpgraded = ma::EncodeAllQueues();
+    CHECK(multiUpgraded.rfind("MAQ2,2,", 0) == 0);
+    std::vector<WaypointActionQueue> multiReDecoded;
+    CHECK(ma::DecodeAllQueues(multiUpgraded, multiReDecoded));
+    CHECK(SameQueueList(multiReDecoded, ma::GetAllQueues()));
+    CHECK(multiReDecoded.size() == 2);
+    if (multiReDecoded.size() == 2) {
+        CHECK(!multiReDecoded[0].hasNativeFirst);
+        CHECK(!multiReDecoded[1].hasNativeFirst);
+        CHECK(multiReDecoded[0].completed && multiReDecoded[1].completed);
     }
 }
 
@@ -1425,6 +2377,15 @@ int main() {
     Run("codec_round_trip_all_fields", TestCodecRoundTripAllFields);
     Run("codec_runtime_continuation", TestCodecRuntimeContinuation);
     Run("codec_malformed_payloads", TestCodecMalformedPayloads);
+    Run("native_first_append_suppresses_hold_and_mount", TestNativeFirstAppendSuppressesHoldAndMount);
+    Run("native_first_completion_advances_and_releases", TestNativeFirstCompletionAdvancesAndReleases);
+    Run("append_follow_up_existing_queue_preserves_state", TestAppendFollowUpExistingQueuePreservesState);
+    Run("append_follow_up_revives_completed_queues", TestAppendFollowUpRevivesCompletedQueues);
+    Run("native_first_explicit_ids_and_allocator", TestNativeFirstExplicitIdsAndAllocator);
+    Run("promote_native_first_to_queue", TestPromoteNativeFirstToQueue);
+    Run("on_native_first_failure_guards", TestOnNativeFirstFailureGuards);
+    Run("codec_maq2_preserves_native_first", TestCodecMaq2PreservesNativeFirst);
+    Run("codec_maq1_backward_compatibility", TestCodecMaq1BackwardCompatibility);
     std::cout << (g_failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED") << ": " << g_checks
               << " checks, " << g_failures << " failures\n";
     return g_failures == 0 ? 0 : 1;

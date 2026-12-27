@@ -45,6 +45,17 @@ uint32_t AllocateQueueItemId() {
     return id;
 }
 
+uint32_t AppendQueuedItem(WaypointActionQueue& queue, const QueuedAction& action) {
+    QueuedAction item = action;
+    if (item.queueItemId == 0) {
+        item.queueItemId = AllocateQueueItemId();
+    } else {
+        BumpNextQueueItemId(item.queueItemId);
+    }
+    queue.items.push_back(item);
+    return item.queueItemId;
+}
+
 RawActionWP BuildRawAction(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos,
                            const QueuedAction& item) {
     RawActionWP raw{};
@@ -100,7 +111,8 @@ bool MoveQueuedAction(uint32_t trooperId, int32_t wpIndex, uint32_t queueItemId,
     return true;
 }
 
-constexpr char kCodecMagic[] = "MAQ1";
+constexpr char kCodecMagicV1[] = "MAQ1";
+constexpr char kCodecMagicV2[] = "MAQ2";
 constexpr char kCodecTerminator[] = "END";
 constexpr uint64_t kMaxSignedMagnitude = 2147483648ULL;
 
@@ -165,6 +177,8 @@ void EncodeQueue(std::string& out, const WaypointActionQueue& queue) {
     out += std::to_string(queue.activeIndex);
     out.push_back(',');
     out.push_back(queue.completed ? '1' : '0');
+    out.push_back(',');
+    out.push_back(queue.hasNativeFirst ? '1' : '0');
     out.push_back(',');
     out += std::to_string(queue.items.size());
     for (const auto& item : queue.items) EncodeAction(out, item);
@@ -343,14 +357,42 @@ uint32_t AppendAction(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos
     queue.anchorPos = anchorPos;
     queue.completed = false;
     entry.mountedActiveIndex = -1;
-    QueuedAction item = action;
-    if (item.queueItemId == 0) {
-        item.queueItemId = AllocateQueueItemId();
-    } else {
-        BumpNextQueueItemId(item.queueItemId);
+    return AppendQueuedItem(queue, action);
+}
+
+uint32_t AppendFollowUpAfterNative(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos,
+                                   const QueuedAction& action) {
+    auto it = g_queues.find(MakeKey(trooperId, wpIndex));
+    if (it == g_queues.end()) {
+        QueueEntry entry;
+        entry.queue.trooperId = trooperId;
+        entry.queue.wpIndex = wpIndex;
+        entry.queue.anchorPos = anchorPos;
+        entry.queue.activeIndex = 0;
+        entry.queue.completed = false;
+        entry.queue.hasNativeFirst = true;
+        entry.mountedActiveIndex = -1;
+        const uint32_t id = AppendQueuedItem(entry.queue, action);
+        g_queues.emplace(MakeKey(trooperId, wpIndex), std::move(entry));
+        return id;
     }
-    queue.items.push_back(item);
-    return item.queueItemId;
+    auto& entry = it->second;
+    auto& queue = entry.queue;
+    if (queue.completed) {
+        queue.completed = false;
+        entry.mountedActiveIndex = -1;
+    }
+    return AppendQueuedItem(queue, action);
+}
+
+bool PromoteNativeFirstToQueue(uint32_t trooperId, int32_t wpIndex) {
+    auto it = g_queues.find(MakeKey(trooperId, wpIndex));
+    if (it == g_queues.end()) return false;
+    auto& entry = it->second;
+    if (!entry.queue.hasNativeFirst) return false;
+    entry.queue.hasNativeFirst = false;
+    entry.mountedActiveIndex = -1;
+    return true;
 }
 
 bool RemoveAction(uint32_t trooperId, int32_t wpIndex, uint32_t queueItemId) {
@@ -439,6 +481,8 @@ bool ShouldHoldTrooperAtWaypoint(uint32_t trooperId, int32_t currentWpIndex,
     auto it = g_queues.find(MakeKey(trooperId, currentWpIndex));
     if (it == g_queues.end()) return false;
     const auto& queue = it->second.queue;
+    // Native ActionWP #1 is driven by the game until OnNativeFirstActionCompleted.
+    if (queue.hasNativeFirst) return false;
     if (!HasActiveItem(queue)) return false;
     return Distance2D(trooperOrigin, queue.anchorPos) <= static_cast<double>(arrivalRadiusM);
 }
@@ -449,6 +493,7 @@ bool TryConsumePendingMount(uint32_t trooperId, int32_t currentWpIndex, const Ve
     if (it == g_queues.end()) return false;
     auto& entry = it->second;
     const auto& queue = entry.queue;
+    if (queue.hasNativeFirst) return false;
     if (!HasActiveItem(queue)) return false;
     if (entry.mountedActiveIndex == queue.activeIndex) return false;
     if (!(Distance2D(trooperOrigin, queue.anchorPos) <= static_cast<double>(arrivalRadiusM))) {
@@ -457,6 +502,19 @@ bool TryConsumePendingMount(uint32_t trooperId, int32_t currentWpIndex, const Ve
     outAction = BuildRawAction(trooperId, currentWpIndex, queue.anchorPos,
                                queue.items[static_cast<size_t>(queue.activeIndex)]);
     entry.mountedActiveIndex = queue.activeIndex;
+    return true;
+}
+
+bool OnNativeFirstActionCompleted(uint32_t trooperId, int32_t wpIndex, RawActionWP& outFirstFollowUp) {
+    auto it = g_queues.find(MakeKey(trooperId, wpIndex));
+    if (it == g_queues.end()) return false;
+    auto& entry = it->second;
+    auto& queue = entry.queue;
+    if (!queue.hasNativeFirst || queue.completed || queue.items.empty()) return false;
+    queue.hasNativeFirst = false;
+    queue.activeIndex = 0;
+    entry.mountedActiveIndex = 0;
+    outFirstFollowUp = BuildRawAction(trooperId, wpIndex, queue.anchorPos, queue.items[0]);
     return true;
 }
 
@@ -488,7 +546,7 @@ bool OnMountedActionCompleted(uint32_t trooperId, int32_t wpIndex, RawActionWP& 
 std::string EncodeAllQueues() {
     std::string payload;
     payload.reserve(64);
-    payload += kCodecMagic;
+    payload += kCodecMagicV2;
     payload.push_back(',');
     payload += std::to_string(g_queues.size());
     for (const auto& entry : g_queues) EncodeQueue(payload, entry.second.queue);
@@ -503,7 +561,10 @@ bool DecodeAllQueues(const std::string& payload, std::vector<WaypointActionQueue
     }
     TokenReader reader(payload);
     std::string_view token;
-    if (!reader.Next(token) || token != std::string_view(kCodecMagic)) return false;
+    if (!reader.Next(token)) return false;
+    const bool legacyV1 = token == std::string_view(kCodecMagicV1);
+    const bool currentV2 = token == std::string_view(kCodecMagicV2);
+    if (!legacyV1 && !currentV2) return false;
     uint32_t queueCount = 0;
     if (!NextUnsigned(reader, queueCount)) return false;
     if (queueCount > payload.size()) return false;
@@ -521,6 +582,7 @@ bool DecodeAllQueues(const std::string& payload, std::vector<WaypointActionQueue
             !NextBool(reader, queue.completed)) {
             return false;
         }
+        if (currentV2 && !NextBool(reader, queue.hasNativeFirst)) return false;
         uint32_t itemCount = 0;
         if (!NextUnsigned(reader, itemCount) || itemCount > payload.size()) return false;
         if (queue.activeIndex < 0 || static_cast<uint32_t>(queue.activeIndex) > itemCount) {

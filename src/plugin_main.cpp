@@ -80,11 +80,11 @@ bool g_ctrlClickWasDown = false;
 // Backing ints for Modloader options; kept in sync with ModConfig
 int g_optLang = 0;
 int g_optCoopSpeed = 1;
-static const char* const kLangChoices[] = {"Auto / 自动", "简体中文", "English"};
+static const char* const kLangChoices[] = {"自动 / Auto", "简体中文", "English"};
 static const char* const kCoopSpeedChoices[] = {
-    "Host Only / 仅房主",
-    "Host + Vote / 房主主导",
-    "Any Player / 任意玩家"
+    "仅房主 / Host Only",
+    "房主主导 / Host + Vote",
+    "任意玩家 / Any Player"
 };
 
 void SyncOptionsFromConfig() {
@@ -631,13 +631,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         DK2ML_Option o{};
         o.type = DK2ML_OPTION_HEADER;
-        o.label = "General / 常规";
+        o.label = "常规 / General";
         addOpt(o);
     }
     {
         DK2ML_Option o{};
         o.type = DK2ML_OPTION_CHOICE;
-        o.label = "Language / 语言";
+        o.label = "语言 / Language";
         o.value = &g_optLang;
         o.choices = kLangChoices;
         o.choiceCount = 3;
@@ -647,7 +647,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         DK2ML_Option o{};
         o.type = DK2ML_OPTION_CHOICE;
-        o.label = "Co-op Speed Control / 联机倍速权限";
+        o.label = "联机倍速权限 / Co-op Speed Control";
         o.value = &g_optCoopSpeed;
         o.choices = kCoopSpeedChoices;
         o.choiceCount = 3;
@@ -657,7 +657,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         DK2ML_Option o{};
         o.type = DK2ML_OPTION_FLOAT;
-        o.label = "Formation Spacing / 队形间距";
+        o.label = "队形间距 / Formation Spacing";
         o.value = &cfg.defaultFormationSpacing;
         o.min = 0.8f;
         o.max = 2.5f;
@@ -668,7 +668,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         DK2ML_Option o{};
         o.type = DK2ML_OPTION_BOOL;
-        o.label = "HUD Speed Bar / 显示倍速条";
+        o.label = "显示倍速条 / HUD Speed Bar";
         o.value = &cfg.showHudSpeedBar;
         o.onChange = OnOptionChanged;
         addOpt(o);
@@ -676,7 +676,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         DK2ML_Option o{};
         o.type = DK2ML_OPTION_BOOL;
-        o.label = "Path Hover Tooltip / 路线悬停状态";
+        o.label = "路线悬停状态 / Path Hover Tooltip";
         o.value = &cfg.enablePathHover;
         o.onChange = OnOptionChanged;
         addOpt(o);
@@ -684,7 +684,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         DK2ML_Option o{};
         o.type = DK2ML_OPTION_KEY;
-        o.label = "Toggle Tactical Panel / 开关战术面板";
+        o.label = "开关战术面板 / Toggle Tactical Panel";
         o.value = &cfg.vkTogglePanel;
         o.onChange = OnOptionChanged;
         addOpt(o);
@@ -692,7 +692,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         DK2ML_Option o{};
         o.type = DK2ML_OPTION_BUTTON;
-        o.label = "Reset Defaults / 恢复默认设置";
+        o.label = "恢复默认设置 / Reset Defaults";
         o.onChange = OnResetOptionsClicked;
         addOpt(o);
     }
@@ -701,7 +701,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         DK2ML_MenuButton btn{};
         btn.structSize = sizeof(DK2ML_MenuButton);
         btn.label = "TPS";
-        btn.tooltip = "Tactical Planning Suite / 战术规划增强套件";
+        btn.tooltip = "战术规划增强套件 / Tactical Planning Suite";
         btn.onClick = [](void*, float, float, void*) { tps::ui::ToggleMainPanel(); };
         dk2ml::gui::AddMenuButton(api, btn);
     }

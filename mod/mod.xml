@@ -1,38 +1,74 @@
 <Mod
-	title="Tactical Planning Suite (战术规划增强套件)"
+	title="战术规划增强套件 (Tactical Planning Suite)"
 	gameVersion="116"
 	author="TacticalOps"
 	tags="UI,Other,Native DLL code"
 	ugcId="3864232066"
 	languageMod=""
-	changeNotes="v1.0.0: Initial release with Plan Staging, Multi-Action Waypoints, Squad Formations, Custom Sync Points, Speed Multiplier, Path Hover State Preview, Co-op Sync, and English/Chinese UI."
-	description="[h1]Tactical Planning Suite / 战术规划增强套件[/h1]
-Comprehensive tactical planning &amp; control enhancements for Door Kickers 2 with Co-op Multiplayer synchronization and English / Simplified Chinese UI.
+	changeNotes="v1.0.0：首发版本，包含路线暂存与读取、单点多顺序操作、组队协同行动、自定义同步点、倍速模式、悬停路线状态预览、联机同步及中英双语界面。&#10;v1.0.0: Initial release with Plan Staging &amp; Recall, Multi-Action Waypoints, Squad Formations, Custom Sync Points, Speed Multiplier, Path Hover State Preview, Co-op Sync, and Bilingual UI (ZH/EN)."
+	description="[h1]战术规划增强套件 / Tactical Planning Suite[/h1]
+面向《破门而入2》（Door Kickers 2）的全方位战术规划与操作优化 Mod，全面支持联机同步与中英双语界面。
 
-面向《破门而入2》的全方位战术规划与操作优化 Mod，支持联机同步与中英双语界面。
-
-[hr][/hr]
-
-[h2]Features / 核心功能[/h2]
+[h2]核心功能[/h2]
 [list]
-[*] [b]Plan Staging &amp; Recall / 路线暂存与读取[/b] — Save and restore full tactical plans per map (5 quick slots + named slots), including paths, actions, action queues, sync points, and squads.
-[*] [b]Multi-Action Waypoints / 单点多顺序操作[/b] — Queue multiple sequential actions on a single waypoint (e.g., Crouch → Reload → Flashbang → Kick Door) with visual order badges.
-[*] [b]Squad &amp; Formation Movement / 组队协同行动[/b] — Ctrl+Click troopers to form squads, pick from 5 formations (Column, Double Column, Line, Wedge, Staggered), split/merge paths, and auto-pick or manually assign single-operator interactions.
-[*] [b]Custom Sync Points / 多种自定义同步点[/b] — Unlimited sync points (S1..Sn): wait for another trooper to reach a specific node, multi-trooper barrier synchronization, and optional arrival delay.
-[*] [b]Game Speed Multiplier / 倍速模式[/b] — Switch between 0.25x, 0.5x, 1.0x, 1.5x, 2.0x, 3.0x, and 4.0x via hotkeys or HUD controls, synced across co-op players.
-[*] [b]Path Hover State Tooltip / 悬停路线状态预览[/b] — Hover over any path segment to see predicted stance (crouch/stand), concealment/stealth, sprint, silent mode, speed sync, ROE, queued actions, sync info, and estimated ETA.
+[*] [b]规划路线暂存与读取[/b]：按地图独立保存与读取完整战术规划（支持 5 个快速槽位与自定义命名槽位），完整保留干员路线、原生动作、多顺序操作队列、自定义同步点与编队配置；支持全队恢复或仅恢复指定干员，重开任务后自动按干员名称回退匹配。
+[*] [b]单点多顺序操作[/b]：打破原版一个路径点仅能放置一个操作的限制，可在同一路径点挂载多个顺序执行的操作（例如：蹲伏 → 换弹 → 投掷闪光弹 → 踢门），支持随时调整执行顺序，屏幕旁实时显示顺序徽章。
+[*] [b]组队协同行动[/b]：按住 Ctrl+左键点击干员即可编组，支持 5 种战术队形（纵队、双列纵队、横队、楔形、交错纵队）与可调间距，拖动主路线自动避障生成全队路径；支持在指定节点分开行动（Split）并在下游汇合（Merge）自动生成屏障同步；遇到只需单人操作的交互点时，可自动按装备与距离择优分配或手动指定干员执行。
+[*] [b]多种自定义同步点[/b]：突破原版仅 4 个行动代号的限制，支持无限编号同步点（S1、S2……），包含「等待他人到达某节点后继续行动」单向依赖、「多人/全员到达各自节点后一起继续行动」屏障汇合，以及可选到达后延时（0~10 秒），屏幕自动绘制彩色连线与到达进度。
+[*] [b]倍速模式[/b]：支持 0.25x、0.5x、1.0x、1.5x、2.0x、3.0x、4.0x 多档游戏倍速，可通过快捷键或顶部紧凑 HUD 倍速条快速调节与一键切回 1x，兼容原版慢动作与回放系统，联机支持同步倍速与房主权限控制。
+[*] [b]悬停路线状态预览[/b]：光标悬浮在任意干员路线上时，自动沿路线推演至悬停位置并实时显示隐藏/潜行状态、蹲伏/站立姿态、奔跑/步行、静音模式、速度同步、交战规则（ROE）、视野朝向、该点顺序操作队列、同步点编号及预计到达耗时。
 [/list]
 
-[hr][/hr]
+[h2]快捷键与界面入口[/h2]
+[list]
+[*] [b]F9[/b] 或暂停菜单（Esc）中的 [b]TPS[/b] 按钮：开关战术规划主面板（支持局内随时切换简体中文 / English）。
+[*] [b]F10 / F11[/b]：快速暂存 / 读取当前快速槽位路线。
+[*] [b]Ctrl + 左键点击干员[/b]：将干员加入或移出当前编队；[b]Ctrl + Shift + M[/b]：在领队路线末端切换分支/汇合点。
+[*] [b]小键盘 + / - / *[/b] 或顶部 HUD 倍速条：提升倍速 / 降低倍速 / 切换 1x 与自定义倍速。
+[/list]
 
-[h2]Requirements / 使用前置[/h2]
-[b]Requires Door Kickers 2 Modloader (dk2ml v2.1.0+, API v3)[/b]:
+[h2]安装与使用前置[/h2]
+[b]⚠️ 本 Mod 包含原生 DLL 代码，需要安装 Door Kickers 2 Modloader (dk2ml v2.1.0+，API v3)：[/b]
 https://github.com/gabrweu/doorkickers-modloader
 
-1. Install dk2ml into your Door Kickers 2 installation folder.
-2. Subscribe and enable this mod in the in-game Mods menu.
-3. Restart the game using [b]DoorKickers2_sandbox.exe[/b].
-4. For Co-op multiplayer, all players should enable this mod for full synchronization of extended features.
+[olist]
+[*] 前往上述链接下载并安装 [b]dk2ml[/b] 至《破门而入2》游戏根目录。
+[*] 订阅本 Mod 并在游戏内「模组（Mods）」菜单中启用。
+[*] 完全退出游戏后，通过游戏目录下的官方沙盒程序 [b]DoorKickers2_sandbox.exe[/b] 重新启动游戏。
+[*] 联机模式（Co-op）下，建议所有参与联机的玩家均启用本 Mod，以获得多操作队列、自定义同步点与倍速模式的完整同步体验。
+[/olist]
 
-需要安装 [b]Door Kickers 2 Modloader (dk2ml v2.1.0+)[/b]，启用 Mod 后请通过游戏目录下的 [b]DoorKickers2_sandbox.exe[/b] 重启运行；联机模式建议所有玩家均启用本 Mod 以获得完整同步体验。"
+[hr][/hr]
+
+[h1]Tactical Planning Suite (English)[/h1]
+Comprehensive tactical planning and control enhancements for Door Kickers 2: Task Force North (v1.16+), with full Co-op Multiplayer synchronization and English / Simplified Chinese UI.
+
+[h2]Features[/h2]
+[list]
+[*] [b]Plan Staging &amp; Recall[/b]: Save and restore full tactical plans per map (5 quick slots + custom named slots), preserving waypoints, native actions, multi-action queues, custom sync points, and squads. Supports full-team or single-trooper recall with automatic trooper-name fallback across mission restarts.
+[*] [b]Multi-Action Waypoints[/b]: Queue multiple sequential actions on a single waypoint (e.g., Crouch -&gt; Reload -&gt; Throw Flashbang -&gt; Kick Door) with drag-free reordering controls and visual order badges on the map.
+[*] [b]Squad &amp; Formation Movement[/b]: Ctrl+Click troopers to form squads, choose from 5 tactical formations (Column, Double Column, Line, Wedge, Staggered) with adjustable spacing and obstacle-safe routing; mark Split &amp; Merge points for independent sub-routes with automatic merge barriers; auto-select the best operator (by equipment, distance, and health) or manually assign single-operator interactions.
+[*] [b]Custom Sync Points[/b]: Unlimited custom sync rules (S1, S2...) supporting one-way Wait-For-Target (wait until another trooper reaches a node), multi-trooper All-Reach Barriers (everyone releases together), and optional 0-10s post-arrival delay, with live progress overlays.
+[*] [b]Game Speed Multiplier[/b]: Switch smoothly between 0.25x, 0.5x, 1.0x, 1.5x, 2.0x, 3.0x, and 4.0x via hotkeys or a compact HUD speed bar, respecting vanilla slow-motion and replays, with co-op speed synchronization and host permission controls.
+[*] [b]Path Hover State Tooltip[/b]: Hover over any path segment to simulate and preview predicted concealment/stealth, stance (crouch/stand), sprint, silent mode, speed sync, ROE, look mode, queued actions, active sync points, and estimated ETA.
+[/list]
+
+[h2]Default Controls &amp; Access[/h2]
+[list]
+[*] [b]F9[/b] or the [b]TPS[/b] button in the pause menu (Esc): Toggle the main tactical panel (switch Simplified Chinese / English anytime).
+[*] [b]F10 / F11[/b]: Quick-save / quick-load the active plan slot.
+[*] [b]Ctrl + Left Click Trooper[/b]: Toggle trooper in active squad; [b]Ctrl + Shift + M[/b]: Toggle Split / Merge point at squad leader&apos;s end waypoint.
+[*] [b]Numpad + / - / *[/b] or HUD Speed Bar: Speed up / slow down / toggle between 1x and custom speed.
+[/list]
+
+[h2]Requirements &amp; Installation[/h2]
+[b]⚠️ Requires Door Kickers 2 Modloader (dk2ml v2.1.0+, API v3):[/b]
+https://github.com/gabrweu/doorkickers-modloader
+
+[olist]
+[*] Download and install [b]dk2ml[/b] into your Door Kickers 2 installation folder.
+[*] Subscribe and enable this mod in the in-game Mods menu.
+[*] Quit completely and relaunch the game using [b]DoorKickers2_sandbox.exe[/b].
+[*] For Co-op multiplayer, all players should enable this mod for complete synchronization of extended features.
+[/olist]"
 />

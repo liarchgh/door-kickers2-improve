@@ -1,6 +1,7 @@
 #include "ui/overlay_ui.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
@@ -8,6 +9,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -77,6 +79,32 @@ const uint32_t kGreenU32 = Rgba(96, 224, 138);
 const uint32_t kOrangeU32 = Rgba(255, 168, 64);
 
 constexpr int kQuickSlotCount = 5;
+
+// eActionType / eGoCode ordinals (the updated ABI header exposes no enum bindings for these).
+constexpr int32_t kActionReloadWeapon = 1;
+constexpr int32_t kActionSwitchWeapon = 2;
+constexpr int32_t kActionHide = 3;
+constexpr int32_t kActionLookAtDir = 4;
+constexpr int32_t kActionLookAtDirLocked = 5;
+constexpr int32_t kActionLookAtPoint = 6;
+constexpr int32_t kActionWaitForGoCode = 7;
+constexpr int32_t kActionSprintToggle = 8;
+constexpr int32_t kActionCrouchToggle = 9;
+constexpr int32_t kActionGoSilentToggle = 10;
+constexpr int32_t kActionAlwaysWaitToggle = 11;
+constexpr int32_t kActionSpeedSyncToggle = 12;
+constexpr int32_t kActionDoorKick = 20;
+constexpr int32_t kActionDoorOpen = 21;
+constexpr int32_t kActionDoorClose = 22;
+constexpr int32_t kActionThrowGrenade = 23;
+constexpr int32_t kActionPlantExplosives = 24;
+constexpr int32_t kActionSpyCamera = 26;
+constexpr int32_t kActionDynamicHammer = 29;
+constexpr int32_t kActionPickLock = 30;
+constexpr int32_t kActionTimebombDefuse = 33;
+constexpr int32_t kActionBoltCutter = 35;
+constexpr int32_t kActionInteract = 39;
+constexpr int32_t kGoCodeA = 1;
 
 float EstimateTextWidthPx(const std::string& text) {
     float width = 0.0f;
@@ -244,25 +272,26 @@ struct Draw2D {
     bool circleFilled = false;
     bool rect = false;
     bool rectFilled = false;
+    bool text = false;
 
     explicit operator bool() const { return dl != nullptr; }
-    bool HasAny() const { return line || circle || circleFilled || rect || rectFilled; }
+    bool HasAny() const { return line || circle || circleFilled || rect || rectFilled || text; }
 
     void Line(const ImVec2& a, const ImVec2& b, uint32_t col, float thickness) const {
-        if (line && dl) sym::ImDrawList_AddLine(dl, a, b, col, thickness);
+        if (line && dl) sym::ImDrawList_AddLine(dl, &a, &b, col, thickness);
     }
     void Circle(const ImVec2& center, float radius, uint32_t col, int segments, float thickness) const {
-        if (circle && dl) sym::ImDrawList_AddCircle(dl, center, radius, col, segments, thickness);
+        if (circle && dl) sym::ImDrawList_AddCircle(dl, &center, radius, col, segments, thickness);
     }
     void CircleFilled(const ImVec2& center, float radius, uint32_t col, int segments) const {
-        if (circleFilled && dl) sym::ImDrawList_AddCircleFilled(dl, center, radius, col, segments);
+        if (circleFilled && dl) sym::ImDrawList_AddCircleFilled(dl, &center, radius, col, segments);
     }
     void Rect(const ImVec2& minPt, const ImVec2& maxPt, uint32_t col, float rounding, int flags,
               float thickness) const {
-        if (rect && dl) sym::ImDrawList_AddRect(dl, minPt, maxPt, col, rounding, flags, thickness);
+        if (rect && dl) sym::ImDrawList_AddRect(dl, &minPt, &maxPt, col, rounding, flags, thickness);
     }
     void RectFilled(const ImVec2& minPt, const ImVec2& maxPt, uint32_t col, float rounding, int flags) const {
-        if (rectFilled && dl) sym::ImDrawList_AddRectFilled(dl, minPt, maxPt, col, rounding, flags);
+        if (rectFilled && dl) sym::ImDrawList_AddRectFilled(dl, &minPt, &maxPt, col, rounding, flags);
     }
 };
 
@@ -276,6 +305,7 @@ Draw2D AcquireDraw2D() {
     d.circleFilled = sym::ImDrawList_AddCircleFilled.Resolved();
     d.rect = sym::ImDrawList_AddRect.Resolved();
     d.rectFilled = sym::ImDrawList_AddRectFilled.Resolved();
+    d.text = sym::ImDrawList_AddText.Resolved();
     return d;
 }
 
@@ -283,36 +313,16 @@ bool OnScreen(const ImVec2& p, const ImVec2& display, float margin) {
     return p.x >= -margin && p.y >= -margin && p.x <= display.x + margin && p.y <= display.y + margin;
 }
 
-// Text-only floating tag backed by an input-transparent auto-sized window.
-void DrawFloatingText(const std::string& windowId, const std::string& text, float centerX, float centerY,
-                      uint32_t textColor) {
-    if (text.empty() || !sym::ImGui_Begin.Resolved() || !sym::ImGui_End.Resolved() || !sym::ImGui_Text.Resolved()) {
-        return;
-    }
-    const int flags = Mask({&sym::ImGuiWinFlag_NoTitleBar, &sym::ImGuiWinFlag_NoResize, &sym::ImGuiWinFlag_NoMove,
-                            &sym::ImGuiWinFlag_AlwaysAutoResize, &sym::ImGuiWinFlag_NoSavedSettings,
-                            &sym::ImGuiWinFlag_NoFocusOnAppearing, &sym::ImGuiWinFlag_NoInputs});
-    float estW = EstimateTextWidthPx(text) + 16.0f;
-    float estH = 13.0f + 16.0f;
-    sym::SetNextWindowPos(centerX - estW * 0.5f, centerY - estH * 0.5f, CondAlways(), 0.0f, 0.0f);
-
-    int pushedColors = 0;
-    if (sym::ImGui_PushStyleColorU32.Resolved() && sym::ImGui_PopStyleColor.Resolved()) {
-        if (sym::ImGuiCol_WindowBg.Resolved()) {
-            sym::ImGui_PushStyleColorU32(static_cast<int>(sym::ImGuiCol_WindowBg.Get()), Rgba(0, 0, 0, 0));
-            ++pushedColors;
-        }
-        if (sym::ImGuiCol_Text.Resolved()) {
-            sym::ImGui_PushStyleColorU32(static_cast<int>(sym::ImGuiCol_Text.Get()), textColor);
-            ++pushedColors;
-        }
-    }
-
-    std::string name = "##tps_float_" + windowId;
-    bool visible = sym::ImGui_Begin(name.c_str(), nullptr, flags);
-    if (visible) sym::ImGui_Text("%s", text.c_str());
-    if (sym::ImGui_End.Resolved()) sym::ImGui_End();
-    if (pushedColors > 0 && sym::ImGui_PopStyleColor.Resolved()) sym::ImGui_PopStyleColor(pushedColors);
+// Draws a centered text tag with a dark pill directly on the foreground draw list (no ImGui window).
+void DrawFloatingText(const Draw2D& d, const std::string& text, float centerX, float centerY, uint32_t textColor) {
+    if (text.empty() || !d.dl || !d.text || !sym::ImDrawList_AddText.Resolved()) return;
+    const float textW = EstimateTextWidthPx(text);
+    const float textH = 13.0f;
+    const ImVec2 minPt{centerX - textW * 0.5f - 6.0f, centerY - textH * 0.5f - 3.0f};
+    const ImVec2 maxPt{centerX + textW * 0.5f + 6.0f, centerY + textH * 0.5f + 3.0f};
+    d.RectFilled(minPt, maxPt, Rgba(8, 12, 20, 170), 4.0f, 0);
+    const ImVec2 pos{centerX - textW * 0.5f, centerY - textH * 0.5f};
+    sym::ImDrawList_AddText(d.dl, &pos, textColor, text.c_str(), nullptr);
 }
 
 // ============================================================================
@@ -365,6 +375,7 @@ struct UiRuntime {
 };
 
 UiRuntime g_ui;
+static char s_namedSlotBuf[64] = "";
 
 // ============================================================================
 // Domain helpers
@@ -376,6 +387,48 @@ const TrooperSnapshot* FindTrooper(const std::vector<TrooperSnapshot>& list, uin
         if (t.entityId == id) return &t;
     }
     return nullptr;
+}
+
+std::string TrimAsciiWhitespace(const char* raw) {
+    if (!raw) return std::string();
+    std::string text(raw);
+    size_t begin = 0;
+    while (begin < text.size() && std::isspace(static_cast<unsigned char>(text[begin])) != 0) ++begin;
+    size_t end = text.size();
+    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])) != 0) --end;
+    return text.substr(begin, end - begin);
+}
+
+// Prefer the live local entity ID; fall back to trooper name when a mission restart shifted IDs.
+uint32_t ResolveStagedTrooperId(const StagedTrooperPlan& tp, const std::vector<TrooperSnapshot>& troopers) {
+    if (tp.trooperId != 0) {
+        for (const auto& t : troopers) {
+            if (t.localControlled && t.entityId == tp.trooperId) return t.entityId;
+        }
+    }
+    if (!tp.trooperName.empty()) {
+        for (const auto& t : troopers) {
+            if (t.localControlled && t.name == tp.trooperName) return t.entityId;
+        }
+    }
+    return 0;
+}
+
+// Rewrites saved trooper IDs in staged metadata to the live IDs resolved during recall.
+void RemapPlanTrooperIds(StagedPlan& plan, const std::unordered_map<uint32_t, uint32_t>& idMap) {
+    if (idMap.empty()) return;
+    auto remap = [&idMap](uint32_t savedId) -> uint32_t {
+        const auto it = idMap.find(savedId);
+        return it == idMap.end() ? savedId : it->second;
+    };
+    for (auto& queue : plan.multiActions) queue.trooperId = remap(queue.trooperId);
+    for (auto& rule : plan.syncRules) {
+        for (auto& participant : rule.participants) participant.trooperId = remap(participant.trooperId);
+    }
+    for (auto& squad : plan.squads) {
+        for (auto& memberId : squad.memberIds) memberId = remap(memberId);
+        for (auto& op : squad.singleOps) op.assignedTrooperId = remap(op.assignedTrooperId);
+    }
 }
 
 bool ContainsId(const std::vector<uint32_t>& ids, uint32_t id) {
@@ -455,24 +508,19 @@ void BroadcastSpeed() {
     net::Broadcast(net::MsgType::SpeedSync, speed_control::EncodeSpeedSync(speed_control::GetTargetMultiplier()));
 }
 
-// Ordered list of eActionType values resolved from the game binary.
+// Ordered list of eActionType ordinals offered by the action picker.
 std::vector<int32_t> BuildActionChoices() {
-    const dk2ml::Enum* order[] = {
-        &sym::ActionCrouchToggle,    &sym::ActionSprintToggle,    &sym::ActionGoSilentToggle,
-        &sym::ActionAlwaysWaitToggle, &sym::ActionSpeedSyncToggle, &sym::ActionHide,
-        &sym::ActionReload,          &sym::ActionSwitchWeapon,    &sym::ActionWaitForGoCode,
-        &sym::ActionLookAtDir,       &sym::ActionLookAtDirLocked, &sym::ActionLookAtPoint,
-        &sym::ActionDoorOpen,        &sym::ActionDoorKick,        &sym::ActionDoorClose,
-        &sym::ActionThrowGrenade,    &sym::ActionPlantExplosives, &sym::ActionSpyCamera,
-        &sym::ActionPickLock,        &sym::ActionBoltCutter,      &sym::ActionDynamicHammer,
-        &sym::ActionTimebombDefuse,  &sym::ActionInteract,
+    static constexpr int32_t kOrder[] = {
+        kActionCrouchToggle,    kActionSprintToggle,    kActionGoSilentToggle,
+        kActionAlwaysWaitToggle, kActionSpeedSyncToggle, kActionHide,
+        kActionReloadWeapon,    kActionSwitchWeapon,    kActionWaitForGoCode,
+        kActionLookAtDir,       kActionLookAtDirLocked, kActionLookAtPoint,
+        kActionDoorOpen,        kActionDoorKick,        kActionDoorClose,
+        kActionThrowGrenade,    kActionPlantExplosives, kActionSpyCamera,
+        kActionPickLock,        kActionBoltCutter,      kActionDynamicHammer,
+        kActionTimebombDefuse,  kActionInteract,
     };
-    std::vector<int32_t> out;
-    out.reserve(sizeof(order) / sizeof(order[0]));
-    for (const dk2ml::Enum* e : order) {
-        if (e && e->Resolved()) out.push_back(static_cast<int32_t>(e->Get()));
-    }
-    return out;
+    return std::vector<int32_t>(kOrder, kOrder + sizeof(kOrder) / sizeof(kOrder[0]));
 }
 
 std::vector<int32_t> BuildSingleOpChoices() {
@@ -483,15 +531,13 @@ std::vector<int32_t> BuildSingleOpChoices() {
     }
     if (!out.empty()) return out;
     // Feature reports no explicit subset yet: offer the common interaction actions.
-    const dk2ml::Enum* fallback[] = {
-        &sym::ActionDoorOpen,      &sym::ActionDoorKick,    &sym::ActionDoorClose,
-        &sym::ActionPickLock,      &sym::ActionBoltCutter,  &sym::ActionDynamicHammer,
-        &sym::ActionTimebombDefuse, &sym::ActionPlantExplosives, &sym::ActionSpyCamera,
-        &sym::ActionInteract,
+    constexpr int32_t kFallback[] = {
+        kActionDoorOpen,         kActionDoorKick,         kActionDoorClose,
+        kActionPickLock,         kActionBoltCutter,       kActionDynamicHammer,
+        kActionTimebombDefuse,   kActionPlantExplosives,  kActionSpyCamera,
+        kActionInteract,
     };
-    for (const dk2ml::Enum* e : fallback) {
-        if (!e || !e->Resolved()) continue;
-        int32_t v = static_cast<int32_t>(e->Get());
+    for (int32_t v : kFallback) {
         if (std::find(out.begin(), out.end(), v) == out.end()) out.push_back(v);
     }
     return out;
@@ -592,6 +638,37 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
         g_ui.selectedWpIndex = 0;
     }
 
+    UiText(St("plan_named_slot_label"));
+    UiSameLine();
+    if (sym::ImGui_InputTextEx.Resolved()) {
+        const std::string inputLabel = "##tps_plan_named_slot";
+        const std::string hint = St("plan_named_slot_hint");
+        sym::ImGui_InputTextEx(inputLabel.c_str(), hint.c_str(), s_namedSlotBuf,
+                               static_cast<int>(sizeof(s_namedSlotBuf)), nullptr, 0, nullptr, nullptr);
+    } else {
+        UiTextColored(kColMuted, St("plan_named_slot_hint"));
+    }
+    UiSameLine();
+    if (UiButton(St("plan_btn_save_named"), "plan_save_named")) {
+        const std::string name = TrimAsciiWhitespace(s_namedSlotBuf);
+        if (name.empty()) {
+            SetStatusToast(St("toast_named_slot_empty"));
+        } else {
+            const std::string slotId = "named_" + name;
+            if (plan_staging::CaptureAndSaveCurrentPlan(
+                    slotId, name, troopers, multi_action::GetAllQueues(), sync_points::GetAllRules(),
+                    squad_formation::GetAllSquads())) {
+                g_ui.selectedSlotId = slotId;
+                g_ui.selectedSlotName = name;
+                s_namedSlotBuf[0] = '\0';
+                RefreshSlots(true);
+                SetStatusToast(St("toast_named_slot_saved"));
+            } else {
+                SetStatusToast(St("toast_plan_save_failed"));
+            }
+        }
+    }
+
     if (UiButton(St("plan_btn_save"), "plan_save")) {
         bool ok = plan_staging::CaptureAndSaveCurrentPlan(
             g_ui.selectedSlotId, targetName, troopers, multi_action::GetAllQueues(), sync_points::GetAllRules(),
@@ -607,10 +684,14 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
     if (UiButton(St("plan_btn_load_full"), "plan_load_full")) {
         StagedPlan loaded;
         if (plan_staging::LoadAndPreparePlan(g_ui.selectedSlotId, 0, loaded)) {
+            std::unordered_map<uint32_t, uint32_t> resolvedIds;
             for (const auto& tp : loaded.troopers) {
-                const RawActionWP* first = tp.nativeActions.empty() ? nullptr : &tp.nativeActions[0];
-                bridge::SubmitTrooperPath(tp.trooperId, tp.waypoints, first);
+                const uint32_t resolvedId = ResolveStagedTrooperId(tp, troopers);
+                if (resolvedId == 0) continue;
+                bridge::SubmitTrooperPlanWithActions(resolvedId, tp.waypoints, tp.nativeActions);
+                if (tp.trooperId != 0 && resolvedId != tp.trooperId) resolvedIds[tp.trooperId] = resolvedId;
             }
+            RemapPlanTrooperIds(loaded, resolvedIds);
             multi_action::ReplaceAllQueues(loaded.multiActions);
             sync_points::ReplaceAllRules(loaded.syncRules);
             squad_formation::ReplaceAllSquads(loaded.squads);
@@ -629,24 +710,33 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
             SetStatusToast(St("toast_no_trooper_selected"));
         } else {
             StagedPlan loaded;
-            if (plan_staging::LoadAndPreparePlan(g_ui.selectedSlotId, onlyId, loaded)) {
-                bool anyTrooper = false;
+            if (plan_staging::LoadAndPreparePlan(g_ui.selectedSlotId, 0, loaded)) {
+                const StagedTrooperPlan* selectedPlan = nullptr;
                 for (const auto& tp : loaded.troopers) {
-                    if (tp.trooperId != onlyId) continue;
-                    anyTrooper = true;
-                    const RawActionWP* first = tp.nativeActions.empty() ? nullptr : &tp.nativeActions[0];
-                    bridge::SubmitTrooperPath(tp.trooperId, tp.waypoints, first);
+                    if (ResolveStagedTrooperId(tp, troopers) == onlyId) {
+                        selectedPlan = &tp;
+                        break;
+                    }
                 }
-                std::vector<WaypointActionQueue> allQueues = multi_action::GetAllQueues();
-                allQueues.erase(std::remove_if(allQueues.begin(), allQueues.end(),
-                                               [onlyId](const WaypointActionQueue& q) { return q.trooperId == onlyId; }),
-                                allQueues.end());
-                for (const auto& q : loaded.multiActions) {
-                    if (q.trooperId == onlyId) allQueues.push_back(q);
+                if (selectedPlan) {
+                    bridge::SubmitTrooperPlanWithActions(onlyId, selectedPlan->waypoints, selectedPlan->nativeActions);
+                    std::vector<WaypointActionQueue> allQueues = multi_action::GetAllQueues();
+                    allQueues.erase(
+                        std::remove_if(allQueues.begin(), allQueues.end(),
+                                       [onlyId](const WaypointActionQueue& q) { return q.trooperId == onlyId; }),
+                        allQueues.end());
+                    for (const auto& q : loaded.multiActions) {
+                        if (q.trooperId != selectedPlan->trooperId) continue;
+                        WaypointActionQueue restored = q;
+                        restored.trooperId = onlyId;
+                        allQueues.push_back(std::move(restored));
+                    }
+                    multi_action::ReplaceAllQueues(allQueues);
+                    BroadcastQueues();
+                    SetStatusToast(St("toast_trooper_plan_loaded"));
+                } else {
+                    SetStatusToast(St("toast_plan_load_failed"));
                 }
-                multi_action::ReplaceAllQueues(allQueues);
-                BroadcastQueues();
-                SetStatusToast(St(anyTrooper ? "toast_trooper_plan_loaded" : "toast_plan_load_failed"));
             } else {
                 SetStatusToast(St("toast_plan_load_failed"));
             }
@@ -758,9 +848,8 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers) {
         if (UiButton(St("ma_btn_add_action"), "ma_add")) {
             QueuedAction action;
             action.actionType = chosenType;
-            if (sym::ActionWaitForGoCode.Resolved() &&
-                chosenType == static_cast<int32_t>(sym::ActionWaitForGoCode.Get()) && sym::GoCodeA.Resolved()) {
-                action.goCode = static_cast<int32_t>(sym::GoCodeA.Get());
+            if (chosenType == kActionWaitForGoCode) {
+                action.goCode = kGoCodeA;
             }
             const Vec3 anchor = trooper->pathPoints[static_cast<size_t>(g_ui.selectedWpIndex)];
             uint32_t queueItemId =
@@ -828,9 +917,12 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers) {
 
     UiSeparator();
     if (UiButton(St("ma_btn_clear_queue"), "ma_clear")) {
-        multi_action::ClearTrooperQueues(trooper->entityId);
-        BroadcastQueues();
-        SetStatusToast(St("toast_queue_cleared"));
+        if (multi_action::ClearQueue(trooper->entityId, g_ui.selectedWpIndex)) {
+            BroadcastQueues();
+            SetStatusToast(St("toast_queue_cleared"));
+        } else {
+            SetStatusToast(St("toast_action_update_failed"));
+        }
     }
 }
 
@@ -848,16 +940,58 @@ void GenerateFormationForSquad(const SquadGroup& squad, const std::vector<Troope
         SetStatusToast(St("squad_no_leader_path"));
         return;
     }
+    std::unordered_map<uint32_t, std::vector<Vec3>> existingMemberPaths;
+    existingMemberPaths.reserve(squad.memberIds.size());
+    for (uint32_t memberId : squad.memberIds) {
+        if (const TrooperSnapshot* member = FindTrooper(troopers, memberId)) {
+            existingMemberPaths[memberId] = member->pathPoints;
+        }
+    }
     auto paths = squad_formation::GenerateFormationPaths(
         squad, leader->pathPoints,
         [](const Vec2& p) -> bool { return bridge::IsPointClear(p); },
-        [](const Vec2& p, Vec2& outClear) -> bool { return bridge::FindClosestClearPoint(p, outClear); });
+        [](const Vec2& p, Vec2& outClear) -> bool { return bridge::FindClosestClearPoint(p, outClear); },
+        &existingMemberPaths);
     int submitted = 0;
     for (const auto& memberPath : paths) {
         if (memberPath.points.empty()) continue;
         if (bridge::SubmitTrooperPath(memberPath.trooperId, memberPath.points, nullptr)) ++submitted;
     }
     SetStatusToast(St(submitted > 0 ? "toast_formation_generated" : "toast_formation_generate_failed"));
+}
+
+std::vector<SyncParticipant> BuildMergeBarrierParticipants(const SquadGroup& squad,
+                                                           const std::vector<TrooperSnapshot>& troopers,
+                                                           int32_t mergeWpIndex) {
+    std::vector<SyncParticipant> participants;
+    participants.reserve(squad.memberIds.size());
+    Vec3 fallbackAnchor{};
+    if (!squad.memberIds.empty()) {
+        if (const TrooperSnapshot* leader = FindTrooper(troopers, squad.memberIds[0])) {
+            if (mergeWpIndex >= 0 && mergeWpIndex < static_cast<int32_t>(leader->pathPoints.size())) {
+                fallbackAnchor = leader->pathPoints[static_cast<size_t>(mergeWpIndex)];
+            } else {
+                fallbackAnchor = leader->origin;
+            }
+        }
+    }
+    for (uint32_t memberId : squad.memberIds) {
+        SyncParticipant p;
+        p.trooperId = memberId;
+        p.wpIndex = mergeWpIndex;
+        p.isTriggerOnly = false;
+        p.arrived = false;
+        const TrooperSnapshot* member = FindTrooper(troopers, memberId);
+        if (member && mergeWpIndex >= 0 && mergeWpIndex < static_cast<int32_t>(member->pathPoints.size())) {
+            p.anchorPos = member->pathPoints[static_cast<size_t>(mergeWpIndex)];
+        } else if (member) {
+            p.anchorPos = member->origin;
+        } else {
+            p.anchorPos = fallbackAnchor;
+        }
+        participants.push_back(p);
+    }
+    return participants;
 }
 
 void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
@@ -1063,7 +1197,23 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
             SetStatusToast(St("toast_squad_select_first"));
         } else if (leaderWpCount <= 0) {
             SetStatusToast(St("squad_no_leader_path"));
-        } else if (squad_formation::MarkMergePoint(activeId, g_ui.squadLeaderWp, g_ui.autoSyncMerge)) {
+        } else if (g_ui.autoSyncMerge) {
+            const std::vector<SyncParticipant> participants =
+                BuildMergeBarrierParticipants(active, troopers, g_ui.squadLeaderWp);
+            std::string labelFmt = St("sync_merge_barrier_label_fmt");
+            std::string label = Fmt(labelFmt.c_str(), g_ui.squadLeaderWp + 1);
+            const uint32_t mergeSyncId = sync_points::CreateAllReachBarrierRule(label, participants, 0);
+            if (mergeSyncId == 0) {
+                SetStatusToast(St("toast_merge_barrier_failed"));
+            } else if (squad_formation::MarkMergePoint(activeId, g_ui.squadLeaderWp, true, mergeSyncId)) {
+                BroadcastSquads();
+                BroadcastRules();
+                SetStatusToast(St("toast_merge_barrier_created"));
+            } else {
+                sync_points::DeleteRule(mergeSyncId);
+                SetStatusToast(St("toast_merge_failed"));
+            }
+        } else if (squad_formation::MarkMergePoint(activeId, g_ui.squadLeaderWp, false, 0)) {
             BroadcastSquads();
             SetStatusToast(St("toast_merge_marked"));
         } else {
@@ -1162,11 +1312,35 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers) {
                 assign.assignedTrooperId = op;
                 feasible = op != 0;
             }
-            if (feasible && squad_formation::SetSingleOpAssignment(activeId, assign)) {
-                BroadcastSquads();
-                SetStatusToast(St("toast_singleop_assigned"));
-            } else {
+            if (!feasible || assign.assignedTrooperId == 0) {
                 SetStatusToast(St("toast_singleop_failed"));
+            } else {
+                // Anchor the queued interaction to the assigned operator's own waypoint.
+                Vec3 anchorPos = interactionPos;
+                if (const TrooperSnapshot* assigned = FindTrooper(troopers, assign.assignedTrooperId)) {
+                    if (assign.leaderWpIndex >= 0 &&
+                        assign.leaderWpIndex < static_cast<int32_t>(assigned->pathPoints.size())) {
+                        anchorPos = assigned->pathPoints[static_cast<size_t>(assign.leaderWpIndex)];
+                    } else {
+                        anchorPos = assigned->origin;
+                    }
+                }
+                QueuedAction action;
+                action.actionType = assign.actionType;
+                action.targetEntityId = assign.targetEntityId;
+                action.targetPos = interactionPos;
+                const uint32_t queueItemId =
+                    multi_action::AppendAction(assign.assignedTrooperId, assign.leaderWpIndex, anchorPos, action);
+                if (queueItemId == 0 || !squad_formation::SetSingleOpAssignment(activeId, assign)) {
+                    if (queueItemId != 0) {
+                        multi_action::RemoveAction(assign.assignedTrooperId, assign.leaderWpIndex, queueItemId);
+                    }
+                    SetStatusToast(St("toast_singleop_failed"));
+                } else {
+                    BroadcastQueues();
+                    BroadcastSquads();
+                    SetStatusToast(St("toast_singleop_applied"));
+                }
             }
         }
     }
@@ -1198,6 +1372,10 @@ void CreateWaitRule(const std::vector<TrooperSnapshot>& troopers) {
     }
     ClampWp(g_ui.syncWaiterWp, static_cast<int>(waiter->pathPoints.size()));
     ClampWp(g_ui.syncTriggerWp, static_cast<int>(trigger->pathPoints.size()));
+    if (waiter->entityId == trigger->entityId && g_ui.syncWaiterWp <= g_ui.syncTriggerWp) {
+        SetStatusToast(St("toast_sync_self_deadlock"));
+        return;
+    }
     const Vec3 waiterPos = waiter->pathPoints[static_cast<size_t>(g_ui.syncWaiterWp)];
     const Vec3 triggerPos = trigger->pathPoints[static_cast<size_t>(g_ui.syncTriggerWp)];
     float delaySec = std::clamp(g_ui.syncWaitDelaySec, 0.0f, 10.0f);
@@ -1520,7 +1698,6 @@ void DrawSquadOverlays(const Draw2D& d, const std::vector<TrooperSnapshot>& troo
 
 void DrawMultiActionBadges(const Draw2D& d, const std::vector<TrooperSnapshot>& troopers, const ImVec2& display) {
     std::vector<WaypointActionQueue> queues = multi_action::GetAllQueues();
-    int badgeIndex = 0;
     for (const auto& q : queues) {
         if (q.completed || q.items.empty()) continue;
         Vec3 world = q.anchorPos;
@@ -1539,10 +1716,7 @@ void DrawMultiActionBadges(const Draw2D& d, const std::vector<TrooperSnapshot>& 
         d.Circle(sp, 13.0f, kGoldU32, 24, 2.2f);
         d.CircleFilled(sp, 2.2f, Rgba(255, 255, 255, 220), 10);
         std::string countText = Fmt("x%d", static_cast<int>(q.items.size()));
-        std::string winId = "ma_" + std::to_string(q.trooperId) + "_" + std::to_string(q.wpIndex) + "_" +
-                            std::to_string(badgeIndex);
-        DrawFloatingText(winId, countText, sp.x, sp.y, Rgba(255, 235, 170));
-        ++badgeIndex;
+        DrawFloatingText(d, countText, sp.x, sp.y, Rgba(255, 235, 170));
     }
 }
 
@@ -1591,7 +1765,6 @@ void DrawSyncOverlays(const Draw2D& d, const std::vector<TrooperSnapshot>& troop
         }
         if (pts.empty()) continue;
         std::string progressText = Fmt("S%d %d/%d", static_cast<int>(rule.syncId), arrived, required);
-        std::string windowId = "sync_" + std::to_string(rule.syncId);
 
         if (rule.mode == SyncPointMode::WaitForTarget) {
             std::vector<ProjectedParticipant> waiters;
@@ -1630,7 +1803,7 @@ void DrawSyncOverlays(const Draw2D& d, const std::vector<TrooperSnapshot>& troop
                 if (triggers.empty()) d.CircleFilled(w.screen, 5.0f, WithAlpha(base, 235), 12);
             }
             if (haveLabelAnchor) {
-                DrawFloatingText(windowId, progressText, labelAnchor.x, labelAnchor.y - 16.0f, Rgba(255, 255, 255));
+                DrawFloatingText(d, progressText, labelAnchor.x, labelAnchor.y - 16.0f, Rgba(255, 255, 255));
             }
         } else {
             float cx = 0.0f;
@@ -1656,7 +1829,7 @@ void DrawSyncOverlays(const Draw2D& d, const std::vector<TrooperSnapshot>& troop
             }
             d.CircleFilled(centroid, 6.0f, WithAlpha(base, 240), 16);
             d.Circle(centroid, 10.0f, WithAlpha(base, 190), 20, 1.8f);
-            DrawFloatingText(windowId, progressText, cx, cy - 20.0f, Rgba(255, 255, 255));
+            DrawFloatingText(d, progressText, cx, cy - 20.0f, Rgba(255, 255, 255));
         }
     }
 }
@@ -1934,6 +2107,7 @@ void RenderStatusToast(const ImVec2& display) {
 
 void Init() {
     g_ui = UiRuntime{};
+    s_namedSlotBuf[0] = '\0';
     g_ui.formationSpacing = config::Get().defaultFormationSpacing;
     g_ui.selectedSlotId = QuickSlotId(0);
 }

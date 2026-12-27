@@ -1,6 +1,7 @@
 #include "features/sync_points.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -26,6 +27,12 @@ uint32_t g_nextSyncId = 1;
 
 int32_t ClampDelay(int32_t delayMs) {
     return std::max(kMinDelayMs, std::min(kMaxDelayMs, delayMs));
+}
+
+float Dist2D(const Vec3& a, const Vec3& b) {
+    const float dx = a.x - b.x;
+    const float dz = a.z - b.z;
+    return std::sqrt(dx * dx + dz * dz);
 }
 
 SyncPointRule* FindMutableRule(uint32_t syncId) {
@@ -306,6 +313,7 @@ uint32_t CreateWaitForTargetRule(const std::string& label,
                                  uint32_t triggerTrooperId, int32_t triggerWpIndex, const Vec3& triggerPos,
                                  int32_t delayMs) {
     if (g_nextSyncId == 0) return 0;
+    if (waiterTrooperId == triggerTrooperId && waiterWpIndex <= triggerWpIndex) return 0;
 
     SyncPointRule rule;
     rule.syncId = g_nextSyncId++;
@@ -390,15 +398,21 @@ void ReplaceAllRules(const std::vector<SyncPointRule>& rules) {
 }
 
 std::vector<uint32_t> EvaluateTick(int32_t gameTimeMs,
-                                   const std::unordered_map<uint32_t, int32_t>& trooperWpProgress) {
+                                   const std::unordered_map<uint32_t, TrooperProgress>& trooperProgress,
+                                   float arrivalRadiusM) {
     std::vector<uint32_t> releasedSyncIds;
     for (auto& rule : g_rules) {
         if (rule.released) continue;
 
         for (auto& participant : rule.participants) {
             if (participant.arrived) continue;
-            const auto it = trooperWpProgress.find(participant.trooperId);
-            if (it != trooperWpProgress.end() && it->second >= participant.wpIndex) {
+            const auto it = trooperProgress.find(participant.trooperId);
+            if (it == trooperProgress.end()) continue;
+            const TrooperProgress& progress = it->second;
+            const bool passedNode = progress.currentWpIndex > participant.wpIndex;
+            const bool atNode = progress.currentWpIndex == participant.wpIndex &&
+                                Dist2D(progress.origin, participant.anchorPos) <= arrivalRadiusM;
+            if (passedNode || atNode) {
                 participant.arrived = true;
             }
         }
@@ -434,12 +448,14 @@ std::vector<uint32_t> EvaluateTick(int32_t gameTimeMs,
     return releasedSyncIds;
 }
 
-bool ShouldTrooperWaitAt(uint32_t trooperId, int32_t currentWpIndex) {
+bool ShouldTrooperWaitAt(uint32_t trooperId, int32_t currentWpIndex,
+                         const Vec3& trooperOrigin, float arrivalRadiusM) {
     for (const auto& rule : g_rules) {
         if (rule.released) continue;
         for (const auto& participant : rule.participants) {
             if (participant.trooperId == trooperId && !participant.isTriggerOnly &&
-                participant.wpIndex == currentWpIndex) {
+                participant.wpIndex == currentWpIndex &&
+                Dist2D(trooperOrigin, participant.anchorPos) <= arrivalRadiusM) {
                 return true;
             }
         }

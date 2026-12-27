@@ -22,12 +22,17 @@
 - `Ctrl + 左键点击干员`：将干员加入或移出当前编队；`Ctrl + Shift + M`：在领队路线末端切换分支/汇合点。
 - `小键盘 + / - / *` 或顶部 HUD 倍速条：调整倍速 / 切换 1x 与自定义倍速。
 
-## 安装前置
+## 安装前置（内置一键图形安装器）
 
-- 《破门而入2》**v1.16+**（Windows x64）
-- **Door Kickers 2 Modloader (`dk2ml` v2.1.0+, API v3)**：https://github.com/gabrweu/doorkickers-modloader
-- 启用后请通过游戏目录下的官方沙盒程序 `DoorKickers2_sandbox.exe` 启动游戏。
-- 联机模式下建议所有玩家均启用本 Mod 以获得完整同步体验。
+本 Mod 包含原生 DLL 代码，需要官方沙盒加载器 **Door Kickers 2 Modloader (`dk2ml` v2.1.0+, API v3)**。为免去手动查找目录与解压复制，本 Mod 目录内已自带**纯在线、纯明文可审查的图形化一键前置安装器**：
+
+1. 在 Steam 创意工坊订阅本 Mod（订阅目录位于 `<Steam库>\steamapps\workshop\content\1239080\3864232066\`）。
+2. 双击 Mod 目录中的 **`一键安装前置_OneClickSetup.bat`**，在弹出的双语窗口中点击 **「一键安装 dk2ml 前置并启动」** 按钮即可全自动完成：
+   - 自动扫描 Steam 注册表与库文件定位《破门而入2》安装目录（也支持手动浏览）；
+   - 直接从 GitHub 官方发布页（`https://github.com/gabrweu/doorkickers-modloader/releases/latest`）在线下载并安装最新版 `dk2ml`；
+   - 自动在桌面创建「破门而入2 (Mod沙盒)」快捷方式并启动 `DoorKickers2_sandbox.exe`；
+   - 同窗口提供 **「一键卸载前置（恢复原版）」** 按钮，随时一键恢复纯净原版。
+3. 进游戏后在「模组（Mods）」菜单中启用本 Mod（联机模式下建议所有玩家均启用以获得完整同步体验）。
 
 ## 编译与测试
 
@@ -61,12 +66,17 @@ A native C++17 tactical planning and quality-of-life mod for **Door Kickers 2: T
 5. **Game Speed Multiplier** — Adjust simulation speed from `0.25x` to `4.0x` with hotkeys and HUD controls, synchronized in co-op.
 6. **Path Hover State Tooltip** — Hover over any path segment to inspect predicted concealment/stealth, stance, sprint, silent mode, speed sync, ROE, queued actions, sync status, and estimated ETA.
 
-### Requirements
+### Requirements & One-Click Prerequisite Setup
 
-- Door Kickers 2: Task Force North **v1.16+** (Windows x64)
-- **Door Kickers 2 Modloader (`dk2ml` v2.1.0+, API v3)**: https://github.com/gabrweu/doorkickers-modloader
-- Launch via `DoorKickers2_sandbox.exe` for sandboxed native mod execution.
-- In Co-op multiplayer, all players should enable this mod for complete synchronization of extended features.
+This mod ships native DLL code and requires **Door Kickers 2 Modloader (`dk2ml` v2.1.0+, API v3)** on Door Kickers 2 **v1.16+** (Windows x64). A plain-text bilingual graphical **One-Click Setup Tool** is bundled right inside the mod folder:
+
+1. Subscribe on Steam Workshop (downloaded to `<SteamLibrary>\steamapps\workshop\content\1239080\3864232066\`).
+2. Double-click **`一键安装前置_OneClickSetup.bat`** and click **"One-Click Install & Launch"**:
+   - Auto-detects your Steam `DoorKickers2` folder via registry & `libraryfolders.vdf` (with manual browse fallback);
+   - Fetches and installs the latest official `dk2ml` loader ZIP directly from GitHub (`https://github.com/gabrweu/doorkickers-modloader/releases/latest`);
+   - Creates a desktop shortcut for `DoorKickers2_sandbox.exe` and launches sandbox mode immediately;
+   - Includes a **"Uninstall & Restore Vanilla"** button in the same window.
+3. Enable this mod in the in-game Mods menu (in Co-op multiplayer, all players should enable it for complete synchronization).
 
 ### Building & Testing
 

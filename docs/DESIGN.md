@@ -38,7 +38,9 @@ door-kickers-mod/
 │   ├── DESIGN.md              # 架构与设计文档（中英双语）
 │   └── TEST_CASES.md          # 完整测试用例与验收矩阵（中英双语）
 ├── dk2ml/                     # dk2ml API v3 头文件
-├── mod/                       # Steam 创意工坊资源（mod.xml, mod_image.jpg）
+├── mod/                       # Steam 创意工坊资源（mod.xml, mod_image.jpg, 一键安装前置器）
+│   ├── 一键安装前置_OneClickSetup.bat  # 图形化一键前置安装启动入口
+│   └── setup/one_click_setup.ps1      # 在线拉取官方 dk2ml、自动定位目录、建快捷方式与卸载工具
 ├── src/
 │   ├── plugin_main.cpp        # 插件入口、SafeHook、热键与事件路由
 │   ├── core/                  # types, symbols, i18n, config, game_bridge
@@ -48,6 +50,13 @@ door-kickers-mod/
 ├── tests/                     # 7 套独立 C++17 单元测试（130 用例 / 8,657 断言）
 └── tools/                     # build.ps1, test.ps1, install.ps1, package.ps1
 ```
+
+### 一键前置安装器设计（方案 B：纯在线拉取官方 `dk2ml`）
+- **背景与限制**：《破门而入2》本体创意工坊仅支持声明式 XML 数据，无内置脚本引擎，因此 6 项深度交互优化必须依赖官方沙盒加载器 `dk2ml`；为免去玩家手动查目录、下载、解压复制与找沙盒启动程序的操作，在 Mod 根目录内置纯明文、免杀软误报的中英双语 WinForms 图形一键安装器。
+- **核心流程**：
+  1. 读取 Steam 注册表与 `libraryfolders.vdf` 自动跨盘符定位 `DoorKickers2` 安装目录（支持手动浏览兜底）。
+  2. 通过免限流的 `https://github.com/gabrweu/doorkickers-modloader/releases/latest` 302 跳转 + `expanded_assets/<tag>` 获取最新版 `dk2ml-loader-*.zip` 下载地址（避开 `api.github.com` 匿名限流），在线下载并校验提取 `dk2ml.dll`、`dbghelp.dll` 及 `*.dk2sym` 写入游戏根目录。
+  3. 自动创建桌面「破门而入2 (Mod沙盒)」快捷方式并可选立即启动 `DoorKickers2_sandbox.exe`；同窗口提供「一键卸载恢复原版」按钮。
 
 ---
 
@@ -72,7 +81,8 @@ door-kickers-mod/
   - Inline exclusive mode/language selectors use highlighted `Button` widgets instead of `SameLine` + full-width `Selectable` to prevent click-rect overlap.
 - **Layer 2 — Mod Extension Bus (`NetBus`)**: Extended metadata is serialized into compact versioned, CRC32-checked frames (`\x01TPS\x02`) with automatic chunking and out-of-order reassembly. Clients send frames via `GameClient::Net_AddNetworkCommand` (`CCMD_CHAT_MSG`, `reliable=true`) + `BitPacker::WriteBytes` (bypassing the 63-byte cap in `Net_SendChatMessage`). Safe hooks on `GameServer::Net_OnClientCommand` and `GameClient::Net_ProcessCommand` inspect `BitPacker` non-destructively via PDB-resolved fields, relay selectively to known modded peers via `GameServer::Net_AddNetworkCommand` (`SCMD_CHAT_MSG`, preserving the 8-bit sender prefix), and return `DK2ML_SKIP_ORIGINAL` to keep player chat clean.
 
-### Compliance with `dk2ml` Safety Rules
+### Compliance with `dk2ml` Safety Rules & One-Click Prerequisite Setup
 - Exclusively uses `dk2ml::Hook` (`CreateSafeHook`) — no raw detours or byte patches.
 - All symbols, field offsets, type sizes, and enums are resolved dynamically at init; all x64 MSVC ABI conventions (`const ImVec2*`, `const RawActionWP*`, exact decorated overload names) are strictly followed.
 - All persisted files live under `api->GetConfigDir()`. Interactive ImGui panels and HUD bar capture input only when ImGui requires it (R28).
+- **One-Click Prerequisite Installer (`mod/一键安装前置_OneClickSetup.bat` + `mod/setup/one_click_setup.ps1`)**: Because vanilla Door Kickers 2 has no built-in script engine, the mod ships a plain-text bilingual Windows Forms GUI installer that auto-detects the Steam `DoorKickers2` folder via registry + `libraryfolders.vdf`, fetches the latest official `dk2ml` loader ZIP directly from GitHub (`releases/latest` redirect + `expanded_assets`, avoiding `api.github.com` rate limits), installs `dk2ml.dll` / `dbghelp.dll` / `*.dk2sym`, creates a Sandbox desktop shortcut, launches `DoorKickers2_sandbox.exe`, and provides one-click uninstallation.

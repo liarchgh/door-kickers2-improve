@@ -240,7 +240,7 @@ TPS_TEST(EncodeFrameProducesVersionedCompactWireFormat) {
 }
 
 TPS_TEST(RoundTripsEveryMessageTypeAndSenderIndex) {
-    for (uint8_t type = 1; type <= 7; ++type) {
+    for (uint8_t type = 1; type <= 8; ++type) {
         for (int32_t sender = 0; sender < 4; ++sender) {
             const std::string payload = "type=" + std::to_string(static_cast<unsigned>(type)) +
                                         ";sender=" + std::to_string(static_cast<int>(sender));
@@ -295,11 +295,14 @@ TPS_TEST(RoundTripsSpecialCharactersAndUtf8ByteExact) {
 
 TPS_TEST(EncodeFrameRejectsInvalidEnvelopeFields) {
     TPS_CHECK(!EncodeFrame(MakeEnv(1, MsgType::Hello, 0, "ok")).empty());
+    const std::string chunkFrame = EncodeFrame(MakeEnv(1, MsgType::Chunk, 0, "x"));
+    TPS_CHECK(!chunkFrame.empty());
+    Envelope decodedChunk = DecodeOk(chunkFrame);
+    CheckEnvelope(decodedChunk, 1, MsgType::Chunk, 0, "x");
     TPS_CHECK(EncodeFrame(MakeEnv(0, MsgType::Hello, 0, "x")).empty());
     TPS_CHECK(EncodeFrame(MakeEnv(2, MsgType::Hello, 0, "x")).empty());
     TPS_CHECK(EncodeFrame(MakeEnv(255, MsgType::Hello, 0, "x")).empty());
     TPS_CHECK(EncodeFrame(MakeEnv(1, static_cast<MsgType>(0), 0, "x")).empty());
-    TPS_CHECK(EncodeFrame(MakeEnv(1, static_cast<MsgType>(8), 0, "x")).empty());
     TPS_CHECK(EncodeFrame(MakeEnv(1, static_cast<MsgType>(9), 0, "x")).empty());
     TPS_CHECK(EncodeFrame(MakeEnv(1, static_cast<MsgType>(255), 0, "x")).empty());
     TPS_CHECK(EncodeFrame(MakeEnv(1, MsgType::Hello, -1, "x")).empty());
@@ -372,7 +375,6 @@ TPS_TEST(DecodeFrameRejectsCorruptionAndMalformedFields) {
     expectRejected(BuildRawFrame("01", "2", "1", "payload-data"));
     expectRejected(BuildRawFrame("", "2", "1", "payload-data"));
     expectRejected(BuildRawFrame("1", "0", "1", "x"));
-    expectRejected(BuildRawFrame("1", "8", "1", "x"));
     expectRejected(BuildRawFrame("1", "9", "1", "x"));
     expectRejected(BuildRawFrame("1", "10", "1", "x"));
     expectRejected(BuildRawFrame("1", "x", "1", "x"));
@@ -390,6 +392,10 @@ TPS_TEST(DecodeFrameRejectsCorruptionAndMalformedFields) {
     const std::string rawEscaped = BuildRawFrame("1", "6", "2", "a\\r\\nb\\0c\\\\d\\pe");
     TPS_CHECK(DecodeFrame(rawEscaped.c_str(), rawDecoded));
     CheckEnvelope(rawDecoded, 1, MsgType::SquadSync, 2, std::string("a\r\nb\0c\\d|e", 10));
+    Envelope rawChunkDecoded;
+    const std::string rawChunk = BuildRawFrame("1", "8", "3", "1:2:0/2:slice");
+    TPS_CHECK(DecodeFrame(rawChunk.c_str(), rawChunkDecoded));
+    CheckEnvelope(rawChunkDecoded, 1, MsgType::Chunk, 3, "1:2:0/2:slice");
 }
 
 TPS_TEST(OversizedFramesAreRejected) {
@@ -521,8 +527,9 @@ TPS_TEST(CoopClientBroadcastUsesTransportWithoutLocalDispatch) {
         TPS_CHECK(HandleIncomingClientChat(sentFrame.c_str()));
         TPS_CHECK(g_received.size() == 1);
         if (g_received.size() == 1) CheckCaptured(g_received[0], 3, 1, payload);
-        TPS_CHECK(HasModdedPeer(1));
-        TPS_CHECK(CountModdedPeers() == 1);
+        TPS_CHECK(!HasModdedPeer(1));
+        TPS_CHECK(CountModdedPeers() == 0);
+        TPS_CHECK(GetModdedPeerMask() == 0u);
     }
 }
 
@@ -538,8 +545,9 @@ TPS_TEST(CoopHostBroadcastSendsAndLoopbackFiresOnce) {
         TPS_CHECK(HandleIncomingServerChat(g_sent[0].c_str(), 0));
         TPS_CHECK(g_received.size() == 1);
         if (g_received.size() == 1) CheckCaptured(g_received[0], 4, 0, "rules=1,2");
-        TPS_CHECK(CountModdedPeers() == 1);
-        TPS_CHECK(HasModdedPeer(0));
+        TPS_CHECK(CountModdedPeers() == 0);
+        TPS_CHECK(!HasModdedPeer(0));
+        TPS_CHECK(GetModdedPeerMask() == 0u);
     }
 
     ClearObservations();
@@ -552,11 +560,13 @@ TPS_TEST(CoopHostBroadcastSendsAndLoopbackFiresOnce) {
         TPS_CHECK(HandleIncomingServerChat(g_sent[0].c_str(), 0));
         TPS_CHECK(g_received.size() == 1);
         if (g_received.size() == 1) CheckCaptured(g_received[0], 1, 0, "v1");
-        TPS_CHECK(CountModdedPeers() == 1);
+        TPS_CHECK(g_sent.size() == 1);
+        TPS_CHECK(CountModdedPeers() == 0);
+        TPS_CHECK(GetModdedPeerMask() == 0u);
     }
 }
 
-TPS_TEST(CoopBroadcastNeverEmitsInvalidOrWithoutTransport) {
+TPS_TEST(CoopBroadcastRejectsInvalidTypesAndMissingTransport) {
     SetLocalClientIndex(1);
     SetCoopMode(true, false);
     Broadcast(MsgType::SpeedSync, "2.0");
@@ -565,10 +575,8 @@ TPS_TEST(CoopBroadcastNeverEmitsInvalidOrWithoutTransport) {
 
     InstallCaptureTransport();
     Broadcast(static_cast<MsgType>(0), "x");
-    Broadcast(static_cast<MsgType>(8), "x");
+    Broadcast(static_cast<MsgType>(9), "x");
     Broadcast(static_cast<MsgType>(255), "x");
-    Broadcast(MsgType::SpeedSync, std::string(941, 'a'));
-    Broadcast(MsgType::SpeedSync, std::string(500, '\n'));
     TPS_CHECK(g_sent.empty());
     TPS_CHECK(g_received.empty());
 
@@ -589,6 +597,7 @@ TPS_TEST(HandleIncomingServerChatConsumesAndTracksPeers) {
     if (g_received.size() == 1) CheckCaptured(g_received[0], 1, 2, "v1");
     TPS_CHECK(HasModdedPeer(2));
     TPS_CHECK(CountModdedPeers() == 1);
+    TPS_CHECK(GetModdedPeerMask() == (1u << 2));
 
     const std::string release = EncodeFrame(MakeEnv(1, MsgType::SyncRuleRelease, 3, "42"));
     TPS_CHECK(HandleIncomingServerChat(release.c_str(), 3));
@@ -596,6 +605,7 @@ TPS_TEST(HandleIncomingServerChatConsumesAndTracksPeers) {
     if (g_received.size() == 2) CheckCaptured(g_received[1], 5, 3, "42");
     TPS_CHECK(HasModdedPeer(3));
     TPS_CHECK(CountModdedPeers() == 2);
+    TPS_CHECK(GetModdedPeerMask() == ((1u << 2) | (1u << 3)));
 
     TPS_CHECK(!HandleIncomingServerChat("normal chat", 1));
     TPS_CHECK(!HandleIncomingServerChat(nullptr, 1));
@@ -607,18 +617,21 @@ TPS_TEST(HandleIncomingServerChatConsumesAndTracksPeers) {
     TPS_CHECK(g_received.size() == 2);
     TPS_CHECK(!HasModdedPeer(1));
     TPS_CHECK(CountModdedPeers() == 2);
+    TPS_CHECK(GetModdedPeerMask() == ((1u << 2) | (1u << 3)));
 
     const std::string badCrc = WithCorruptedCrc(EncodeFrame(MakeEnv(1, MsgType::SpeedSync, 1, "2.0")));
     TPS_CHECK(HandleIncomingServerChat(badCrc.c_str(), 1));
     TPS_CHECK(g_received.size() == 2);
     TPS_CHECK(!HasModdedPeer(1));
     TPS_CHECK(CountModdedPeers() == 2);
+    TPS_CHECK(GetModdedPeerMask() == ((1u << 2) | (1u << 3)));
 
     // The server hook may only have a placeholder sender index; trust the envelope then.
     const std::string fromEnvelope = EncodeFrame(MakeEnv(1, MsgType::SquadSync, 1, "squad"));
     TPS_CHECK(HandleIncomingServerChat(fromEnvelope.c_str(), 0));
     TPS_CHECK(HasModdedPeer(1));
     TPS_CHECK(CountModdedPeers() == 3);
+    TPS_CHECK(GetModdedPeerMask() == ((1u << 1) | (1u << 2) | (1u << 3)));
     TPS_CHECK(g_received.size() == 3);
     if (g_received.size() == 3) CheckCaptured(g_received[2], 6, 1, "squad");
 }
@@ -644,6 +657,7 @@ TPS_TEST(HandleIncomingClientChatConsumesAndTracksPeers) {
     }
     TPS_CHECK(HasModdedPeer(1));
     TPS_CHECK(CountModdedPeers() == 1);
+    TPS_CHECK(GetModdedPeerMask() == (1u << 1));
 
     const std::string speed = EncodeFrame(MakeEnv(1, MsgType::SpeedSync, 2, "2.5"));
     TPS_CHECK(HandleIncomingClientChat(speed.c_str()));
@@ -651,19 +665,46 @@ TPS_TEST(HandleIncomingClientChatConsumesAndTracksPeers) {
     if (g_received.size() == 3) CheckCaptured(g_received[2], 2, 2, "2.5");
     TPS_CHECK(HasModdedPeer(2));
     TPS_CHECK(CountModdedPeers() == 2);
+    TPS_CHECK(GetModdedPeerMask() == ((1u << 1) | (1u << 2)));
 
     const std::string badCrc = WithCorruptedCrc(EncodeFrame(MakeEnv(1, MsgType::SquadSync, 3, "squad")));
     TPS_CHECK(HandleIncomingClientChat(badCrc.c_str()));
     TPS_CHECK(g_received.size() == 3);
     TPS_CHECK(!HasModdedPeer(3));
     TPS_CHECK(CountModdedPeers() == 2);
+    TPS_CHECK(GetModdedPeerMask() == ((1u << 1) | (1u << 2)));
 
     TPS_CHECK(!HasModdedPeer(-1));
     TPS_CHECK(!HasModdedPeer(4));
     TPS_CHECK(!HasModdedPeer(0));
 }
 
-TPS_TEST(HelloHandshakeAndPeerCounting) {
+struct ChunkPayloadParts {
+    unsigned msgId = 0;
+    unsigned origType = 0;
+    unsigned index = 0;
+    unsigned total = 0;
+    std::string slice;
+};
+
+bool ParseChunkPayloadForTest(const std::string& payload, ChunkPayloadParts& out) {
+    unsigned msgId = 0;
+    unsigned origType = 0;
+    unsigned index = 0;
+    unsigned total = 0;
+    int consumed = 0;
+    const int parsed = std::sscanf(payload.c_str(), "%u:%u:%u/%u:%n", &msgId, &origType, &index,
+                                   &total, &consumed);
+    if (parsed != 4 || consumed <= 0) return false;
+    out.msgId = msgId;
+    out.origType = origType;
+    out.index = index;
+    out.total = total;
+    out.slice = payload.substr(static_cast<size_t>(consumed));
+    return true;
+}
+
+TPS_TEST(HelloHandshakeAndRemotePeerMask) {
     SetCoopMode(true, true);
     InstallCaptureTransport();
     SendHelloHandshake();
@@ -671,20 +712,35 @@ TPS_TEST(HelloHandshakeAndPeerCounting) {
     TPS_CHECK(g_received.empty());
     TPS_CHECK(CountModdedPeers() == 0);
     TPS_CHECK(!HasModdedPeer(0));
+    TPS_CHECK(GetModdedPeerMask() == 0u);
     if (g_sent.size() == 1) {
         Envelope hello = DecodeOk(g_sent[0]);
         CheckEnvelope(hello, 1, MsgType::Hello, 0, "v1");
         TPS_CHECK(HandleIncomingServerChat(g_sent[0].c_str(), 0));
     }
-    TPS_CHECK(HasModdedPeer(0));
-    TPS_CHECK(CountModdedPeers() == 1);
+    TPS_CHECK(g_received.size() == 1);
+    if (g_received.size() == 1) CheckCaptured(g_received[0], 1, 0, "v1");
+    TPS_CHECK(g_sent.size() == 1);
+    TPS_CHECK(CountModdedPeers() == 0);
+    TPS_CHECK(!HasModdedPeer(0));
+    TPS_CHECK(GetModdedPeerMask() == 0u);
 
     for (int32_t peer = 1; peer < 4; ++peer) {
         const std::string frame = EncodeFrame(MakeEnv(1, MsgType::Hello, peer, "v1"));
+        const size_t sentBefore = g_sent.size();
         TPS_CHECK(HandleIncomingServerChat(frame.c_str(), peer));
+        TPS_CHECK(g_sent.size() == sentBefore + 1);
+        if (g_sent.size() == sentBefore + 1) {
+            Envelope ack = DecodeOk(g_sent.back());
+            CheckEnvelope(ack, 1, MsgType::Hello, 0, "v1_ack");
+        }
     }
-    TPS_CHECK(CountModdedPeers() == 4);
-    for (int32_t peer = 0; peer < 4; ++peer) {
+    TPS_CHECK(g_received.size() == 4);
+    TPS_CHECK(g_sent.size() == 4);
+    TPS_CHECK(CountModdedPeers() == 3);
+    TPS_CHECK(GetModdedPeerMask() == 0xEu);
+    TPS_CHECK(!HasModdedPeer(0));
+    for (int32_t peer = 1; peer < 4; ++peer) {
         TPS_CHECK(HasModdedPeer(peer));
     }
     TPS_CHECK(!HasModdedPeer(4));
@@ -692,14 +748,335 @@ TPS_TEST(HelloHandshakeAndPeerCounting) {
 
     const std::string duplicate = EncodeFrame(MakeEnv(1, MsgType::Hello, 2, "v1"));
     TPS_CHECK(HandleIncomingClientChat(duplicate.c_str()));
-    TPS_CHECK(CountModdedPeers() == 4);
     TPS_CHECK(g_received.size() == 5);
+    TPS_CHECK(g_sent.size() == 4);
+    TPS_CHECK(CountModdedPeers() == 3);
+    TPS_CHECK(GetModdedPeerMask() == 0xEu);
+
+    const std::string incomingAck = EncodeFrame(MakeEnv(1, MsgType::Hello, 1, "v1_ack"));
+    TPS_CHECK(HandleIncomingClientChat(incomingAck.c_str()));
+    TPS_CHECK(g_received.size() == 6);
+    if (g_received.size() == 6) CheckCaptured(g_received[5], 1, 1, "v1_ack");
+    TPS_CHECK(g_sent.size() == 4);
 
     Reset();
     TPS_CHECK(CountModdedPeers() == 0);
+    TPS_CHECK(GetModdedPeerMask() == 0u);
     for (int32_t peer = 0; peer < 4; ++peer) {
         TPS_CHECK(!HasModdedPeer(peer));
     }
+}
+
+TPS_TEST(GetModdedPeerMaskExcludesLocalClientIndex) {
+    for (int32_t local = 0; local < 4; ++local) {
+        ResetForTest();
+        SetLocalClientIndex(local);
+        TPS_CHECK(GetLocalClientIndex() == local);
+        SetCoopMode(true, local == 0);
+        for (int32_t sender = 0; sender < 4; ++sender) {
+            const std::string frame = EncodeFrame(MakeEnv(1, MsgType::Hello, sender, "v1"));
+            TPS_CHECK(HandleIncomingClientChat(frame.c_str()));
+        }
+        TPS_CHECK(CountModdedPeers() == 3);
+        TPS_CHECK(GetModdedPeerMask() == (0xFu & ~(1u << local)));
+        for (int32_t peer = 0; peer < 4; ++peer) {
+            TPS_CHECK(HasModdedPeer(peer) == (peer != local));
+        }
+        TPS_CHECK(!HasModdedPeer(-1));
+        TPS_CHECK(!HasModdedPeer(4));
+    }
+}
+
+TPS_TEST(HelloAckRepliesOnceAndNeverLoops) {
+    SetLocalClientIndex(2);
+    SetCoopMode(true, false);
+    InstallCaptureTransport();
+
+    const std::string hello = EncodeFrame(MakeEnv(1, MsgType::Hello, 1, "v1"));
+    TPS_CHECK(HandleIncomingClientChat(hello.c_str()));
+    TPS_CHECK(g_received.size() == 1);
+    if (g_received.size() == 1) CheckCaptured(g_received[0], 1, 1, "v1");
+    TPS_CHECK(g_sent.size() == 1);
+    if (g_sent.size() == 1) {
+        Envelope ack = DecodeOk(g_sent[0]);
+        CheckEnvelope(ack, 1, MsgType::Hello, 2, "v1_ack");
+    }
+    TPS_CHECK(CountModdedPeers() == 1);
+    TPS_CHECK(GetModdedPeerMask() == (1u << 1));
+
+    TPS_CHECK(HandleIncomingClientChat(hello.c_str()));
+    TPS_CHECK(g_received.size() == 2);
+    TPS_CHECK(g_sent.size() == 1);
+
+    const std::string peerAck = EncodeFrame(MakeEnv(1, MsgType::Hello, 1, "v1_ack"));
+    TPS_CHECK(HandleIncomingClientChat(peerAck.c_str()));
+    TPS_CHECK(g_received.size() == 3);
+    if (g_received.size() == 3) CheckCaptured(g_received[2], 1, 1, "v1_ack");
+    TPS_CHECK(g_sent.size() == 1);
+
+    if (!g_sent.empty()) {
+        TPS_CHECK(HandleIncomingClientChat(g_sent[0].c_str()));
+        TPS_CHECK(g_received.size() == 4);
+        if (g_received.size() == 4) CheckCaptured(g_received[3], 1, 2, "v1_ack");
+        TPS_CHECK(g_sent.size() == 1);
+    }
+
+    const std::string otherPeer = EncodeFrame(MakeEnv(1, MsgType::Hello, 3, "v1"));
+    TPS_CHECK(HandleIncomingClientChat(otherPeer.c_str()));
+    TPS_CHECK(g_received.size() == 5);
+    TPS_CHECK(g_sent.size() == 2);
+    if (g_sent.size() == 2) {
+        Envelope ack = DecodeOk(g_sent[1]);
+        CheckEnvelope(ack, 1, MsgType::Hello, 2, "v1_ack");
+    }
+    TPS_CHECK(CountModdedPeers() == 2);
+    TPS_CHECK(GetModdedPeerMask() == ((1u << 1) | (1u << 3)));
+
+    const std::string selfHello = EncodeFrame(MakeEnv(1, MsgType::Hello, 2, "v1"));
+    TPS_CHECK(HandleIncomingClientChat(selfHello.c_str()));
+    TPS_CHECK(g_received.size() == 6);
+    TPS_CHECK(g_sent.size() == 2);
+    TPS_CHECK(CountModdedPeers() == 2);
+    TPS_CHECK(GetModdedPeerMask() == ((1u << 1) | (1u << 3)));
+}
+
+TPS_TEST(EncodeChunkedFramesSingleAndMultiFrameWireFormat) {
+    const Envelope small = MakeEnv(1, MsgType::SpeedSync, 2, "fits");
+    const auto single = EncodeChunkedFrames(small);
+    TPS_CHECK(single.size() == 1);
+    if (single.size() == 1) TPS_CHECK(single[0] == EncodeFrame(small));
+    TPS_CHECK(EncodeChunkedFrames(MakeEnv(0, MsgType::SpeedSync, 1, "x")).empty());
+    TPS_CHECK(EncodeChunkedFrames(MakeEnv(1, static_cast<MsgType>(0), 1, "x")).empty());
+    TPS_CHECK(EncodeChunkedFrames(MakeEnv(1, static_cast<MsgType>(9), 1, "x")).empty());
+    TPS_CHECK(EncodeChunkedFrames(MakeEnv(1, MsgType::SpeedSync, 4, "x")).empty());
+    TPS_CHECK(EncodeChunkedFrames(small, 0).empty());
+
+    std::string payload;
+    payload.reserve(2000);
+    for (size_t i = 0; i < 2000; ++i) payload.push_back(static_cast<char>('a' + (i % 26)));
+    const Envelope env = MakeEnv(1, MsgType::MultiActionSync, 3, payload);
+    const auto frames = EncodeChunkedFrames(env);
+    TPS_CHECK(frames.size() > 1);
+    TPS_CHECK(frames.size() <= 32);
+    std::string joined;
+    unsigned msgId = 0;
+    for (size_t i = 0; i < frames.size(); ++i) {
+        TPS_CHECK(frames[i].size() <= 768);
+        Envelope outer = DecodeOk(frames[i]);
+        TPS_CHECK(outer.version == 1);
+        TPS_CHECK(outer.type == MsgType::Chunk);
+        TPS_CHECK(outer.senderClientIndex == 3);
+        ChunkPayloadParts parts;
+        const bool parsed = ParseChunkPayloadForTest(outer.payload, parts);
+        TPS_CHECK(parsed);
+        if (!parsed) continue;
+        TPS_CHECK(parts.origType == 3u);
+        TPS_CHECK(parts.total == static_cast<unsigned>(frames.size()));
+        TPS_CHECK(parts.index == static_cast<unsigned>(i));
+        if (i == 0) {
+            msgId = parts.msgId;
+            TPS_CHECK(msgId != 0u);
+        } else {
+            TPS_CHECK(parts.msgId == msgId);
+        }
+        joined += parts.slice;
+    }
+    TPS_CHECK(joined == payload);
+
+    const auto next = EncodeChunkedFrames(MakeEnv(1, MsgType::SyncRuleSync, 1, payload));
+    TPS_CHECK(!next.empty());
+    if (!next.empty()) {
+        Envelope outer = DecodeOk(next[0]);
+        ChunkPayloadParts parts;
+        const bool parsed = ParseChunkPayloadForTest(outer.payload, parts);
+        TPS_CHECK(parsed);
+        if (parsed) TPS_CHECK(parts.msgId != msgId);
+    }
+}
+
+TPS_TEST(ChunkedFramesRespectBudgetForEscapedPayload) {
+    const std::string pattern("\n\\|\0\r:/a", 8);
+    std::string payload;
+    payload.reserve(600);
+    for (size_t i = 0; i < 600; ++i) payload.push_back(pattern[i % pattern.size()]);
+    const Envelope env = MakeEnv(1, MsgType::SyncRuleSync, 2, payload);
+    TPS_CHECK(EncodeFrame(env).empty());
+
+    const auto frames = EncodeChunkedFrames(env, 128);
+    TPS_CHECK(frames.size() > 1);
+    TPS_CHECK(frames.size() <= 32);
+    std::string joined;
+    for (size_t i = 0; i < frames.size(); ++i) {
+        TPS_CHECK(frames[i].size() <= 128);
+        const Envelope outer = DecodeOk(frames[i]);
+        if (outer.type != MsgType::Chunk) continue;
+        TPS_CHECK(outer.senderClientIndex == 2);
+        ChunkPayloadParts parts;
+        const bool parsed = ParseChunkPayloadForTest(outer.payload, parts);
+        TPS_CHECK(parsed);
+        if (!parsed) continue;
+        TPS_CHECK(parts.origType == static_cast<unsigned>(MsgType::SyncRuleSync));
+        TPS_CHECK(parts.total == static_cast<unsigned>(frames.size()));
+        TPS_CHECK(parts.index == static_cast<unsigned>(i));
+        joined += parts.slice;
+    }
+    TPS_CHECK(joined == payload);
+}
+
+TPS_TEST(ChunkEncoderRejectsUnencodablePayloads) {
+    const Envelope plain = MakeEnv(1, MsgType::SpeedSync, 1, std::string(100, 'a'));
+    TPS_CHECK(!EncodeFrame(plain).empty());
+    TPS_CHECK(EncodeChunkedFrames(plain, 8).empty());
+
+    const Envelope tooManyAtSmallBudget = MakeEnv(1, MsgType::SpeedSync, 1, std::string(5000, 'a'));
+    TPS_CHECK(EncodeChunkedFrames(tooManyAtSmallBudget, 64).empty());
+
+    const Envelope tooManyAtDefaultBudget = MakeEnv(1, MsgType::SpeedSync, 1, std::string(30000, 'a'));
+    TPS_CHECK(EncodeChunkedFrames(tooManyAtDefaultBudget).empty());
+}
+
+TPS_TEST(CoopBroadcastChunksLargePayloadAndReassemblesOutOfOrder) {
+    SetLocalClientIndex(2);
+    SetCoopMode(true, false);
+    InstallCaptureTransport();
+    const std::string payload(1800, 'x');
+    Broadcast(MsgType::SquadSync, payload);
+    TPS_CHECK(g_received.empty());
+    TPS_CHECK(g_sent.size() > 1);
+    TPS_CHECK(g_sent.size() <= 32);
+    const std::vector<std::string> frames = g_sent;
+    for (const std::string& frame : frames) {
+        TPS_CHECK(frame.size() <= 768);
+        const Envelope outer = DecodeOk(frame);
+        TPS_CHECK(outer.version == 1);
+        TPS_CHECK(outer.type == MsgType::Chunk);
+        TPS_CHECK(outer.senderClientIndex == 2);
+    }
+
+    SetLocalClientIndex(3);
+    for (size_t i = frames.size(); i-- > 1;) {
+        TPS_CHECK(HandleIncomingClientChat(frames[i].c_str()));
+        TPS_CHECK(g_received.empty());
+    }
+    TPS_CHECK(HandleIncomingClientChat(frames[0].c_str()));
+    TPS_CHECK(g_received.size() == 1);
+    if (g_received.size() == 1) CheckCaptured(g_received[0], 6, 2, payload);
+    TPS_CHECK(g_sent.size() == frames.size());
+    TPS_CHECK(CountModdedPeers() == 1);
+    TPS_CHECK(GetModdedPeerMask() == (1u << 2));
+}
+
+TPS_TEST(ServerChatHookReassemblesChunksForObservedSender) {
+    SetLocalClientIndex(0);
+    SetCoopMode(true, true);
+    const std::string payload(1000, 'r');
+    const auto frames = EncodeChunkedFrames(MakeEnv(1, MsgType::SyncRuleSync, 2, payload));
+    TPS_CHECK(frames.size() > 1);
+    for (size_t i = 0; i + 1 < frames.size(); ++i) {
+        TPS_CHECK(HandleIncomingServerChat(frames[i].c_str(), 2));
+        TPS_CHECK(g_received.empty());
+    }
+    if (!frames.empty()) {
+        TPS_CHECK(HandleIncomingServerChat(frames.back().c_str(), 2));
+    }
+    TPS_CHECK(g_received.size() == 1);
+    if (g_received.size() == 1) CheckCaptured(g_received[0], 4, 2, payload);
+    TPS_CHECK(g_sent.empty());
+    TPS_CHECK(CountModdedPeers() == 1);
+    TPS_CHECK(GetModdedPeerMask() == (1u << 2));
+}
+
+TPS_TEST(ChunkReassemblyIsKeyedBySenderAndMsgId) {
+    SetLocalClientIndex(3);
+    auto chunkFrame = [](int32_t sender, const std::string& payload) {
+        return EncodeFrame(MakeEnv(1, MsgType::Chunk, sender, payload));
+    };
+    const std::string a0 = chunkFrame(0, "7:4:0/2:hello ");
+    const std::string a1 = chunkFrame(0, "7:4:1/2:world");
+    const std::string b0 = chunkFrame(1, "7:6:0/2:AAA");
+    const std::string b1 = chunkFrame(1, "7:6:1/2:ZZZ");
+
+    TPS_CHECK(HandleIncomingClientChat(b1.c_str()));
+    TPS_CHECK(HandleIncomingClientChat(a0.c_str()));
+    TPS_CHECK(HandleIncomingClientChat(a0.c_str()));
+    TPS_CHECK(g_received.empty());
+    TPS_CHECK(HandleIncomingClientChat(a1.c_str()));
+    TPS_CHECK(g_received.size() == 1);
+    if (g_received.size() == 1) CheckCaptured(g_received[0], 4, 0, "hello world");
+
+    TPS_CHECK(HandleIncomingClientChat(b0.c_str()));
+    TPS_CHECK(g_received.size() == 2);
+    if (g_received.size() == 2) CheckCaptured(g_received[1], 6, 1, "AAAZZZ");
+    TPS_CHECK(CountModdedPeers() == 2);
+    TPS_CHECK(GetModdedPeerMask() == ((1u << 0) | (1u << 1)));
+}
+
+TPS_TEST(ChunkReassemblyRejectsInvalidBoundsAndAcceptsThirtyTwoChunks) {
+    SetLocalClientIndex(0);
+    const std::vector<std::string> invalidPayloads{
+        "",
+        "garbage",
+        "1:2:0/2",
+        "1:2:0/0:x",
+        "1:2:0/33:x",
+        "1:2:2/2:x",
+        "1:2:-1/2:x",
+        "1:2:0-2:x",
+        "1:2:0/4294967296:x",
+        ":2:0/2:x",
+        "1::0/2:x",
+        "1:0:0/2:x",
+        "1:9:0/2:x",
+        "x:2:0/2:x",
+        "1:2:/2:x",
+        "1:2:0/:x",
+    };
+    for (const std::string& payload : invalidPayloads) {
+        const std::string frame = EncodeFrame(MakeEnv(1, MsgType::Chunk, 1, payload));
+        TPS_CHECK(!frame.empty());
+        TPS_CHECK(HandleIncomingClientChat(frame.c_str()));
+    }
+    TPS_CHECK(g_received.empty());
+
+    ResetForTest();
+    SetLocalClientIndex(0);
+    std::string expected;
+    for (unsigned i = 0; i < 32; ++i) {
+        expected.push_back(static_cast<char>('A' + i));
+        const std::string payload = "77:4:" + std::to_string(i) + "/32:" + std::string(1, expected.back());
+        const std::string frame = EncodeFrame(MakeEnv(1, MsgType::Chunk, 2, payload));
+        TPS_CHECK(HandleIncomingClientChat(frame.c_str()));
+        if (i < 31) TPS_CHECK(g_received.empty());
+    }
+    TPS_CHECK(g_received.size() == 1);
+    if (g_received.size() == 1) CheckCaptured(g_received[0], 4, 2, expected);
+}
+
+TPS_TEST(ChunkBuffersEvictOldestBeyondSixteenActive) {
+    SetLocalClientIndex(0);
+    auto chunkFrame = [](uint32_t msgId, uint32_t index, const std::string& slice) {
+        const std::string payload = std::to_string(msgId) + ":2:" + std::to_string(index) + "/2:" + slice;
+        return EncodeFrame(MakeEnv(1, MsgType::Chunk, 1, payload));
+    };
+    for (uint32_t msgId = 1; msgId <= 17; ++msgId) {
+        const std::string frame = chunkFrame(msgId, 0, "A" + std::to_string(msgId) + "-");
+        TPS_CHECK(HandleIncomingClientChat(frame.c_str()));
+        TPS_CHECK(g_received.empty());
+    }
+
+    // A late chunk for the evicted message is dropped and cannot displace live buffers.
+    TPS_CHECK(HandleIncomingClientChat(chunkFrame(1, 1, "B1").c_str()));
+    TPS_CHECK(g_received.empty());
+
+    for (uint32_t msgId = 2; msgId <= 17; ++msgId) {
+        const std::string frame = chunkFrame(msgId, 1, "B" + std::to_string(msgId));
+        TPS_CHECK(HandleIncomingClientChat(frame.c_str()));
+        TPS_CHECK(g_received.size() == static_cast<size_t>(msgId - 1));
+        if (g_received.size() == static_cast<size_t>(msgId - 1)) {
+            CheckCaptured(g_received.back(), 2, 1, "A" + std::to_string(msgId) + "-B" + std::to_string(msgId));
+        }
+    }
+    TPS_CHECK(g_received.size() == 16);
 }
 
 } // namespace

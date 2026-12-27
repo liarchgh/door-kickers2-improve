@@ -90,11 +90,33 @@ SyncParticipant MakeParticipantBits(uint32_t trooperId, int32_t wpIndex, uint32_
     return participant;
 }
 
-std::unordered_map<uint32_t, int32_t> MakeProgress(
+using ProgressMap = std::unordered_map<uint32_t, TrooperProgress>;
+
+ProgressMap MakeProgress(
     std::initializer_list<std::pair<uint32_t, int32_t>> entries) {
-    std::unordered_map<uint32_t, int32_t> progress;
-    for (const auto& entry : entries) progress[entry.first] = entry.second;
+    ProgressMap progress;
+    for (const auto& entry : entries) {
+        TrooperProgress item;
+        item.currentWpIndex = entry.second;
+        progress[entry.first] = item;
+    }
     return progress;
+}
+
+ProgressMap MakeProgressAt(
+    std::initializer_list<std::pair<uint32_t, std::pair<int32_t, Vec3>>> entries) {
+    ProgressMap progress;
+    for (const auto& entry : entries) {
+        TrooperProgress item;
+        item.currentWpIndex = entry.second.first;
+        item.origin = entry.second.second;
+        progress[entry.first] = item;
+    }
+    return progress;
+}
+
+bool WaitAtOrigin(uint32_t trooperId, int32_t currentWpIndex) {
+    return (tps::sync_points::ShouldTrooperWaitAt)(trooperId, currentWpIndex, MakePos(0.0f, 0.0f, 0.0f));
 }
 
 bool RulesEqual(const SyncPointRule& actual, const SyncPointRule& expected) {
@@ -194,7 +216,7 @@ void TestAuthoringAndRuleLifecycle() {
     Reset();
     CHECK_EQ(GetAllRules().size(), size_t{0});
     CHECK_TRUE(FindRule(1u) == nullptr);
-    CHECK_TRUE(!ShouldTrooperWaitAt(10u, 3));
+    CHECK_TRUE(!WaitAtOrigin(10u, 3));
     CHECK_EQ(EvaluateTick(0, MakeProgress({})).size(), size_t{0});
 
     const Vec3 waiterPos = MakePos(1.5f, -2.25f, 3.75f);
@@ -312,7 +334,7 @@ void TestCreationEdgeCasesAndDelayClamping() {
     // A rejected creation must not consume an ID.
     const uint32_t firstId = CreateAllReachBarrierRule("", empty, 0);
     CHECK_EQ(firstId, uint32_t{0});
-    const uint32_t secondId = CreateWaitForTargetRule("", 0u, -1, MakePos(0.0f, 0.0f, 0.0f), 0u, -1,
+    const uint32_t secondId = CreateWaitForTargetRule("", 0u, -1, MakePos(0.0f, 0.0f, 0.0f), 1u, -1,
                                                       MakePos(0.0f, 0.0f, 0.0f), 0);
     CHECK_EQ(secondId, uint32_t{1});
     const SyncPointRule* rule = FindRule(secondId);
@@ -427,16 +449,16 @@ void TestReplaceAllRulesAndIdContinuation() {
 void TestWaitForTargetOneWayDependency() {
     Reset();
     const uint32_t id = CreateWaitForTargetRule(
-        "Alpha waits for Bravo", 100u, 3, MakePos(1.0f, 2.0f, 3.0f), 200u, 5,
-        MakePos(4.0f, 5.0f, 6.0f), 0);
+        "Alpha waits for Bravo", 100u, 3, MakePos(0.0f, 0.0f, 0.0f), 200u, 5,
+        MakePos(0.0f, 0.0f, 0.0f), 0);
     CHECK_EQ(id, uint32_t{1});
 
-    CHECK_TRUE(ShouldTrooperWaitAt(100u, 3));
-    CHECK_TRUE(!ShouldTrooperWaitAt(100u, 2));
-    CHECK_TRUE(!ShouldTrooperWaitAt(100u, 4));
-    CHECK_TRUE(!ShouldTrooperWaitAt(200u, 5));
-    CHECK_TRUE(!ShouldTrooperWaitAt(200u, 3));
-    CHECK_TRUE(!ShouldTrooperWaitAt(999u, 3));
+    CHECK_TRUE(WaitAtOrigin(100u, 3));
+    CHECK_TRUE(!WaitAtOrigin(100u, 2));
+    CHECK_TRUE(!WaitAtOrigin(100u, 4));
+    CHECK_TRUE(!WaitAtOrigin(200u, 5));
+    CHECK_TRUE(!WaitAtOrigin(200u, 3));
+    CHECK_TRUE(!WaitAtOrigin(999u, 3));
 
     std::vector<uint32_t> released = EvaluateTick(100, MakeProgress({}));
     CHECK_EQ(released.size(), size_t{0});
@@ -458,8 +480,8 @@ void TestWaitForTargetOneWayDependency() {
     CHECK_TRUE(!rule->participants[1].arrived);
     CHECK_EQ(rule->satisfiedAtMs, int32_t{-1});
     CHECK_TRUE(!rule->released);
-    CHECK_TRUE(ShouldTrooperWaitAt(100u, 3));
-    CHECK_TRUE(!ShouldTrooperWaitAt(200u, 5));
+    CHECK_TRUE(WaitAtOrigin(100u, 3));
+    CHECK_TRUE(!WaitAtOrigin(200u, 5));
     int arrived = 99;
     int required = 99;
     GetRuleProgress(*rule, arrived, required);
@@ -475,9 +497,9 @@ void TestWaitForTargetOneWayDependency() {
     CHECK_EQ(rule->satisfiedAtMs, int32_t{250});
     CHECK_TRUE(rule->participants[0].arrived);
     CHECK_TRUE(rule->participants[1].arrived);
-    CHECK_TRUE(!ShouldTrooperWaitAt(100u, 3));
-    CHECK_TRUE(!ShouldTrooperWaitAt(100u, 2));
-    CHECK_TRUE(!ShouldTrooperWaitAt(200u, 5));
+    CHECK_TRUE(!WaitAtOrigin(100u, 3));
+    CHECK_TRUE(!WaitAtOrigin(100u, 2));
+    CHECK_TRUE(!WaitAtOrigin(200u, 5));
     GetRuleProgress(*rule, arrived, required);
     CHECK_EQ(arrived, 1);
     CHECK_EQ(required, 1);
@@ -492,7 +514,7 @@ void TestWaitForTargetOneWayDependency() {
         "Trigger alone releases", 300u, 1, MakePos(0.0f, 0.0f, 0.0f), 400u, 8,
         MakePos(0.0f, 0.0f, 0.0f), 0);
     CHECK_EQ(triggerOnlyId, uint32_t{2});
-    CHECK_TRUE(ShouldTrooperWaitAt(300u, 1));
+    CHECK_TRUE(WaitAtOrigin(300u, 1));
     released = EvaluateTick(500, MakeProgress({{400u, 8}}));
     CHECK_EQ(released.size(), size_t{1});
     if (!released.empty()) CHECK_EQ(released[0], triggerOnlyId);
@@ -501,7 +523,7 @@ void TestWaitForTargetOneWayDependency() {
     CHECK_EQ(rule->satisfiedAtMs, int32_t{500});
     CHECK_TRUE(!rule->participants[0].arrived);
     CHECK_TRUE(rule->participants[1].arrived);
-    CHECK_TRUE(!ShouldTrooperWaitAt(300u, 1));
+    CHECK_TRUE(!WaitAtOrigin(300u, 1));
     GetRuleProgress(*rule, arrived, required);
     CHECK_EQ(arrived, 1);
     CHECK_EQ(required, 1);
@@ -534,9 +556,9 @@ void TestWaitForTargetMultipleTriggersAndStickyArrival() {
     custom.participants.push_back(MakeParticipant(30u, 4, 0.0f, 0.0f, 0.0f, true, false));
     ReplaceAllRules(std::vector<SyncPointRule>{custom});
 
-    CHECK_TRUE(ShouldTrooperWaitAt(10u, 1));
-    CHECK_TRUE(!ShouldTrooperWaitAt(20u, 2));
-    CHECK_TRUE(!ShouldTrooperWaitAt(30u, 4));
+    CHECK_TRUE(WaitAtOrigin(10u, 1));
+    CHECK_TRUE(!WaitAtOrigin(20u, 2));
+    CHECK_TRUE(!WaitAtOrigin(30u, 4));
 
     int arrived = -1;
     int required = -1;
@@ -554,7 +576,7 @@ void TestWaitForTargetMultipleTriggersAndStickyArrival() {
     CHECK_TRUE(!rule->participants[2].arrived);
     CHECK_EQ(rule->satisfiedAtMs, int32_t{-1});
     CHECK_TRUE(!rule->released);
-    CHECK_TRUE(ShouldTrooperWaitAt(10u, 1));
+    CHECK_TRUE(WaitAtOrigin(10u, 1));
     GetRuleProgress(*rule, arrived, required);
     CHECK_EQ(arrived, 1);
     CHECK_EQ(required, 2);
@@ -579,7 +601,7 @@ void TestWaitForTargetMultipleTriggersAndStickyArrival() {
     CHECK_TRUE(!rule->participants[0].arrived);
     CHECK_TRUE(rule->participants[1].arrived);
     CHECK_TRUE(rule->participants[2].arrived);
-    CHECK_TRUE(!ShouldTrooperWaitAt(10u, 1));
+    CHECK_TRUE(!WaitAtOrigin(10u, 1));
     GetRuleProgress(*rule, arrived, required);
     CHECK_EQ(arrived, 2);
     CHECK_EQ(required, 2);
@@ -588,9 +610,9 @@ void TestWaitForTargetMultipleTriggersAndStickyArrival() {
 void TestAllReachBarrierThreeTroopers() {
     Reset();
     const std::vector<SyncParticipant> members{
-        MakeParticipant(101u, 2, 1.0f, 2.0f, 3.0f, true, true),
-        MakeParticipant(102u, 4, 4.0f, 5.0f, 6.0f, false, false),
-        MakeParticipant(103u, 7, 7.0f, 8.0f, 9.0f, true, false),
+        MakeParticipant(101u, 2, 0.0f, 0.0f, 0.0f, true, true),
+        MakeParticipant(102u, 4, 0.0f, 0.0f, 0.0f, false, false),
+        MakeParticipant(103u, 7, 0.0f, 0.0f, 0.0f, true, false),
     };
     const uint32_t id = CreateAllReachBarrierRule("Bravo breach barrier", members, 0);
     CHECK_EQ(id, uint32_t{1});
@@ -606,13 +628,13 @@ void TestAllReachBarrierThreeTroopers() {
     CHECK_TRUE(!rule->participants[1].arrived);
     CHECK_TRUE(!rule->participants[2].arrived);
 
-    CHECK_TRUE(ShouldTrooperWaitAt(101u, 2));
-    CHECK_TRUE(ShouldTrooperWaitAt(102u, 4));
-    CHECK_TRUE(ShouldTrooperWaitAt(103u, 7));
-    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 1));
-    CHECK_TRUE(!ShouldTrooperWaitAt(102u, 5));
-    CHECK_TRUE(!ShouldTrooperWaitAt(103u, 6));
-    CHECK_TRUE(!ShouldTrooperWaitAt(999u, 2));
+    CHECK_TRUE(WaitAtOrigin(101u, 2));
+    CHECK_TRUE(WaitAtOrigin(102u, 4));
+    CHECK_TRUE(WaitAtOrigin(103u, 7));
+    CHECK_TRUE(!WaitAtOrigin(101u, 1));
+    CHECK_TRUE(!WaitAtOrigin(102u, 5));
+    CHECK_TRUE(!WaitAtOrigin(103u, 6));
+    CHECK_TRUE(!WaitAtOrigin(999u, 2));
 
     int arrived = -1;
     int required = -1;
@@ -632,9 +654,9 @@ void TestAllReachBarrierThreeTroopers() {
     CHECK_EQ(rule->satisfiedAtMs, int32_t{-1});
     CHECK_TRUE(!rule->released);
     // An arrived member still waits while another member has not arrived.
-    CHECK_TRUE(ShouldTrooperWaitAt(101u, 2));
-    CHECK_TRUE(ShouldTrooperWaitAt(102u, 4));
-    CHECK_TRUE(ShouldTrooperWaitAt(103u, 7));
+    CHECK_TRUE(WaitAtOrigin(101u, 2));
+    CHECK_TRUE(WaitAtOrigin(102u, 4));
+    CHECK_TRUE(WaitAtOrigin(103u, 7));
     GetRuleProgress(*rule, arrived, required);
     CHECK_EQ(arrived, 1);
     CHECK_EQ(required, 3);
@@ -647,15 +669,15 @@ void TestAllReachBarrierThreeTroopers() {
     CHECK_TRUE(!rule->participants[2].arrived);
     CHECK_EQ(rule->satisfiedAtMs, int32_t{-1});
     CHECK_TRUE(!rule->released);
-    CHECK_TRUE(ShouldTrooperWaitAt(101u, 2));
-    CHECK_TRUE(ShouldTrooperWaitAt(102u, 4));
-    CHECK_TRUE(ShouldTrooperWaitAt(103u, 7));
+    CHECK_TRUE(WaitAtOrigin(101u, 2));
+    CHECK_TRUE(WaitAtOrigin(102u, 4));
+    CHECK_TRUE(WaitAtOrigin(103u, 7));
     GetRuleProgress(*rule, arrived, required);
     CHECK_EQ(arrived, 2);
     CHECK_EQ(required, 3);
 
     // Last member arrives: all three are still held before the tick and all release together.
-    CHECK_TRUE(ShouldTrooperWaitAt(103u, 7));
+    CHECK_TRUE(WaitAtOrigin(103u, 7));
     released = EvaluateTick(400, MakeProgress({{101u, 2}, {102u, 5}, {103u, 7}}));
     CHECK_EQ(released.size(), size_t{1});
     if (!released.empty()) CHECK_EQ(released[0], id);
@@ -665,10 +687,10 @@ void TestAllReachBarrierThreeTroopers() {
     CHECK_TRUE(rule->participants[0].arrived);
     CHECK_TRUE(rule->participants[1].arrived);
     CHECK_TRUE(rule->participants[2].arrived);
-    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 2));
-    CHECK_TRUE(!ShouldTrooperWaitAt(102u, 4));
-    CHECK_TRUE(!ShouldTrooperWaitAt(102u, 5));
-    CHECK_TRUE(!ShouldTrooperWaitAt(103u, 7));
+    CHECK_TRUE(!WaitAtOrigin(101u, 2));
+    CHECK_TRUE(!WaitAtOrigin(102u, 4));
+    CHECK_TRUE(!WaitAtOrigin(102u, 5));
+    CHECK_TRUE(!WaitAtOrigin(103u, 7));
     GetRuleProgress(*rule, arrived, required);
     CHECK_EQ(arrived, 3);
     CHECK_EQ(required, 3);
@@ -703,7 +725,7 @@ void TestDelayAfterSync() {
     if (rule == nullptr) return;
     CHECK_TRUE(!rule->released);
     CHECK_EQ(rule->satisfiedAtMs, int32_t{1000});
-    CHECK_TRUE(ShouldTrooperWaitAt(10u, 3));
+    CHECK_TRUE(WaitAtOrigin(10u, 3));
 
     released = EvaluateTick(2499, MakeProgress({{20u, 2}}));
     CHECK_EQ(released.size(), size_t{0});
@@ -711,7 +733,7 @@ void TestDelayAfterSync() {
     CHECK_TRUE(!rule->released);
     CHECK_EQ(rule->satisfiedAtMs, int32_t{1000});
     CHECK_TRUE(rule->participants[1].arrived);
-    CHECK_TRUE(ShouldTrooperWaitAt(10u, 3));
+    CHECK_TRUE(WaitAtOrigin(10u, 3));
 
     // Trigger progress regresses / disappears, but arrived is sticky and timing is preserved.
     released = EvaluateTick(2500, MakeProgress({}));
@@ -720,7 +742,7 @@ void TestDelayAfterSync() {
     rule = FindRule(waitId);
     CHECK_TRUE(rule->released);
     CHECK_EQ(rule->satisfiedAtMs, int32_t{1000});
-    CHECK_TRUE(!ShouldTrooperWaitAt(10u, 3));
+    CHECK_TRUE(!WaitAtOrigin(10u, 3));
     CHECK_EQ(EvaluateTick(3000, MakeProgress({})).size(), size_t{0});
     CHECK_EQ(FindRule(waitId)->satisfiedAtMs, int32_t{1000});
 
@@ -736,26 +758,26 @@ void TestDelayAfterSync() {
     if (rule == nullptr) return;
     CHECK_TRUE(!rule->released);
     CHECK_EQ(rule->satisfiedAtMs, int32_t{100});
-    CHECK_TRUE(ShouldTrooperWaitAt(101u, 2));
-    CHECK_TRUE(ShouldTrooperWaitAt(102u, 4));
-    CHECK_TRUE(ShouldTrooperWaitAt(103u, 6));
+    CHECK_TRUE(WaitAtOrigin(101u, 2));
+    CHECK_TRUE(WaitAtOrigin(102u, 4));
+    CHECK_TRUE(WaitAtOrigin(103u, 6));
 
     released = EvaluateTick(2099, MakeProgress({}));
     CHECK_EQ(released.size(), size_t{0});
     CHECK_EQ(FindRule(barrierId)->satisfiedAtMs, int32_t{100});
     CHECK_TRUE(!FindRule(barrierId)->released);
-    CHECK_TRUE(ShouldTrooperWaitAt(101u, 2));
-    CHECK_TRUE(ShouldTrooperWaitAt(102u, 4));
-    CHECK_TRUE(ShouldTrooperWaitAt(103u, 6));
+    CHECK_TRUE(WaitAtOrigin(101u, 2));
+    CHECK_TRUE(WaitAtOrigin(102u, 4));
+    CHECK_TRUE(WaitAtOrigin(103u, 6));
 
     released = EvaluateTick(2100, MakeProgress({}));
     CHECK_EQ(released.size(), size_t{1});
     if (!released.empty()) CHECK_EQ(released[0], barrierId);
     CHECK_TRUE(FindRule(barrierId)->released);
     CHECK_EQ(FindRule(barrierId)->satisfiedAtMs, int32_t{100});
-    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 2));
-    CHECK_TRUE(!ShouldTrooperWaitAt(102u, 4));
-    CHECK_TRUE(!ShouldTrooperWaitAt(103u, 6));
+    CHECK_TRUE(!WaitAtOrigin(101u, 2));
+    CHECK_TRUE(!WaitAtOrigin(102u, 4));
+    CHECK_TRUE(!WaitAtOrigin(103u, 6));
     CHECK_EQ(EvaluateTick(2101, MakeProgress({})).size(), size_t{0});
 }
 
@@ -822,19 +844,19 @@ void TestMarkRuleReleasedAndSkipReleased() {
     const std::vector<SyncParticipant> members{MakeParticipant(50u, 1), MakeParticipant(60u, 3)};
     const uint32_t markedDuringDelay = CreateAllReachBarrierRule("Marked early", members, 10000);
 
-    CHECK_TRUE(ShouldTrooperWaitAt(10u, 2));
-    CHECK_TRUE(ShouldTrooperWaitAt(50u, 1));
-    CHECK_TRUE(ShouldTrooperWaitAt(60u, 3));
+    CHECK_TRUE(WaitAtOrigin(10u, 2));
+    CHECK_TRUE(WaitAtOrigin(50u, 1));
+    CHECK_TRUE(WaitAtOrigin(60u, 3));
     MarkRuleReleased(hostReleased);
     const SyncPointRule* rule = FindRule(hostReleased);
     CHECK_TRUE(rule != nullptr);
     if (rule == nullptr) return;
     CHECK_TRUE(rule->released);
     CHECK_EQ(rule->satisfiedAtMs, int32_t{-1});
-    CHECK_TRUE(!ShouldTrooperWaitAt(10u, 2));
-    CHECK_TRUE(ShouldTrooperWaitAt(30u, 2));
-    CHECK_TRUE(ShouldTrooperWaitAt(50u, 1));
-    CHECK_TRUE(ShouldTrooperWaitAt(60u, 3));
+    CHECK_TRUE(!WaitAtOrigin(10u, 2));
+    CHECK_TRUE(WaitAtOrigin(30u, 2));
+    CHECK_TRUE(WaitAtOrigin(50u, 1));
+    CHECK_TRUE(WaitAtOrigin(60u, 3));
 
     const auto allArrived = MakeProgress(
         {{10u, 2}, {20u, 4}, {30u, 2}, {40u, 4}, {50u, 1}, {60u, 3}});
@@ -848,15 +870,15 @@ void TestMarkRuleReleasedAndSkipReleased() {
     CHECK_EQ(FindRule(pending)->satisfiedAtMs, int32_t{1000});
     CHECK_TRUE(!FindRule(markedDuringDelay)->released);
     CHECK_EQ(FindRule(markedDuringDelay)->satisfiedAtMs, int32_t{1000});
-    CHECK_TRUE(ShouldTrooperWaitAt(30u, 2));
-    CHECK_TRUE(ShouldTrooperWaitAt(50u, 1));
+    CHECK_TRUE(WaitAtOrigin(30u, 2));
+    CHECK_TRUE(WaitAtOrigin(50u, 1));
 
     // Marking a rule during its post-arrival delay cancels its pending release.
     MarkRuleReleased(markedDuringDelay);
     CHECK_TRUE(FindRule(markedDuringDelay)->released);
     CHECK_EQ(FindRule(markedDuringDelay)->satisfiedAtMs, int32_t{1000});
-    CHECK_TRUE(!ShouldTrooperWaitAt(50u, 1));
-    CHECK_TRUE(!ShouldTrooperWaitAt(60u, 3));
+    CHECK_TRUE(!WaitAtOrigin(50u, 1));
+    CHECK_TRUE(!WaitAtOrigin(60u, 3));
 
     released = EvaluateTick(11000, allArrived);
     CHECK_EQ(released.size(), size_t{1});
@@ -865,7 +887,7 @@ void TestMarkRuleReleasedAndSkipReleased() {
     CHECK_EQ(FindRule(pending)->satisfiedAtMs, int32_t{1000});
     CHECK_TRUE(FindRule(markedDuringDelay)->released);
     CHECK_EQ(FindRule(markedDuringDelay)->satisfiedAtMs, int32_t{1000});
-    CHECK_TRUE(!ShouldTrooperWaitAt(30u, 2));
+    CHECK_TRUE(!WaitAtOrigin(30u, 2));
 
     // Unknown IDs and repeated marks are harmless no-ops.
     MarkRuleReleased(0u);
@@ -1080,14 +1102,19 @@ void TestCodecRoundTripRuntimeStates() {
     CHECK_EQ(quickId, uint32_t{3});
 
     std::vector<uint32_t> released = EvaluateTick(
-        1000, MakeProgress({{10u, 3}, {20u, 5}, {101u, 2}, {102u, 4}, {103u, 6}, {201u, 1}}));
+        1000, MakeProgressAt({{10u, {3, MakePos(-1.25f, 2.5f, 3.75f)}},
+                              {20u, {5, MakePos(4.125f, -5.5f, 6.875f)}},
+                              {101u, {2, MakePos(-0.5f, 0.0f, 1.5f)}},
+                              {102u, {4, MakePos(2.0f, -3.0f, 4.0f)}},
+                              {103u, {6, MakePos(5.5f, 6.5f, -7.5f)}},
+                              {201u, {1, MakePos(0.0f, 0.0f, 0.0f)}}}));
     CHECK_EQ(released.size(), size_t{0});
 
     released = EvaluateTick(1500, MakeProgress({{201u, 1}, {202u, 2}}));
     const std::vector<uint32_t> expectedQuick{quickId};
     CHECK_TRUE(released == expectedQuick);
 
-    released = EvaluateTick(2500, MakeProgress({{103u, 7}}));
+    released = EvaluateTick(2500, MakeProgressAt({{103u, {7, MakePos(5.5f, 6.5f, -7.5f)}}}));
     const std::vector<uint32_t> expectedWait{waitId};
     CHECK_TRUE(released == expectedWait);
 
@@ -1135,9 +1162,9 @@ void TestCodecRoundTripRuntimeStates() {
     released = EvaluateTick(5000, MakeProgress({}));
     const std::vector<uint32_t> expectedBarrier{barrierId};
     CHECK_TRUE(released == expectedBarrier);
-    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 2));
-    CHECK_TRUE(!ShouldTrooperWaitAt(102u, 4));
-    CHECK_TRUE(!ShouldTrooperWaitAt(103u, 7));
+    CHECK_TRUE(!WaitAtOrigin(101u, 2));
+    CHECK_TRUE(!WaitAtOrigin(102u, 4));
+    CHECK_TRUE(!WaitAtOrigin(103u, 7));
 }
 
 void TestCodecLabelEscaping() {
@@ -1207,7 +1234,9 @@ void TestCodecRejectsMalformedPayloads() {
                                                            MakeParticipant(103u, 7)},
                               250);
     CHECK_EQ(id, uint32_t{1});
-    EvaluateTick(1000, MakeProgress({{20u, 5}, {101u, 2}, {102u, 4}}));
+    EvaluateTick(1000, MakeProgressAt({{20u, {5, MakePos(4.125f, -5.5f, 6.875f)}},
+                                       {101u, {2, MakePos(0.0f, 0.0f, 0.0f)}},
+                                       {102u, {4, MakePos(0.0f, 0.0f, 0.0f)}}}));
     const std::string payload = EncodeAllRules();
     CHECK_TRUE(payload.size() > 20);
 
@@ -1404,6 +1433,222 @@ void TestUnknownModeRuleNotReleased() {
     Reset();
 }
 
+void TestWaitForTargetRejectsSelfDeadlock() {
+    Reset();
+    const Vec3 pos = MakePos(2.0f, 3.0f, 4.0f);
+    CHECK_EQ(CreateWaitForTargetRule("self equal", 7u, 4, pos, 7u, 4, pos), uint32_t{0});
+    CHECK_EQ(CreateWaitForTargetRule("self earlier", 7u, 3, pos, 7u, 5, pos), uint32_t{0});
+    CHECK_EQ(CreateWaitForTargetRule("self negative", 0u, -2, pos, 0u, 0, pos), uint32_t{0});
+    CHECK_EQ(CreateWaitForTargetRule("self extreme", 9u, std::numeric_limits<int32_t>::min(), pos, 9u,
+                                     std::numeric_limits<int32_t>::max(), pos),
+             uint32_t{0});
+    CHECK_EQ(GetAllRules().size(), size_t{0});
+    CHECK_TRUE(FindRule(1u) == nullptr);
+    CHECK_TRUE(!ShouldTrooperWaitAt(7u, 4, pos));
+
+    // Rejections do not consume an ID; the same trooper may wait at a later node.
+    const uint32_t laterId = CreateWaitForTargetRule("self later", 7u, 6, pos, 7u, 5, pos);
+    CHECK_EQ(laterId, uint32_t{1});
+    const SyncPointRule* rule = FindRule(laterId);
+    CHECK_TRUE(rule != nullptr);
+    if (rule == nullptr) return;
+    CHECK_EQ(rule->participants[0].trooperId, uint32_t{7});
+    CHECK_EQ(rule->participants[0].wpIndex, int32_t{6});
+    CHECK_TRUE(!rule->participants[0].isTriggerOnly);
+    CHECK_EQ(rule->participants[1].trooperId, uint32_t{7});
+    CHECK_EQ(rule->participants[1].wpIndex, int32_t{5});
+    CHECK_TRUE(rule->participants[1].isTriggerOnly);
+
+    // Different troopers may synchronize at equal or decreasing waypoint indices.
+    CHECK_EQ(CreateWaitForTargetRule("other same wp", 8u, 5, pos, 9u, 5, pos), uint32_t{2});
+    CHECK_EQ(CreateWaitForTargetRule("other earlier", 9u, 2, pos, 8u, 5, pos), uint32_t{3});
+    CHECK_EQ(GetAllRules().size(), size_t{3});
+
+    CHECK_EQ(CreateWaitForTargetRule("self equal again", 7u, 6, pos, 7u, 6, pos), uint32_t{0});
+    CHECK_EQ(CreateWaitForTargetRule("self earlier again", 7u, 4, pos, 7u, 6, pos), uint32_t{0});
+    CHECK_EQ(CreateWaitForTargetRule("other self deadlock", 8u, 5, pos, 8u, 6, pos), uint32_t{0});
+    CHECK_EQ(GetAllRules().size(), size_t{3});
+    CHECK_EQ(CreateWaitForTargetRule("next valid", 12u, 100, pos, 12u, -100, pos), uint32_t{4});
+}
+
+void TestSpatialArrivalAtInitialWaypointRequiresRadius() {
+    Reset();
+    const Vec3 anchor = MakePos(10.0f, 0.0f, 20.0f);
+    const std::vector<SyncParticipant> members{MakeParticipant(101u, 0, 10.0f, 0.0f, 20.0f)};
+    const uint32_t id = CreateAllReachBarrierRule("wp0 spatial", members, 0);
+    CHECK_EQ(id, uint32_t{1});
+
+    // wpIndex 0 alone is not arrival while the trooper is still away from the node.
+    std::vector<uint32_t> released =
+        EvaluateTick(100, MakeProgressAt({{101u, {0, MakePos(9.0f, 0.0f, 20.0f)}}}));
+    CHECK_EQ(released.size(), size_t{0});
+    const SyncPointRule* rule = FindRule(id);
+    CHECK_TRUE(rule != nullptr);
+    if (rule == nullptr) return;
+    CHECK_TRUE(!rule->participants[0].arrived);
+    CHECK_EQ(rule->satisfiedAtMs, int32_t{-1});
+    CHECK_TRUE(!rule->released);
+    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 0, MakePos(9.0f, 0.0f, 20.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 0, MakePos(10.4f, 0.0f, 20.0f)));
+    CHECK_TRUE(ShouldTrooperWaitAt(101u, 0, MakePos(10.0f, 500.0f, 20.0f)));
+
+    // Within the 2D radius arrives; Y is ignored.
+    released = EvaluateTick(150, MakeProgressAt({{101u, {0, MakePos(10.2f, 500.0f, 20.2f)}}}));
+    CHECK_EQ(released.size(), size_t{1});
+    if (!released.empty()) CHECK_EQ(released[0], id);
+    rule = FindRule(id);
+    CHECK_TRUE(rule != nullptr);
+    if (rule == nullptr) return;
+    CHECK_TRUE(rule->participants[0].arrived);
+    CHECK_TRUE(rule->released);
+    CHECK_EQ(rule->satisfiedAtMs, int32_t{150});
+    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 0, anchor));
+}
+
+void TestSpatialArrivalRadiusBoundaryAndStickyBarrier() {
+    Reset();
+    const std::vector<SyncParticipant> members{
+        MakeParticipant(201u, 3, 5.0f, 0.0f, 5.0f),
+        MakeParticipant(202u, 3, -5.0f, 0.0f, -5.0f),
+    };
+    const uint32_t id = CreateAllReachBarrierRule("radius barrier", members, 0);
+    CHECK_EQ(id, uint32_t{1});
+
+    std::vector<uint32_t> released = EvaluateTick(
+        100, MakeProgressAt({{201u, {2, MakePos(5.0f, 0.0f, 5.0f)}},
+                             {202u, {3, MakePos(-4.4f, 0.0f, -5.0f)}}}));
+    CHECK_EQ(released.size(), size_t{0});
+    const SyncPointRule* rule = FindRule(id);
+    CHECK_TRUE(rule != nullptr);
+    if (rule == nullptr) return;
+    CHECK_TRUE(!rule->participants[0].arrived);
+    CHECK_TRUE(!rule->participants[1].arrived);
+    CHECK_EQ(rule->satisfiedAtMs, int32_t{-1});
+    // Standing at the node while still one waypoint early does not hold the waiter.
+    CHECK_TRUE(!ShouldTrooperWaitAt(201u, 2, MakePos(5.0f, 0.0f, 5.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(201u, 3, MakePos(0.0f, 0.0f, 0.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(202u, 3, MakePos(-4.4f, 0.0f, -5.0f)));
+    CHECK_TRUE(ShouldTrooperWaitAt(202u, 3, MakePos(-5.0f, 0.0f, -5.0f)));
+
+    // 201 is inside the default radius (Y ignored); 202 is still 0.6m away.
+    released = EvaluateTick(
+        200, MakeProgressAt({{201u, {3, MakePos(5.3f, 123.0f, 5.15f)}},
+                             {202u, {3, MakePos(-4.4f, 0.0f, -5.0f)}}}));
+    CHECK_EQ(released.size(), size_t{0});
+    rule = FindRule(id);
+    CHECK_TRUE(rule != nullptr);
+    if (rule == nullptr) return;
+    CHECK_TRUE(rule->participants[0].arrived);
+    CHECK_TRUE(!rule->participants[1].arrived);
+    CHECK_EQ(rule->satisfiedAtMs, int32_t{-1});
+    CHECK_TRUE(ShouldTrooperWaitAt(201u, 3, MakePos(5.0f, 0.0f, 5.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(201u, 3, MakePos(0.0f, 0.0f, 0.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(201u, 4, MakePos(5.0f, 0.0f, 5.0f)));
+
+    const Vec3 halfMeterAway = MakePos(-4.5f, 0.0f, -5.0f);
+    CHECK_TRUE(!ShouldTrooperWaitAt(202u, 3, halfMeterAway));
+    CHECK_TRUE(ShouldTrooperWaitAt(202u, 3, halfMeterAway, 0.5f));
+    CHECK_TRUE(!ShouldTrooperWaitAt(202u, 3, halfMeterAway, 0.49f));
+    CHECK_TRUE(ShouldTrooperWaitAt(202u, 3, halfMeterAway, 0.6f));
+
+    // 201 stays arrived even after regressing and moving away; 202 is outside default radius.
+    released = EvaluateTick(
+        225, MakeProgressAt({{201u, {1, MakePos(0.0f, 0.0f, 0.0f)}}, {202u, {3, halfMeterAway}}}));
+    CHECK_EQ(released.size(), size_t{0});
+    rule = FindRule(id);
+    CHECK_TRUE(rule != nullptr);
+    if (rule == nullptr) return;
+    CHECK_TRUE(rule->participants[0].arrived);
+    CHECK_TRUE(!rule->participants[1].arrived);
+    CHECK_EQ(rule->satisfiedAtMs, int32_t{-1});
+
+    // A custom radius applies at the exact boundary and releases the whole barrier.
+    released = EvaluateTick(
+        250, MakeProgressAt({{201u, {1, MakePos(0.0f, 0.0f, 0.0f)}}, {202u, {3, halfMeterAway}}}), 0.5f);
+    CHECK_EQ(released.size(), size_t{1});
+    if (!released.empty()) CHECK_EQ(released[0], id);
+    rule = FindRule(id);
+    CHECK_TRUE(rule != nullptr);
+    if (rule == nullptr) return;
+    CHECK_TRUE(rule->participants[0].arrived);
+    CHECK_TRUE(rule->participants[1].arrived);
+    CHECK_TRUE(rule->released);
+    CHECK_EQ(rule->satisfiedAtMs, int32_t{250});
+    CHECK_TRUE(!ShouldTrooperWaitAt(201u, 3, MakePos(5.0f, 0.0f, 5.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(202u, 3, MakePos(-5.0f, 0.0f, -5.0f)));
+
+    // Progress past the node counts as arrival regardless of physical distance.
+    Reset();
+    const uint32_t overshootId = CreateAllReachBarrierRule(
+        "spatial overshoot", std::vector<SyncParticipant>{MakeParticipant(301u, 5, 100.0f, 0.0f, 100.0f)}, 0);
+    CHECK_EQ(overshootId, uint32_t{1});
+    released = EvaluateTick(300, MakeProgressAt({{301u, {4, MakePos(100.0f, 0.0f, 100.0f)}}}));
+    CHECK_EQ(released.size(), size_t{0});
+    rule = FindRule(overshootId);
+    CHECK_TRUE(rule != nullptr);
+    if (rule != nullptr) CHECK_TRUE(!rule->participants[0].arrived);
+    released = EvaluateTick(400, MakeProgressAt({{301u, {6, MakePos(-999.0f, 0.0f, -999.0f)}}}));
+    CHECK_EQ(released.size(), size_t{1});
+    if (!released.empty()) CHECK_EQ(released[0], overshootId);
+    rule = FindRule(overshootId);
+    CHECK_TRUE(rule != nullptr);
+    if (rule != nullptr) {
+        CHECK_TRUE(rule->participants[0].arrived);
+        CHECK_TRUE(rule->released);
+        CHECK_EQ(rule->satisfiedAtMs, int32_t{400});
+    }
+}
+
+void TestShouldTrooperWaitAtRequiresPhysicalArrivalAtNode() {
+    Reset();
+    const Vec3 waiterAnchor = MakePos(12.0f, 4.0f, 30.0f);
+    const Vec3 triggerAnchor = MakePos(50.0f, 0.0f, 60.0f);
+    const uint32_t id = CreateWaitForTargetRule("Wait at node", 501u, 2, waiterAnchor, 502u, 4,
+                                                triggerAnchor, 0);
+    CHECK_EQ(id, uint32_t{1});
+
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 1, waiterAnchor));
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(11.5f, 4.0f, 30.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(12.36f, 4.0f, 30.0f)));
+    CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, waiterAnchor));
+    CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, MakePos(12.0f, 999.0f, 30.0f)));
+    CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, MakePos(12.1f, 4.0f, 30.1f)));
+    const Vec3 halfMeterAway = MakePos(12.5f, 4.0f, 30.0f);
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, halfMeterAway));
+    CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, halfMeterAway, 0.5f));
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(12.5001f, 4.0f, 30.0f), 0.5f));
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, halfMeterAway, 0.49f));
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 3, waiterAnchor));
+    CHECK_TRUE(!ShouldTrooperWaitAt(502u, 4, triggerAnchor));
+    CHECK_TRUE(!ShouldTrooperWaitAt(502u, 4, triggerAnchor, 10.0f));
+    CHECK_TRUE(!ShouldTrooperWaitAt(999u, 2, waiterAnchor));
+
+    // The waiter reaches its node while the trigger is still one index early.
+    std::vector<uint32_t> released = EvaluateTick(
+        100, MakeProgressAt({{501u, {2, waiterAnchor}}, {502u, {3, triggerAnchor}}}));
+    CHECK_EQ(released.size(), size_t{0});
+    const SyncPointRule* rule = FindRule(id);
+    CHECK_TRUE(rule != nullptr);
+    if (rule == nullptr) return;
+    CHECK_TRUE(rule->participants[0].arrived);
+    CHECK_TRUE(!rule->participants[1].arrived);
+    CHECK_TRUE(!rule->released);
+    CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, waiterAnchor));
+
+    // The trigger arrives at its node in the same tick and releases the waiter.
+    released = EvaluateTick(200, MakeProgressAt({{502u, {4, MakePos(50.0f, 50.0f, 60.0f)}}}));
+    CHECK_EQ(released.size(), size_t{1});
+    if (!released.empty()) CHECK_EQ(released[0], id);
+    rule = FindRule(id);
+    CHECK_TRUE(rule != nullptr);
+    if (rule == nullptr) return;
+    CHECK_TRUE(rule->participants[0].arrived);
+    CHECK_TRUE(rule->participants[1].arrived);
+    CHECK_TRUE(rule->released);
+    CHECK_EQ(rule->satisfiedAtMs, int32_t{200});
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, waiterAnchor));
+}
+
 void RunAllTests() {
     const std::vector<std::pair<const char*, std::function<void()>>> tests{
         {"AuthoringAndRuleLifecycle", TestAuthoringAndRuleLifecycle},
@@ -1412,6 +1657,13 @@ void RunAllTests() {
         {"WaitForTargetOneWayDependency", TestWaitForTargetOneWayDependency},
         {"WaitForTargetMultipleTriggersAndStickyArrival",
          TestWaitForTargetMultipleTriggersAndStickyArrival},
+        {"WaitForTargetRejectsSelfDeadlock", TestWaitForTargetRejectsSelfDeadlock},
+        {"SpatialArrivalAtInitialWaypointRequiresRadius",
+         TestSpatialArrivalAtInitialWaypointRequiresRadius},
+        {"SpatialArrivalRadiusBoundaryAndStickyBarrier",
+         TestSpatialArrivalRadiusBoundaryAndStickyBarrier},
+        {"ShouldTrooperWaitAtRequiresPhysicalArrivalAtNode",
+         TestShouldTrooperWaitAtRequiresPhysicalArrivalAtNode},
         {"AllReachBarrierThreeTroopers", TestAllReachBarrierThreeTroopers},
         {"DelayAfterSync", TestDelayAfterSync},
         {"DelayClampAtRuntimeAndMultipleReleases", TestDelayClampAtRuntimeAndMultipleReleases},

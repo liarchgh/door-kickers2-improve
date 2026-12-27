@@ -643,8 +643,9 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers) {
     if (sym::ImGui_InputTextEx.Resolved()) {
         const std::string inputLabel = "##tps_plan_named_slot";
         const std::string hint = St("plan_named_slot_hint");
+        const ImVec2 inputSize{0.0f, 0.0f};
         sym::ImGui_InputTextEx(inputLabel.c_str(), hint.c_str(), s_namedSlotBuf,
-                               static_cast<int>(sizeof(s_namedSlotBuf)), nullptr, 0, nullptr, nullptr);
+                               static_cast<int>(sizeof(s_namedSlotBuf)), &inputSize, 0, nullptr, nullptr);
     } else {
         UiTextColored(kColMuted, St("plan_named_slot_hint"));
     }

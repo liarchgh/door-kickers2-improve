@@ -294,6 +294,12 @@ int Pre_GameServerNetOnClientCommand(DK2ML_Regs* regs, void*) {
     // - Other frames go strictly to known modded peers so unmodded clients never see raw frames.
     tps::net::Envelope env;
     bool decoded = tps::net::DecodeFrame(frame.c_str(), env);
+    // Reject relaying unauthorized client SpeedSync when HostOnly is active
+    if (decoded && env.type == tps::net::MsgType::SpeedSync &&
+        tps::config::Get().coopSpeedPerm == tps::CoopSpeedPermission::HostOnly && senderIdx != 0u) {
+        return DK2ML_SKIP_ORIGINAL;
+    }
+
     uint32_t allMask = static_cast<uint32_t>(tps::sym::NetMaskAll.Get());
     uint32_t senderBit = (senderIdx < 4u) ? (1u << senderIdx) : 0u;
     uint32_t targetMask = (decoded && env.type == tps::net::MsgType::Hello)
@@ -427,10 +433,28 @@ void HandleHotkeysAndCtrlClick(const std::vector<tps::TrooperSnapshot>& troopers
     if (g_keyQuickLoad.CheckPlain(g_api, cfg.vkQuickLoadPlan, cfg.enablePlanStaging && allowPlain)) {
         tps::StagedPlan loaded;
         if (tps::plan_staging::LoadAndPreparePlan(slotId, 0, loaded)) {
+            std::unordered_map<uint32_t, uint32_t> idRemap;
             for (const auto& tp : loaded.troopers) {
                 uint32_t resolvedId = ResolveTrooperIdForRecall(tp, troopers);
                 if (resolvedId != 0) {
                     tps::bridge::SubmitTrooperPlanWithActions(resolvedId, tp.waypoints, tp.nativeActions);
+                    if (tp.trooperId != 0 && resolvedId != tp.trooperId) {
+                        idRemap[tp.trooperId] = resolvedId;
+                    }
+                }
+            }
+            if (!idRemap.empty()) {
+                auto mapId = [&](uint32_t id) -> uint32_t {
+                    auto it = idRemap.find(id);
+                    return (it != idRemap.end()) ? it->second : id;
+                };
+                for (auto& q : loaded.multiActions) q.trooperId = mapId(q.trooperId);
+                for (auto& r : loaded.syncRules) {
+                    for (auto& p : r.participants) p.trooperId = mapId(p.trooperId);
+                }
+                for (auto& sq : loaded.squads) {
+                    for (auto& mid : sq.memberIds) mid = mapId(mid);
+                    for (auto& so : sq.singleOps) so.assignedTrooperId = mapId(so.assignedTrooperId);
                 }
             }
             tps::multi_action::ReplaceAllQueues(loaded.multiActions);
@@ -457,7 +481,35 @@ void HandleHotkeysAndCtrlClick(const std::vector<tps::TrooperSnapshot>& troopers
             }
             bool hasOpenSplit = !sq->splits.empty() && sq->splits.back().mergeWpIndex < 0;
             if (hasOpenSplit) {
-                tps::squad_formation::MarkMergePoint(sid, wpIdx, true, 0);
+                std::vector<tps::SyncParticipant> participants;
+                for (uint32_t mid : sq->memberIds) {
+                    tps::SyncParticipant sp{};
+                    sp.trooperId = mid;
+                    sp.wpIndex = wpIdx;
+                    for (const auto& t : troopers) {
+                        if (t.entityId == mid) {
+                            if (wpIdx >= 0 && static_cast<size_t>(wpIdx) < t.pathPoints.size()) {
+                                sp.anchorPos = t.pathPoints[static_cast<size_t>(wpIdx)];
+                            } else if (!t.pathPoints.empty()) {
+                                sp.anchorPos = t.pathPoints.back();
+                                sp.wpIndex = static_cast<int32_t>(t.pathPoints.size()) - 1;
+                            } else {
+                                sp.anchorPos = t.origin;
+                            }
+                            break;
+                        }
+                    }
+                    participants.push_back(sp);
+                }
+                uint32_t mergeSyncId = 0;
+                if (!participants.empty()) {
+                    mergeSyncId = tps::sync_points::CreateAllReachBarrierRule(
+                        sq->name + " Merge", participants, 0);
+                }
+                tps::squad_formation::MarkMergePoint(sid, wpIdx, true, mergeSyncId);
+                if (mergeSyncId != 0) {
+                    tps::net::Broadcast(tps::net::MsgType::SyncRuleSync, tps::sync_points::EncodeAllRules());
+                }
             } else {
                 tps::squad_formation::MarkSplitPoint(sid, wpIdx);
             }

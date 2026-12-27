@@ -1,34 +1,68 @@
-# Tactical Planning Suite — Architecture & Design
+# 战术规划增强套件 — 架构与设计文档 / Architecture & Design
 
-## 1. Overview
+## 1. 项目概述（中文）
 
-**Tactical Planning Suite (`tactical_planning_suite.dll`)** is a native x64 C++17 quality-of-life and tactical planning mod for *Door Kickers 2: Task Force North* (v1.16+, built for `dk2ml` API v3). It enhances tactical planning and execution while maintaining full co-op multiplayer synchronization and bilingual UI (English / Simplified Chinese).
+**战术规划增强套件（`tactical_planning_suite.dll`）** 是一款面向《破门而入2》（Door Kickers 2: Task Force North v1.16+）的 x64 原生 C++17 Mod，基于官方沙盒支持的 `dk2ml`（API v3）构建，提供 6 大规划与执行增强功能、联机同步以及中英双语界面。
+
+### 功能范围
+1. **规划路线暂存与读取（`plan_staging`）**：按地图哈希隔离存至 `GetConfigDir()/plans/`（5 个快速槽位 + 自定义命名槽位），完整保存本地干员路径、全部原生动作、多顺序操作队列、自定义同步点与编队数据；读取时按实体 ID 优先、干员名称回退匹配。
+2. **单点多顺序操作队列（`multi_action`）**：单个路径点支持挂载有序操作列表（如蹲伏 → 换弹 → 投掷闪光弹 → 踢门）；干员到达锚点（X-Y 地面平面半径判定）后挂载当前队首操作，Host 监听动作完成回调并无缝切换下一项，全部完成后释放移动。
+3. **组队协同行动（`squad_formation`）**：`Ctrl + 左键` 点击干员编组，支持 5 种战术队形（纵队、双列纵队、横队、楔形、交错纵队），结合引擎原生 `Pathfinder` 避障（使用动态解析掩码 `COL_WORLD | COL_SOLID | COL_MOVEMENT_BLOCK | COL_INACCESSIBLE`）；支持 Split 分支保留各队员独立路径及 Merge 汇合自动创建屏障同步；单人交互点支持读取干员背包装备名自动择优或手动指定。
+4. **多种自定义同步点（`sync_points`）**：无限编号规则 `S1..Sn`，支持单向等待他人到达（拒绝同兵自死锁）、多人屏障同时释放及 0~10 秒可选延时；以 `Waypoints::m_iCurrentIndex` + X-Y 平面到达半径双条件判定。
+5. **倍速模式（`speed_control`）**：支持 `0.25x ~ 4.0x` 多档倍速，通过 `dk2ml::Hook` 安全挂钩 `GameServer::Update` 调节 `GameServer::m_gameSpeed`，禁用或回放时自动恢复 `1.0x`，尊重原版 `L` 慢动作，联机按房主权限同步。
+6. **悬停路线状态预览（`path_hover`）**：从 `currentWpIndex` 起沿干员剩余路线推演所有原生与队列动作，按屏幕投影点精确插值距离与预计耗时，以无焦点透明 Tooltip 展示隐蔽/蹲伏/奔跑/静音/速度同步/ROE/朝向/队列与同步状态。
+
+### 联机同步双层架构
+- **第一层（原生协议优先）**：路线读取、编队生成的各成员路径与原生动作通过游戏原生 `Human_Client::NotifyServerOfPathModification` / `Human_Server::OnPlayerRequestedWaypointCreation` 提交，严格校验 `Human_Client::Net_CanLocalClientControl`，确保联机原生可见且不越权操作队友干员。
+- **第二层（扩展协议总线 `NetBus`）**：
+  - 使用不可见魔术头 `\x01TPS\x02` 封装带版本号与 IEEE CRC32 校验的紧凑控制帧，超长负载自动分片并按 `(sender, msgId)` 乱序重组。
+  - 发送端直接调用 `GameClient::Net_AddNetworkCommand(true, CCMD_CHAT_MSG, NET_ALL, ...)` + `BitPacker::WriteBytes`，彻底绕过 `Net_SendChatMessage` 的 63 字节截断限制。
+  - Host 在 `GameServer::Net_OnClientCommand` 通过 PDB 解析的 `BitPacker` 字段无副作用读取帧、`sClient::index` 读取真实发件人、执行联机倍速权限校验，并通过 `GameServer::Net_AddNetworkCommand(..., SCMD_CHAT_MSG, targetMask, ...)`（保留 8-bit 发件人前缀）仅向已握手安装本 Mod 的客户端定向中继；客户端在 `GameClient::Net_ProcessCommand` 跳过首字节解析消费并返回 `DK2ML_SKIP_ORIGINAL`，确保所有玩家（含未装 Mod 队友）聊天框零污染。
+
+### `dk2ml` 安全与工程规范
+- 全部游戏钩子严格使用 `dk2ml::Hook`（SafeHook），严禁硬编码地址、偏移、原始 Detour 或字节补丁。
+- 所有函数、字段偏移、类型大小与枚举均在 `DK2ML_PluginInit` 动态解析；ImGui 结构体参数严格遵守 x64 Microsoft ABI（`const ImVec2*`、`const RawActionWP*` 及精确重载修饰名）。
+- 所有配置文件与暂存计划严格写入 `api->GetConfigDir()`；交互式窗口与 HUD 倍速条遵循 R28 仅在 ImGui 需要输入时捕获游戏输入。
+
+### 目录结构
+```text
+door-kickers-mod/
+├── CMakeLists.txt
+├── docs/
+│   ├── README.md              # 项目总览与使用文档（中英双语）
+│   ├── DESIGN.md              # 架构与设计文档（中英双语）
+│   └── TEST_CASES.md          # 完整测试用例与验收矩阵（中英双语）
+├── dk2ml/                     # dk2ml API v3 头文件
+├── mod/                       # Steam 创意工坊资源（mod.xml, mod_image.jpg）
+├── src/
+│   ├── plugin_main.cpp        # 插件入口、SafeHook、热键与事件路由
+│   ├── core/                  # types, symbols, i18n, config, game_bridge
+│   ├── net/                   # net_bus（联机可靠分片总线）
+│   ├── features/              # 6 大功能模块实现
+│   └── ui/                    # ImGui 战术面板、HUD 倍速条与 2D 叠加层
+├── tests/                     # 7 套独立 C++17 单元测试（130 用例 / 8,657 断言）
+└── tools/                     # build.ps1, test.ps1, install.ps1, package.ps1
+```
+
+---
+
+## 2. Architecture & Design (English)
+
+**Tactical Planning Suite (`tactical_planning_suite.dll`)** is a native x64 C++17 quality-of-life and tactical planning mod for *Door Kickers 2: Task Force North* (v1.16+, built for `dk2ml` API v3). It enhances tactical planning and execution while maintaining full co-op multiplayer synchronization and bilingual UI (Simplified Chinese / English).
 
 ### Feature Scope
-1. **Plan Staging & Recall (`plan_staging`)**: Save and load full tactical plans per map (5 quick slots + named slots), covering local player's troopers, waypoints, native actions, queued multi-actions, custom sync points, and squad groups.
-2. **Multi-Action Waypoint Queue (`multi_action`)**: Attach an ordered sequence of actions to a single waypoint (e.g. Crouch -> Reload -> Throw Flash -> Kick Door). Engine always hosts the active front action natively while the authoritative host advances subsequent actions seamlessly on completion.
-3. **Squad & Formation Movement (`squad_formation`)**: `Ctrl + Click` troopers to form squads; supports 5 tactical formations (Column, Double Column, Line, Wedge, Staggered), pathfinder collision-safe offset routing, split/merge segments, and automatic or manual operator assignment for single-operator interactions (doors, breaches, bombs, objectives).
-4. **Advanced Custom Sync Points (`sync_points`)**: Unlimited custom sync rules (`S1..Sn`) supporting one-way Wait-For-Target (A waits until B reaches node Q), multi-trooper Barrier (all assigned troopers reach their nodes then release simultaneously), and optional post-arrival delay.
-5. **Game Speed Multiplier (`speed_control`)**: Multi-step simulation speed (`0.25x` to `4.0x`) via safe-hooking `GameServer::Update` and adjusting `GameServer::m_gameSpeed`, respecting vanilla slow-motion and replay playback, synchronized in co-op.
-6. **Path Hover State Tooltip (`path_hover`)**: Hovering over any path segment simulates the trooper's state along the path up to the hovered waypoint and displays concealment/stealth, stance (crouch/stand), sprint, silent mode, speed sync, ROE, queued actions, sync point status, and estimated ETA.
+1. **Plan Staging & Recall (`plan_staging`)**: Save and load full tactical plans per map (5 quick slots + named slots) under `GetConfigDir()/plans/`, covering local player's troopers, waypoints, all native actions, queued multi-actions, custom sync points, and squad groups, with trooper-name fallback across mission restarts.
+2. **Multi-Action Waypoint Queue (`multi_action`)**: Attach an ordered sequence of actions to a single waypoint (e.g. Crouch -> Reload -> Throw Flash -> Kick Door). Once the trooper physically arrives at the anchor point on the X-Y ground plane, the host mounts the front action and advances subsequent actions seamlessly upon completion.
+3. **Squad & Formation Movement (`squad_formation`)**: `Ctrl + Click` troopers to form squads; supports 5 tactical formations (Column, Double Column, Line, Wedge, Staggered), pathfinder collision-safe offset routing (`COL_WORLD | COL_SOLID | COL_MOVEMENT_BLOCK | COL_INACCESSIBLE`), split-segment preservation, merge auto-barriers, and automatic (equipment/distance/health scored) or manual operator assignment for single-operator interactions.
+4. **Advanced Custom Sync Points (`sync_points`)**: Unlimited custom sync rules (`S1..Sn`) supporting one-way Wait-For-Target (rejecting self-deadlocks), multi-trooper All-Reach Barriers, and optional 0-10s post-arrival delay, evaluated using `Waypoints::m_iCurrentIndex` + X-Y ground-plane arrival radius.
+5. **Game Speed Multiplier (`speed_control`)**: Multi-step simulation speed (`0.25x` to `4.0x`) via safe-hooking `GameServer::Update` and adjusting `GameServer::m_gameSpeed` with clean restoration to `1.0x`, respecting vanilla slow-motion and replay playback, synchronized in co-op with host permission enforcement.
+6. **Path Hover State Tooltip (`path_hover`)**: Hovering over any active path segment from `currentWpIndex` onward simulates the trooper's state and displays concealment/stealth, stance, sprint, silent mode, speed sync, ROE, look mode, queued actions, sync point status, and interpolated ETA.
 
-## 2. Co-op Multiplayer Architecture
+### Co-op Multiplayer Architecture
+- **Layer 1 — Native Protocol First**: Restored paths, formation-generated member paths, and native actions are committed through `Human_Client::NotifyServerOfPathModification` / `Human_Server::OnPlayerRequestedWaypointCreation`, gated by `Human_Client::Net_CanLocalClientControl`.
+- **Layer 2 — Mod Extension Bus (`NetBus`)**: Extended metadata is serialized into compact versioned, CRC32-checked frames (`\x01TPS\x02`) with automatic chunking and out-of-order reassembly. Clients send frames via `GameClient::Net_AddNetworkCommand` (`CCMD_CHAT_MSG`, `reliable=true`) + `BitPacker::WriteBytes` (bypassing the 63-byte cap in `Net_SendChatMessage`). Safe hooks on `GameServer::Net_OnClientCommand` and `GameClient::Net_ProcessCommand` inspect `BitPacker` non-destructively via PDB-resolved fields, relay selectively to known modded peers via `GameServer::Net_AddNetworkCommand` (`SCMD_CHAT_MSG`, preserving the 8-bit sender prefix), and return `DK2ML_SKIP_ORIGINAL` to keep player chat clean.
 
-Door Kickers 2 runs an authoritative `GameServer` (local host in singleplayer or co-op host) and `GameClient` instances.
-
-- **Layer 1 — Native Protocol First**: Restored paths, formation-generated member paths, and single-operator interaction assignments are committed through the game's native path modification and waypoint creation functions (`Human_Client::NotifyServerOfPathModification`, `ActionWP_Client::RequestActionWaypointCreation`, etc.), strictly gated by `Human_Client::Net_CanLocalClientControl`.
-- **Layer 2 — Mod Extension Bus (`NetBus`)**: Extended metadata (multi-action queues, custom sync rules, squad definitions, speed sync) is serialized into compact versioned packets framed with a non-printable magic header (`\x01TPS\x02`) and automatically chunked/reassembled for large payloads. Clients transmit frames via `GameClient::Net_AddNetworkCommand` (`CCMD_CHAT_MSG`, `reliable=true`) + `BitPacker::WriteBytes` (avoiding the 63-byte truncation in `Net_SendChatMessage`). Safe hooks on `GameServer::Net_OnClientCommand` and `GameClient::Net_ProcessCommand` read `BitPacker` slices non-destructively via PDB-resolved fields, relay frames selectively to known modded peers via `GameServer::Net_AddNetworkCommand` (`SCMD_CHAT_MSG`, preserving the 8-bit sender index prefix), and return `DK2ML_SKIP_ORIGINAL` so player chat stays clean for both modded and unmodded peers.
-- **Authority & Safety**: Host executes multi-action mounting/advancement, spatial sync point arrival/release (combining `Waypoints::m_iCurrentIndex` with 2D arrival radius), and speed stepping authoritatively (enforcing configured co-op speed permissions) and broadcasts updates to modded clients. Pathfinder queries use dynamically resolved movement-blocking flags (`COL_WORLD | COL_SOLID | COL_MOVEMENT_BLOCK | COL_INACCESSIBLE`).
-
-## 3. Compliance with `dk2ml` Safety Rules
-
-- All game functions are hooked exclusively through `dk2ml::Hook` (`CreateSafeHook`), never raw detours or byte patches.
-- All symbols, struct field offsets, type sizes, and enum values are resolved dynamically by name at `DK2ML_PluginInit` (`dk2ml::ResolveAll`), never hardcoded.
-- User data and staged plans are stored solely under `api->GetConfigDir()`.
-- ImGui overlays capture game input only while `ImGuiIO::WantCaptureMouse` or `WantCaptureKeyboard` is active; non-interactive HUD overlays and hover tooltips never capture input.
-
-## 4. Verification Strategy
-
-1. **Unit Tests (`tests/`)**: Standalone C++17 test suites validating serialization, multi-action queue state transitions, formation geometry & single-operator scoring, sync point barrier/dependency graphs, speed state machine, path hover simulation, NetBus framing/parsing, and bilingual i18n coverage.
-2. **Real PDB Dry-Run (`symtest.exe`)**: Verifies every symbol/field/enum against `DoorKickers2.pdb` and asserts `DK2ML_PluginInit` returns `0` with exit code `0`.
-3. **In-Game Sandboxed Verification**: Tested under `DoorKickers2_sandbox.exe` in singleplayer and co-op scenarios.
+### Compliance with `dk2ml` Safety Rules
+- Exclusively uses `dk2ml::Hook` (`CreateSafeHook`) — no raw detours or byte patches.
+- All symbols, field offsets, type sizes, and enums are resolved dynamically at init; all x64 MSVC ABI conventions (`const ImVec2*`, `const RawActionWP*`, exact decorated overload names) are strictly followed.
+- All persisted files live under `api->GetConfigDir()`. Interactive ImGui panels and HUD bar capture input only when ImGui requires it (R28).

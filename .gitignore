@@ -1,0 +1,11 @@
+build/
+dist/
+*.log
+*.pdb
+*.tmp
+.vscode/
+.idea/
+*.user
+publics.txt
+types.txt
+symtest.log

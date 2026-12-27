@@ -1,0 +1,37 @@
+<Mod
+	title="Tactical Planning Suite (战术规划增强套件)"
+	gameVersion="116"
+	author="TacticalOps"
+	tags="UI,Other,Native DLL code"
+	languageMod=""
+	changeNotes="v1.0.0: Initial release with Plan Staging, Multi-Action Waypoints, Squad Formations, Custom Sync Points, Speed Multiplier, Path Hover State Preview, Co-op Sync, and English/Chinese UI."
+	description="[h1]Tactical Planning Suite / 战术规划增强套件[/h1]
+Comprehensive tactical planning &amp; control enhancements for Door Kickers 2 with Co-op Multiplayer synchronization and English / Simplified Chinese UI.
+
+面向《破门而入2》的全方位战术规划与操作优化 Mod，支持联机同步与中英双语界面。
+
+[hr][/hr]
+
+[h2]Features / 核心功能[/h2]
+[list]
+[*] [b]Plan Staging &amp; Recall / 路线暂存与读取[/b] — Save and restore full tactical plans per map (5 quick slots + named slots), including paths, actions, action queues, sync points, and squads.
+[*] [b]Multi-Action Waypoints / 单点多顺序操作[/b] — Queue multiple sequential actions on a single waypoint (e.g., Crouch → Reload → Flashbang → Kick Door) with visual order badges.
+[*] [b]Squad &amp; Formation Movement / 组队协同行动[/b] — Ctrl+Click troopers to form squads, pick from 5 formations (Column, Double Column, Line, Wedge, Staggered), split/merge paths, and auto-pick or manually assign single-operator interactions.
+[*] [b]Custom Sync Points / 多种自定义同步点[/b] — Unlimited sync points (S1..Sn): wait for another trooper to reach a specific node, multi-trooper barrier synchronization, and optional arrival delay.
+[*] [b]Game Speed Multiplier / 倍速模式[/b] — Switch between 0.25x, 0.5x, 1.0x, 1.5x, 2.0x, 3.0x, and 4.0x via hotkeys or HUD controls, synced across co-op players.
+[*] [b]Path Hover State Tooltip / 悬停路线状态预览[/b] — Hover over any path segment to see predicted stance (crouch/stand), concealment/stealth, sprint, silent mode, speed sync, ROE, queued actions, sync info, and estimated ETA.
+[/list]
+
+[hr][/hr]
+
+[h2]Requirements / 使用前置[/h2]
+[b]Requires Door Kickers 2 Modloader (dk2ml v2.1.0+, API v3)[/b]:
+https://github.com/gabrweu/doorkickers-modloader
+
+1. Install dk2ml into your Door Kickers 2 installation folder.
+2. Subscribe and enable this mod in the in-game Mods menu.
+3. Restart the game using [b]DoorKickers2_sandbox.exe[/b].
+4. For Co-op multiplayer, all players should enable this mod for full synchronization of extended features.
+
+需要安装 [b]Door Kickers 2 Modloader (dk2ml v2.1.0+)[/b]，启用 Mod 后请通过游戏目录下的 [b]DoorKickers2_sandbox.exe[/b] 重启运行；联机模式建议所有玩家均启用本 Mod 以获得完整同步体验。"
+/>

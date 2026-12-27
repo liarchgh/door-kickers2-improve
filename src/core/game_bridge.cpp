@@ -1,9 +1,12 @@
 #include "core/game_bridge.h"
 
 #include <windows.h>
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
 #include "core/symbols.h"
 
 namespace tps::bridge {
@@ -494,6 +497,193 @@ bool GetServerTrooperCurrentWpIndex(uint32_t trooperId, int32_t& outIndex, Vec3*
         *outPos = sym::Entity_Common_m_origin(hs);
     }
     return true;
+}
+
+bool FindPendingServerActionAtWaypoint(uint32_t trooperId, int32_t wpIndex, const Vec3& origin,
+                                       int32_t& outExistingWpIdx, Vec3& outExistingAnchor) {
+    if (!sym::ActionWP_Server_typeList.Resolved()) return false;
+    auto* head = &(*sym::ActionWP_Server_typeList);
+    auto* node = head->next;
+    int guard = 0;
+    while (node && node != head && ++guard < kMaxEntityListWalk) {
+        if (node->owner) {
+            bool triggered = sym::ActionWP_Server_m_alreadyTriggered(node->owner);
+            const auto& raw = sym::ActionWP_Server_m_action(node->owner);
+            if (!triggered && raw.ownerId == trooperId && raw.type > 0) {
+                bool sameIdx = (wpIndex >= 0 && raw.wpIndex == wpIndex);
+                float dx = raw.origin.x - origin.x;
+                float dz = raw.origin.z - origin.z;
+                bool nearPos = (dx * dx + dz * dz) <= (0.45f * 0.45f);
+                if (sameIdx || nearPos) {
+                    outExistingWpIdx = raw.wpIndex;
+                    outExistingAnchor = raw.origin;
+                    return true;
+                }
+            }
+        }
+        node = node->next;
+    }
+    return false;
+}
+
+namespace {
+bool g_iconCacheBuilt = false;
+std::unordered_map<int32_t, GameIconInfo> g_actionIconCache;
+
+bool LookupTextureHandle(uint32_t texHandle, GameIconInfo& out) {
+    out = GameIconInfo{};
+    if (texHandle == 0 || !sym::g_textureManager.Resolved() || !*sym::g_textureManager ||
+        !sym::TextureManagerImpl_m_pTextures.Resolved() || !sym::TextureManagerImpl_m_numTextures.Resolved() ||
+        !sym::Texture_id.Resolved() || !sym::Texture_size.Resolved()) {
+        return false;
+    }
+    void* tm = *sym::g_textureManager;
+    uint8_t* arr = sym::TextureManagerImpl_m_pTextures(tm);
+    int32_t num = sym::TextureManagerImpl_m_numTextures(tm);
+    size_t stride = static_cast<size_t>(sym::Texture_size.Get());
+    if (!arr || num <= 0 || stride == 0 || texHandle >= static_cast<uint32_t>(num)) {
+        return false;
+    }
+    uint8_t* texPtr = arr + static_cast<size_t>(texHandle) * stride;
+    uint32_t glId = sym::Texture_id(texPtr);
+    if (glId == 0) return false;
+
+    out.texId = reinterpret_cast<void*>(static_cast<uintptr_t>(glId));
+    if (sym::Texture_bAtlassed.Resolved() && sym::Texture_atlasCoordsMin.Resolved() &&
+        sym::Texture_atlasCoordsMax.Resolved() && sym::Texture_bAtlassed(texPtr)) {
+        Vec2 uvMin = sym::Texture_atlasCoordsMin(texPtr);
+        Vec2 uvMax = sym::Texture_atlasCoordsMax(texPtr);
+        out.uv0 = ImVec2{uvMin.x, uvMin.y};
+        out.uv1 = ImVec2{uvMax.x, uvMax.y};
+    } else {
+        out.uv0 = ImVec2{0.0f, 0.0f};
+        out.uv1 = ImVec2{1.0f, 1.0f};
+    }
+    out.valid = true;
+    return true;
+}
+
+std::string ToLowerAscii(const std::string& s) {
+    std::string r = s;
+    for (char& c : r) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return r;
+}
+
+const char* ActionIconFilePattern(int32_t actionType) {
+    switch (actionType) {
+        case 1: return "waypoints/reload";
+        case 2: return "waypoints/switch";
+        case 3: return "concealed_covert";
+        case 8: return "waypoints/sprint";
+        case 9: return "waypoints/crouch_toggle";
+        case 10: return "waypoints/go_silent";
+        case 11: return "waypoints/always_wait";
+        case 12: return "waypoints/speed_sync";
+        case 20: return "waypoints/door_kick";
+        case 21: return "waypoints/door_open";
+        case 22: return "waypoints/door_close";
+        case 23: return "waypoints/flash";
+        case 24: return "waypoints/breach";
+        case 25: return "waypoints/jump";
+        case 26: return "waypoints/spycam";
+        case 27: return "waypoints/crowbar";
+        case 29: return "waypoints/hammer";
+        case 30: return "waypoints/lockpick";
+        case 33: return "waypoints/defuse";
+        case 35: return "waypoints/boltcutter";
+        case 39: return "waypoints/interact";
+        default: return nullptr;
+    }
+}
+
+void EnsureActionIconCacheBuilt() {
+    if (g_iconCacheBuilt) return;
+    if (!sym::g_textureManager.Resolved() || !*sym::g_textureManager ||
+        !sym::TextureManagerImpl_m_pTextures.Resolved() || !sym::TextureManagerImpl_m_numTextures.Resolved() ||
+        !sym::Texture_fileName.Resolved() || !sym::Texture_size.Resolved()) {
+        return;
+    }
+    void* tm = *sym::g_textureManager;
+    uint8_t* arr = sym::TextureManagerImpl_m_pTextures(tm);
+    int32_t num = sym::TextureManagerImpl_m_numTextures(tm);
+    size_t stride = static_cast<size_t>(sym::Texture_size.Get());
+    if (!arr || num <= 0 || stride == 0) return;
+
+    int32_t safeNum = std::min<int32_t>(num, 16384);
+    int fnOff = sym::Texture_fileName.Offset();
+
+    // Scan loaded textures once to map action waypoint path/normal icons
+    static const int32_t kKnownTypes[] = {1, 2, 3, 8, 9, 10, 11, 12, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 33, 35, 39};
+    for (int32_t idx = 1; idx < safeNum; ++idx) {
+        uint8_t* texPtr = arr + static_cast<size_t>(idx) * stride;
+        const char* fn = reinterpret_cast<const char*>(texPtr + fnOff);
+        std::string lower = ToLowerAscii(ReadCStringSafe(fn, 256));
+        if (lower.empty()) continue;
+        bool isPathIcon = (lower.find("_path") != std::string::npos);
+        bool isNormalIcon = (lower.find("_normal") != std::string::npos);
+        for (int32_t act : kKnownTypes) {
+            const char* pat = ActionIconFilePattern(act);
+            if (!pat) continue;
+            if (lower.find(pat) != std::string::npos) {
+                auto it = g_actionIconCache.find(act);
+                // Prefer _path icons over _normal, and prefer any match over none
+                if (it == g_actionIconCache.end() || isPathIcon) {
+                    GameIconInfo info{};
+                    if (LookupTextureHandle(static_cast<uint32_t>(idx), info)) {
+                        if (isPathIcon || isNormalIcon || it == g_actionIconCache.end()) {
+                            g_actionIconCache[act] = info;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    g_iconCacheBuilt = !g_actionIconCache.empty();
+}
+} // namespace
+
+void ResetIconCache() {
+    g_iconCacheBuilt = false;
+    g_actionIconCache.clear();
+}
+
+GameIconInfo GetActionIcon(int32_t actionType) {
+    EnsureActionIconCacheBuilt();
+    auto it = g_actionIconCache.find(actionType);
+    if (it != g_actionIconCache.end()) return it->second;
+    return GameIconInfo{};
+}
+
+GameIconInfo GetStatusIcon(StatusIconKind kind) {
+    GameIconInfo out{};
+    switch (kind) {
+        case StatusIconKind::Concealed:
+            if (sym::g_covertStatusTexture.Resolved()) LookupTextureHandle(*sym::g_covertStatusTexture, out);
+            return out;
+        case StatusIconKind::Suspicious:
+            if (sym::g_suspiciousStatusTexture.Resolved()) LookupTextureHandle(*sym::g_suspiciousStatusTexture, out);
+            return out;
+        case StatusIconKind::InShadow:
+            if (sym::g_inShadowStatusTexture.Resolved()) LookupTextureHandle(*sym::g_inShadowStatusTexture, out);
+            return out;
+        case StatusIconKind::Silent:
+            if (sym::g_goSilentStatusTexture.Resolved()) LookupTextureHandle(*sym::g_goSilentStatusTexture, out);
+            return out;
+        case StatusIconKind::AlwaysWait:
+            if (sym::g_alwaysWaitStatusTexture.Resolved()) LookupTextureHandle(*sym::g_alwaysWaitStatusTexture, out);
+            return out;
+        case StatusIconKind::SpeedSync:
+            if (sym::g_speedSyncStatusTexture.Resolved()) LookupTextureHandle(*sym::g_speedSyncStatusTexture, out);
+            return out;
+        case StatusIconKind::Crouch:
+            return GetActionIcon(9);
+        case StatusIconKind::Sprint:
+            return GetActionIcon(8);
+        default:
+            return out;
+    }
 }
 
 bool DetectChineseGameLocale() {

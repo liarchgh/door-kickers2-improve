@@ -107,6 +107,9 @@ struct ModConfig {
     float defaultFormationSpacing = 1.25f;
     float hoverHitRadiusPx = 18.0f;
     float defaultCustomSpeed = 2.0f;
+    float panelBgAlpha = 0.88f;
+    float panelWidth = 900.0f;
+    float panelHeight = 740.0f;
     bool showHudSpeedBar = true;
     bool showOverlayBadges = true;
 
@@ -118,6 +121,33 @@ struct ModConfig {
     int vkQuickSavePlan = 0x79;   // F10
     int vkQuickLoadPlan = 0x7A;   // F11
     int vkSquadSplitMerge = 0x4D; // Ctrl+Shift+M
+    int vkSquadModifier = 0x12;   // VK_MENU (Alt) — rebindable: Alt(0x12) / Ctrl(0x11) / Shift(0x10)
+    int vkUndo = 0x5A;            // Ctrl+Z
+    int vkRedo = 0x59;            // Ctrl+Y
+};
+
+enum class StatusIconKind : int {
+    None = 0,
+    Concealed = 1,
+    Suspicious = 2,
+    Spotted = 3,
+    InShadow = 4,
+    Crouch = 5,
+    Standing = 6,
+    Sprint = 7,
+    Silent = 8,
+    AlwaysWait = 9,
+    SpeedSync = 10,
+    GoCode = 11,
+    MultiAction = 12,
+    SyncPoint = 13,
+};
+
+struct GameIconInfo {
+    void* texId = nullptr; // OpenGL GLuint cast to ImTextureID
+    ImVec2 uv0{0.0f, 0.0f};
+    ImVec2 uv1{1.0f, 1.0f};
+    bool valid = false;
 };
 
 // Lightweight snapshot of a single trooper read from engine
@@ -163,6 +193,7 @@ struct WaypointActionQueue {
     Vec3 anchorPos{};
     int32_t activeIndex = 0;      // index currently mounted on the game's ActionWP
     bool completed = false;
+    bool hasNativeFirst = false;  // true when Action #1 is a native ActionWP and items[] are follow-ups (#2, #3...)
     std::vector<QueuedAction> items;
 };
 

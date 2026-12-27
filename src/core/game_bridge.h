@@ -51,6 +51,14 @@ bool RelayServerModFrame(void* gameServer, uint32_t senderClientIndex, uint32_t 
 // Server-side trooper waypoint progress & world position query (host only)
 bool GetServerTrooperCurrentWpIndex(uint32_t trooperId, int32_t& outIndex, Vec3* outPos = nullptr);
 bool IsServerActionAlive(void* awpPtr);
+// Checks if a pending (untriggered) native ActionWP_Server already exists on this trooper at/near wpIndex.
+bool FindPendingServerActionAtWaypoint(uint32_t trooperId, int32_t wpIndex, const Vec3& origin,
+                                       int32_t& outExistingWpIdx, Vec3& outExistingAnchor);
+
+// Native game icon texture lookup (OpenGL ImTextureID + atlas UVs from TextureManagerImpl)
+void ResetIconCache();
+GameIconInfo GetActionIcon(int32_t actionType);
+GameIconInfo GetStatusIcon(StatusIconKind kind);
 
 // Detect if simplified Chinese localization is active
 bool DetectChineseGameLocale();

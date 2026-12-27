@@ -11,6 +11,7 @@ namespace tps::squad_formation {
 
 using ObstacleQueryFn = std::function<bool(const Vec2&)>;
 using ClosestClearFn = std::function<bool(const Vec2&, Vec2&)>;
+using LineHitsFn = std::function<bool(const Vec2&, const Vec2&)>;
 
 void Reset();
 
@@ -47,15 +48,18 @@ struct MemberGeneratedPath {
 
 Vec2 ComputeFormationLocalOffset(FormationType formation, size_t memberSlotIndex, size_t totalMembers, float spacing);
 
-// Generates obstacle-safe paths for squad members.
-// When existingMemberPaths is provided, waypoints strictly inside a split segment preserve
-// each member's existing independent waypoints instead of overwriting them with the leader's path.
+// Generates smooth, obstacle-safe paths for squad members on the X-Z ground plane.
+// - existingMemberPaths: preserves independent waypoints strictly inside split segments.
+// - memberOrigins: optional starting positions for smooth origin blend-in (avoids start U-turns).
+// - lineHitsFn: optional segment collision test for corridor smoothing and LOS simplification.
 std::vector<MemberGeneratedPath> GenerateFormationPaths(
     const SquadGroup& squad,
     const std::vector<Vec3>& leaderPath,
     const ObstacleQueryFn& isClearFn = nullptr,
     const ClosestClearFn& closestClearFn = nullptr,
-    const std::unordered_map<uint32_t, std::vector<Vec3>>* existingMemberPaths = nullptr);
+    const std::unordered_map<uint32_t, std::vector<Vec3>>* existingMemberPaths = nullptr,
+    const std::unordered_map<uint32_t, Vec3>* memberOrigins = nullptr,
+    const LineHitsFn& lineHitsFn = nullptr);
 
 // Compact NetBus payload encode/decode
 std::string EncodeAllSquads();

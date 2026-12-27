@@ -1,11 +1,23 @@
 #pragma once
 
+#include <functional>
+#include <string>
 #include <vector>
 #include "core/types.h"
 
 namespace tps::ui {
 
+struct UiCallbacks {
+    std::function<void(const std::string& reason)> onBeforePlanMutate;
+    std::function<void(const std::string& reason)> onAfterPlanMutate;
+    std::function<bool(uint32_t squadId, const std::vector<TrooperSnapshot>& troopers)> onRegenerateSquadPaths;
+    std::function<bool()> onRequestUndo;
+    std::function<bool()> onRequestRedo;
+    std::function<void()> onSaveConfig;
+};
+
 void Init();
+void SetCallbacks(UiCallbacks callbacks);
 void ToggleMainPanel();
 bool IsMainPanelOpen();
 void SetStatusToast(const std::string& text, float durationSec = 2.5f);

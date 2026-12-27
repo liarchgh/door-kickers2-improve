@@ -14,6 +14,13 @@ extern dk2ml::Global<GameLinkedList<void>> Human_Client_typeList;
 extern dk2ml::Global<GameLinkedList<void>> ActionWP_Client_typeList;
 extern dk2ml::Global<GameLinkedList<void>> Human_Server_typeList;
 extern dk2ml::Global<GameLinkedList<void>> ActionWP_Server_typeList;
+extern dk2ml::Global<void*> g_textureManager;
+extern dk2ml::Global<uint32_t> g_covertStatusTexture;
+extern dk2ml::Global<uint32_t> g_suspiciousStatusTexture;
+extern dk2ml::Global<uint32_t> g_inShadowStatusTexture;
+extern dk2ml::Global<uint32_t> g_goSilentStatusTexture;
+extern dk2ml::Global<uint32_t> g_alwaysWaitStatusTexture;
+extern dk2ml::Global<uint32_t> g_speedSyncStatusTexture;
 
 // GameClient / Math functions
 extern dk2ml::Fn<Vec3*(const void* client, Vec3* out, float x, float y)> GameClient_ConvertScreenToMapCoords;
@@ -71,6 +78,10 @@ extern dk2ml::Fn<bool(const char* label, const char* preview, int flags)> ImGui_
 extern dk2ml::Fn<void()> ImGui_EndCombo;
 extern dk2ml::Fn<void(int idx, uint32_t col)> ImGui_PushStyleColorU32;
 extern dk2ml::Fn<void(int count)> ImGui_PopStyleColor;
+extern dk2ml::Fn<void(void* texId, const ImVec2* size, const ImVec2* uv0, const ImVec2* uv1, const ImVec4* tintCol, const ImVec4* borderCol)> ImGui_Image;
+extern dk2ml::Fn<void(const ImVec2* size, int cond)> ImGui_SetWindowSize;
+extern dk2ml::Fn<void(const ImVec2* size)> ImGui_Dummy;
+extern dk2ml::Fn<void()> ImGui_NewLine;
 extern dk2ml::Fn<void*()> ImGui_GetForegroundDrawList;
 
 // ImDrawList primitives: ALL ImVec2 args are const ImVec2& in Dear ImGui -> const ImVec2* in x64 ABI
@@ -80,6 +91,7 @@ extern dk2ml::Fn<void(void* dl, const ImVec2* center, float radius, uint32_t col
 extern dk2ml::Fn<void(void* dl, const ImVec2* pMin, const ImVec2* pMax, uint32_t col, float rounding, int flags, float thickness)> ImDrawList_AddRect;
 extern dk2ml::Fn<void(void* dl, const ImVec2* pMin, const ImVec2* pMax, uint32_t col, float rounding, int flags)> ImDrawList_AddRectFilled;
 extern dk2ml::Fn<void(void* dl, const ImVec2* pos, uint32_t col, const char* textBegin, const char* textEnd)> ImDrawList_AddText;
+extern dk2ml::Fn<void(void* dl, void* texId, const ImVec2* pMin, const ImVec2* pMax, const ImVec2* uvMin, const ImVec2* uvMax, uint32_t col)> ImDrawList_AddImage;
 
 // Fields: GameCommon / GameClient / GameServer / Camera / Map / BitPacker / sClient
 extern dk2ml::Field<int32_t> GameCommon_m_gameTime;
@@ -138,9 +150,21 @@ extern dk2ml::Field<bool> ActionWP_Server_m_alreadyTriggered;
 extern dk2ml::Field<bool> ActionWP_Server_m_actionStarted;
 extern dk2ml::Field<RawActionWP> ActionWP_Server_m_action;
 
-// Fields: ImGuiContext / ImGuiIO / ImGuiNextWindowData
+// Fields: TextureManagerImpl / Texture
+extern dk2ml::Field<uint8_t*> TextureManagerImpl_m_pTextures;
+extern dk2ml::Field<int32_t> TextureManagerImpl_m_numTextures;
+extern dk2ml::Field<uint32_t> Texture_id;
+extern dk2ml::Field<bool> Texture_bAtlassed;
+extern dk2ml::Field<Vec2> Texture_atlasCoordsMin;
+extern dk2ml::Field<Vec2> Texture_atlasCoordsMax;
+extern dk2ml::Field<uint8_t> Texture_fileName;
+extern dk2ml::TypeSize Texture_size;
+
+// Fields: ImGuiContext / ImGuiWindow / ImGuiIO / ImGuiNextWindowData
 extern dk2ml::Field<uint8_t> ImGuiContext_IO;
 extern dk2ml::Field<uint8_t> ImGuiContext_NextWindowData;
+extern dk2ml::Field<void*> ImGuiContext_CurrentWindow;
+extern dk2ml::Field<ImVec2> ImGuiWindow_Size;
 extern dk2ml::Field<ImVec2> ImGuiIO_DisplaySize;
 extern dk2ml::Field<bool> ImGuiIO_WantCaptureMouse;
 extern dk2ml::Field<bool> ImGuiIO_WantCaptureKeyboard;
@@ -177,12 +201,17 @@ extern dk2ml::Enum ImGuiCond_FirstUseEver;
 extern dk2ml::Enum ImGuiNextWinFlag_HasPos;
 extern dk2ml::Enum ImGuiNextWinFlag_HasSize;
 extern dk2ml::Enum ImGuiCol_WindowBg;
+extern dk2ml::Enum ImGuiCol_ChildBg;
+extern dk2ml::Enum ImGuiCol_PopupBg;
+extern dk2ml::Enum ImGuiCol_TitleBg;
+extern dk2ml::Enum ImGuiCol_TitleBgActive;
 extern dk2ml::Enum ImGuiCol_Text;
 
 // Safe helpers (every optional field & enum checked with .Resolved())
 void SetNextWindowPos(float x, float y, int cond, float pivotX = 0.0f, float pivotY = 0.0f);
 void SetNextWindowSize(float w, float h, int cond);
 bool GetImGuiMousePos(ImVec2& outPos, ImVec2& outDisplay);
+bool GetCurrentImGuiWindowSize(ImVec2& outSize);
 bool WantImGuiKeyboardCapture();
 bool ShouldCaptureImGuiInput(bool anyInteractiveWindowOpen, bool waitingKeyBind);
 

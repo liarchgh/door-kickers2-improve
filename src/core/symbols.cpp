@@ -10,6 +10,13 @@ dk2ml::Global<GameLinkedList<void>> Human_Client_typeList{"Human_Client::typeLis
 dk2ml::Global<GameLinkedList<void>> ActionWP_Client_typeList{"ActionWP_Client::typeList"};
 dk2ml::Global<GameLinkedList<void>> Human_Server_typeList{"Human_Server::typeList", dk2ml::Optional};
 dk2ml::Global<GameLinkedList<void>> ActionWP_Server_typeList{"ActionWP_Server::typeList", dk2ml::Optional};
+dk2ml::Global<void*> g_textureManager{"?g_textureManager@@3PEAVTextureManager@@EA", dk2ml::Optional};
+dk2ml::Global<uint32_t> g_covertStatusTexture{"?g_covertStatusTexture@@3IA", dk2ml::Optional};
+dk2ml::Global<uint32_t> g_suspiciousStatusTexture{"?g_suspiciousStatusTexture@@3IA", dk2ml::Optional};
+dk2ml::Global<uint32_t> g_inShadowStatusTexture{"?g_inShadowStatusTexture@@3IA", dk2ml::Optional};
+dk2ml::Global<uint32_t> g_goSilentStatusTexture{"?g_goSilentStatusTexture@@3IA", dk2ml::Optional};
+dk2ml::Global<uint32_t> g_alwaysWaitStatusTexture{"?g_alwaysWaitStatusTexture@@3IA", dk2ml::Optional};
+dk2ml::Global<uint32_t> g_speedSyncStatusTexture{"?g_speedSyncStatusTexture@@3IA", dk2ml::Optional};
 
 // GameClient / Math functions
 dk2ml::Fn<Vec3*(const void*, Vec3*, float, float)> GameClient_ConvertScreenToMapCoords{"GameClient::ConvertScreenToMapCoords"};
@@ -67,6 +74,10 @@ dk2ml::Fn<bool(const char*, const char*, int)> ImGui_BeginCombo{"ImGui::BeginCom
 dk2ml::Fn<void()> ImGui_EndCombo{"ImGui::EndCombo", dk2ml::Optional};
 dk2ml::Fn<void(int, uint32_t)> ImGui_PushStyleColorU32{"?PushStyleColor@ImGui@@YAXHI@Z", dk2ml::Optional};
 dk2ml::Fn<void(int)> ImGui_PopStyleColor{"ImGui::PopStyleColor", dk2ml::Optional};
+dk2ml::Fn<void(void*, const ImVec2*, const ImVec2*, const ImVec2*, const ImVec4*, const ImVec4*)> ImGui_Image{"?Image@ImGui@@YAXPEAXAEBUImVec2@@11AEBUImVec4@@2@Z", dk2ml::Optional};
+dk2ml::Fn<void(const ImVec2*, int)> ImGui_SetWindowSize{"?SetWindowSize@ImGui@@YAXAEBUImVec2@@H@Z", dk2ml::Optional};
+dk2ml::Fn<void(const ImVec2*)> ImGui_Dummy{"?Dummy@ImGui@@YAXAEBUImVec2@@@Z", dk2ml::Optional};
+dk2ml::Fn<void()> ImGui_NewLine{"?NewLine@ImGui@@YAXXZ", dk2ml::Optional};
 dk2ml::Fn<void*()> ImGui_GetForegroundDrawList{"?GetForegroundDrawList@ImGui@@YAPEAUImDrawList@@XZ", dk2ml::Optional};
 
 // ImDrawList primitives (verified decorated names taking const ImVec2&)
@@ -76,6 +87,7 @@ dk2ml::Fn<void(void*, const ImVec2*, float, uint32_t, int)> ImDrawList_AddCircle
 dk2ml::Fn<void(void*, const ImVec2*, const ImVec2*, uint32_t, float, int, float)> ImDrawList_AddRect{"?AddRect@ImDrawList@@QEAAXAEBUImVec2@@0IMHM@Z", dk2ml::Optional};
 dk2ml::Fn<void(void*, const ImVec2*, const ImVec2*, uint32_t, float, int)> ImDrawList_AddRectFilled{"?AddRectFilled@ImDrawList@@QEAAXAEBUImVec2@@0IMH@Z", dk2ml::Optional};
 dk2ml::Fn<void(void*, const ImVec2*, uint32_t, const char*, const char*)> ImDrawList_AddText{"?AddText@ImDrawList@@QEAAXAEBUImVec2@@IPEBD1@Z", dk2ml::Optional};
+dk2ml::Fn<void(void*, void*, const ImVec2*, const ImVec2*, const ImVec2*, const ImVec2*, uint32_t)> ImDrawList_AddImage{"?AddImage@ImDrawList@@QEAAXPEAXAEBUImVec2@@111I@Z", dk2ml::Optional};
 
 // Fields: GameCommon / GameClient / GameServer / Camera / Map / BitPacker / sClient
 dk2ml::Field<int32_t> GameCommon_m_gameTime{"GameCommon", "m_gameTime"};
@@ -134,9 +146,21 @@ dk2ml::Field<bool> ActionWP_Server_m_alreadyTriggered{"ActionWP_Server", "m_alre
 dk2ml::Field<bool> ActionWP_Server_m_actionStarted{"ActionWP_Server", "m_actionStarted"};
 dk2ml::Field<RawActionWP> ActionWP_Server_m_action{"ActionWP_Server", "m_action"};
 
+// Fields: TextureManagerImpl / Texture
+dk2ml::Field<uint8_t*> TextureManagerImpl_m_pTextures{"TextureManagerImpl", "m_pTextures", dk2ml::Optional};
+dk2ml::Field<int32_t> TextureManagerImpl_m_numTextures{"TextureManagerImpl", "m_numTextures", dk2ml::Optional};
+dk2ml::Field<uint32_t> Texture_id{"Texture", "id", dk2ml::Optional};
+dk2ml::Field<bool> Texture_bAtlassed{"Texture", "bAtlassed", dk2ml::Optional};
+dk2ml::Field<Vec2> Texture_atlasCoordsMin{"Texture", "atlasCoordsMin", dk2ml::Optional};
+dk2ml::Field<Vec2> Texture_atlasCoordsMax{"Texture", "atlasCoordsMax", dk2ml::Optional};
+dk2ml::Field<uint8_t> Texture_fileName{"Texture", "fileName", dk2ml::Optional};
+dk2ml::TypeSize Texture_size{"Texture", dk2ml::Optional};
+
 // Fields: ImGui
 dk2ml::Field<uint8_t> ImGuiContext_IO{"ImGuiContext", "IO", dk2ml::Optional};
 dk2ml::Field<uint8_t> ImGuiContext_NextWindowData{"ImGuiContext", "NextWindowData", dk2ml::Optional};
+dk2ml::Field<void*> ImGuiContext_CurrentWindow{"ImGuiContext", "CurrentWindow", dk2ml::Optional};
+dk2ml::Field<ImVec2> ImGuiWindow_Size{"ImGuiWindow", "Size", dk2ml::Optional};
 dk2ml::Field<ImVec2> ImGuiIO_DisplaySize{"ImGuiIO", "DisplaySize", dk2ml::Optional};
 dk2ml::Field<bool> ImGuiIO_WantCaptureMouse{"ImGuiIO", "WantCaptureMouse", dk2ml::Optional};
 dk2ml::Field<bool> ImGuiIO_WantCaptureKeyboard{"ImGuiIO", "WantCaptureKeyboard", dk2ml::Optional};
@@ -174,6 +198,10 @@ dk2ml::Enum ImGuiCond_FirstUseEver{"ImGuiCond_", "ImGuiCond_FirstUseEver", dk2ml
 dk2ml::Enum ImGuiNextWinFlag_HasPos{"ImGuiNextWindowDataFlags_", "ImGuiNextWindowDataFlags_HasPos", dk2ml::Optional};
 dk2ml::Enum ImGuiNextWinFlag_HasSize{"ImGuiNextWindowDataFlags_", "ImGuiNextWindowDataFlags_HasSize", dk2ml::Optional};
 dk2ml::Enum ImGuiCol_WindowBg{"ImGuiCol_", "ImGuiCol_WindowBg", dk2ml::Optional};
+dk2ml::Enum ImGuiCol_ChildBg{"ImGuiCol_", "ImGuiCol_ChildBg", dk2ml::Optional};
+dk2ml::Enum ImGuiCol_PopupBg{"ImGuiCol_", "ImGuiCol_PopupBg", dk2ml::Optional};
+dk2ml::Enum ImGuiCol_TitleBg{"ImGuiCol_", "ImGuiCol_TitleBg", dk2ml::Optional};
+dk2ml::Enum ImGuiCol_TitleBgActive{"ImGuiCol_", "ImGuiCol_TitleBgActive", dk2ml::Optional};
 dk2ml::Enum ImGuiCol_Text{"ImGuiCol_", "ImGuiCol_Text", dk2ml::Optional};
 
 void SetNextWindowPos(float x, float y, int cond, float pivotX, float pivotY) {
@@ -217,6 +245,18 @@ bool GetImGuiMousePos(ImVec2& outPos, ImVec2& outDisplay) {
     outPos = dk2ml::At<ImVec2>(ctx, io + ImGuiIO_MousePos.Offset());
     outDisplay = dk2ml::At<ImVec2>(ctx, io + ImGuiIO_DisplaySize.Offset());
     return outDisplay.x > 1.0f && outDisplay.y > 1.0f;
+}
+
+bool GetCurrentImGuiWindowSize(ImVec2& outSize) {
+    if (!GImGui.Resolved() || !ImGuiContext_CurrentWindow.Resolved() || !ImGuiWindow_Size.Resolved()) {
+        return false;
+    }
+    void* ctx = *GImGui;
+    if (!ctx) return false;
+    void* win = ImGuiContext_CurrentWindow(ctx);
+    if (!win) return false;
+    outSize = ImGuiWindow_Size(win);
+    return outSize.x > 1.0f && outSize.y > 1.0f;
 }
 
 bool WantImGuiKeyboardCapture() {

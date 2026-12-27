@@ -4,13 +4,23 @@
 
 **战术规划增强套件（`tactical_planning_suite.dll`）** 是一款面向《破门而入2》（Door Kickers 2: Task Force North v1.16+）的 x64 原生 C++17 Mod，基于官方沙盒支持的 `dk2ml`（API v3）构建，提供 6 大规划与执行增强功能、联机同步以及中英双语界面。
 
-### 功能范围
-1. **规划路线暂存与读取（`plan_staging`）**：按地图哈希隔离存至 `GetConfigDir()/plans/`（5 个快速槽位 + 自定义命名槽位），完整保存本地干员路径、全部原生动作、多顺序操作队列、自定义同步点与编队数据；读取时按实体 ID 优先、干员名称回退匹配。
-2. **单点多顺序操作队列（`multi_action`）**：单个路径点支持挂载有序操作列表（如蹲伏 → 换弹 → 投掷闪光弹 → 踢门）；干员到达锚点（引擎 X-Z 地面平面半径判定，Y 为竖直高度）后挂载当前队首操作，Host 监听动作完成回调并无缝切换下一项，全部完成后释放移动。
-3. **组队协同行动（`squad_formation`）**：`Ctrl + 左键` 点击干员编组，支持 5 种战术队形（纵队、双列纵队、横队、楔形、交错纵队），在 X-Z 地面平面结合引擎原生 `Pathfinder` 避障（使用动态解析掩码 `COL_WORLD | COL_SOLID | COL_MOVEMENT_BLOCK | COL_INACCESSIBLE`）；支持 Split 分支保留各队员独立路径及 Merge 汇合自动创建屏障同步；单人交互点支持读取干员背包装备名自动择优或手动指定。
+### 功能范围（v1.1 体验与算法升级）
+1. **规划路线暂存与读取（`plan_staging`）** + **规划撤销/重做（`plan_history`，默认 `Ctrl+Z` / `Ctrl+Y`）**：
+   - 按地图哈希隔离存至 `GetConfigDir()/plans/`（5 个快速槽位 + 自定义命名槽位），完整保存本地干员路径、全部原生动作、多顺序操作队列、自定义同步点与编队数据；读取时按实体 ID 优先、干员名称回退匹配。
+   - 新增规划撤销栈（最多 50 步，基于状态指纹去重）：自动捕获玩家手动拖拽路线、组队瞬间生成路径、修改队形/间距参数、单点多操作追加、同步点改动与规划读取前的状态；`Ctrl+Z` 一键回退、`Ctrl+Y` 重做，即时重绘白线并同步联机。
+2. **单点多顺序操作队列（`multi_action`，深度融合游戏原生节点编辑）**：
+   - 玩家在地图上直接用原版右键/轮盘对已有操作的路径点再次放置操作时，Host 侧 `Human_Server::OnPlayerRequestedWaypointCreation` 安全钩子自动拦截并保留原第 1 项原生操作，将新操作顺序追加至该节点队列（`hasNativeFirst = true`），免去反复切到 F9 面板；F9 面板仍保留完整排序/删除/编辑管理。
+   - 地图 2D 渲染在第一个原生操作图标右侧按顺序紧跟绘制剩余队列操作的小图标（优先读取引擎 `TextureManagerImpl` 原生 DDS/图集纹理 + UV，缺省回退矢量小图标）。
+   - 执行时第 1 项原生动作完成后自动无缝接管挂载并显式 `ActionWP_Server::Trigger` 顺延执行后续动作。
+3. **组队协同行动（`squad_formation` V2 平滑算法与实时联动）**：
+   - 组队快捷键可自定义配置，默认改为 **`Alt + 左键点击干员`**（支持 `Alt` / `Ctrl` / `Shift` 切换）。
+   - 组队瞬间即刻为新入队队友生成跟随队长的平滑队形路径；玩家在面板修改队形/间距/分兵汇合或拖动队长路径后，自动实时更新全队路径，且每次更新均入撤销栈支持 `Ctrl+Z` 一键回退。
+   - **V2 平滑队形路径算法**：基于弧长窗口平滑切线（消除鼠标抖动）、单路纵队直接沿队长弧长脊线跟随、其余队形采用起始位置 `smoothstep` 过渡（消除原地掉头）、内弯尖点/折返点裁剪（消除 180° 转身回环）、障碍安全缩放走廊平滑（过门自然收拢展开）及 RDP + 视距拉直简化重采样。
 4. **多种自定义同步点（`sync_points`）**：无限编号规则 `S1..Sn`，支持单向等待他人到达（拒绝同兵自死锁）、多人屏障同时释放及 0~10 秒可选延时；以 `Waypoints::m_iCurrentIndex` + X-Z 地面平面到达半径双条件判定。
 5. **倍速模式（`speed_control`）**：支持 `0.25x ~ 4.0x` 多档倍速，通过 `dk2ml::Hook` 安全挂钩 `GameServer::Update` 调节 `GameServer::m_gameSpeed`，禁用或回放时自动恢复 `1.0x`，尊重原版 `L` 慢动作，联机按房主权限同步。
-6. **悬停路线状态预览（`path_hover`）**：从 `currentWpIndex` 起沿干员剩余路线推演所有原生与队列动作，按屏幕投影点精确插值距离与预计耗时，以无焦点透明 Tooltip 展示隐蔽/蹲伏/奔跑/静音/速度同步/ROE/朝向/队列与同步状态。
+6. **悬停路线状态预览（`path_hover` + 原生图标提示）** 与 **可调大小/透明度 F9 面板（`overlay_ui`）**：
+   - 悬停 Tooltip 在每条状态文本右侧附加对应的游戏原生纹理图标（隐蔽/可疑/阴影/蹲伏/奔跑/静音/等待/速度同步/排队动作等，通过 `TextureManagerImpl` 动态解析 GL 纹理 ID 与图集 UV，缺省回退矢量图标）。
+   - F9 主面板支持自由拖拽调整窗口大小（最小 `460×400` 保护、响应式流式换行排版防窄窗溢出）与背景透明度调节（`25% ~ 100%` 持久化保存，保持文字清晰锐利）。
 
 ### 联机同步双层架构
 - **第一层（原生协议优先）**：路线读取、编队生成的各成员路径与原生动作通过 `Path::ReplacePoints`（同步更新客户端渲染脏标记与包围盒 `m_renderObjectDirtyIndex` / `m_pathBounds`）及游戏原生 `Human_Client::NotifyServerOfPathModification(wps, startIdx, numPoints, numActions, actionsArray, resetPath)` 一次性原子提交，严格校验 `Human_Client::Net_CanLocalClientControl`，确保单人/联机（含非 Host 客户端）在规划界面立即显示路线且不越权操作队友干员。
@@ -64,13 +74,13 @@ door-kickers-mod/
 
 **Tactical Planning Suite (`tactical_planning_suite.dll`)** is a native x64 C++17 quality-of-life and tactical planning mod for *Door Kickers 2: Task Force North* (v1.16+, built for `dk2ml` API v3). It enhances tactical planning and execution while maintaining full co-op multiplayer synchronization and bilingual UI (Simplified Chinese / English).
 
-### Feature Scope
-1. **Plan Staging & Recall (`plan_staging`)**: Save and load full tactical plans per map (5 quick slots + named slots) under `GetConfigDir()/plans/`, covering local player's troopers, waypoints, all native actions, queued multi-actions, custom sync points, and squad groups, with trooper-name fallback across mission restarts.
-2. **Multi-Action Waypoint Queue (`multi_action`)**: Attach an ordered sequence of actions to a single waypoint (e.g. Crouch -> Reload -> Throw Flash -> Kick Door). Once the trooper physically arrives at the anchor point on the engine's X-Z ground plane (`Y` is elevation), the host mounts the front action and advances subsequent actions seamlessly upon completion.
-3. **Squad & Formation Movement (`squad_formation`)**: `Ctrl + Click` troopers to form squads; supports 5 tactical formations (Column, Double Column, Line, Wedge, Staggered), pathfinder collision-safe offset routing on the X-Z ground plane (`COL_WORLD | COL_SOLID | COL_MOVEMENT_BLOCK | COL_INACCESSIBLE`), split-segment preservation, merge auto-barriers, and automatic (equipment/distance/health scored) or manual operator assignment for single-operator interactions.
-4. **Advanced Custom Sync Points (`sync_points`)**: Unlimited custom sync rules (`S1..Sn`) supporting one-way Wait-For-Target (rejecting self-deadlocks), multi-trooper All-Reach Barriers, and optional 0-10s post-arrival delay, evaluated using `Waypoints::m_iCurrentIndex` + X-Z ground-plane arrival radius.
-5. **Game Speed Multiplier (`speed_control`)**: Multi-step simulation speed (`0.25x` to `4.0x`) via safe-hooking `GameServer::Update` and adjusting `GameServer::m_gameSpeed` with clean restoration to `1.0x`, respecting vanilla slow-motion and replay playback, synchronized in co-op with host permission enforcement.
-6. **Path Hover State Tooltip (`path_hover`)**: Hovering over any active path segment from `currentWpIndex` onward simulates the trooper's state and displays concealment/stealth, stance, sprint, silent mode, speed sync, ROE, look mode, queued actions, sync point status, and interpolated ETA.
+### Feature Scope (v1.1 UX & Algorithm Upgrades)
+1. **Plan Staging & Recall (`plan_staging`) + Planning Undo/Redo (`plan_history`, `Ctrl+Z` / `Ctrl+Y`)**: Save/load full tactical plans per map (5 quick slots + named slots) and undo/redo up to 50 planning changes (manual path edits, squad formation generation/parameter edits, multi-action edits, sync rules, plan recalls) with instant client white-line redraw and co-op sync.
+2. **In-World Multi-Action Waypoint Queue (`multi_action`)**: Placing a new native action on an already-occupied waypoint automatically appends it to that node's sequential queue (preserving native Action #1 via `Human_Server::OnPlayerRequestedWaypointCreation` safe hook). Follow-up queued actions render as crisp sequential mini-icons to the right of Action #1 using native game icon textures (`TextureManagerImpl` GL handle + atlas UVs, with vector icon fallback).
+3. **Squad & Formation V2 (`squad_formation`)**: Rebindable squad hotkey (defaults to **`Alt + Click`**), instant follower path generation on squad join, live auto-regeneration when changing formation/spacing/split or leader path (fully undoable via `Ctrl+Z`), and V2 smooth routing (arc-length smoothed tangents, Column trail following, smooth origin blend-in, inner-corner cusp elimination, smooth obstacle corridor tuck-in, and RDP/LOS simplification).
+4. **Advanced Custom Sync Points (`sync_points`)**: Unlimited custom sync rules (`S1..Sn`) supporting one-way Wait-For-Target (rejecting self-deadlocks), multi-trooper All-Reach Barriers, and optional 0-10s post-arrival delay on the X-Z ground plane.
+5. **Game Speed Multiplier (`speed_control`)**: Multi-step simulation speed (`0.25x` to `4.0x`) via safe-hooking `GameServer::Update` and adjusting `GameServer::m_gameSpeed` with clean restoration to `1.0x`, synchronized in co-op.
+6. **Path Hover State Tooltip with Icons (`path_hover`) & Resizable/Translucent F9 Panel (`overlay_ui`)**: Hover tooltip displays native game status/action icons right after each status line; the F9 tactical panel supports free window resizing (min `460x400`, adaptive responsive wrapping layout) and live background opacity (`25%..100%`, persisted in config).
 
 ### Co-op Multiplayer & Engine Coordinate Architecture
 - **Layer 1 — Native Protocol First**: Restored paths, formation-generated member paths, and all native actions update client rendering immediately via `Path::ReplacePoints` (refreshing `m_renderObjectDirtyIndex` and `m_pathBounds`) and commit atomically via `Human_Client::NotifyServerOfPathModification(wps, startIdx, numPoints, numActions, actionsArray, resetPath)`, gated by `Human_Client::Net_CanLocalClientControl`.

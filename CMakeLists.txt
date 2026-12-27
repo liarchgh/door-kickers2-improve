@@ -25,6 +25,7 @@ set(TPS_CORE_SOURCES
     src/core/game_bridge.cpp
     src/net/net_bus.cpp
     src/features/plan_staging.cpp
+    src/features/plan_history.cpp
     src/features/multi_action.cpp
     src/features/squad_formation.cpp
     src/features/sync_points.cpp
@@ -81,6 +82,9 @@ if(TPS_BUILD_TESTS)
     endif()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_plan_staging.cpp")
         tps_add_unit_test(test_plan_staging tests/test_plan_staging.cpp src/features/plan_staging.cpp)
+    endif()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_plan_history.cpp")
+        tps_add_unit_test(test_plan_history tests/test_plan_history.cpp src/features/plan_history.cpp)
     endif()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_multi_action.cpp")
         tps_add_unit_test(test_multi_action tests/test_multi_action.cpp src/features/multi_action.cpp)

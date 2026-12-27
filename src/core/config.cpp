@@ -65,6 +65,9 @@ bool Load(const std::wstring& configDir) {
     g_config.defaultFormationSpacing = std::clamp(ReadFloat(L"Tuning", L"FormationSpacing", 1.25f, path), 0.6f, 3.0f);
     g_config.hoverHitRadiusPx = std::clamp(ReadFloat(L"Tuning", L"HoverHitRadiusPx", 18.0f, path), 6.0f, 48.0f);
     g_config.defaultCustomSpeed = std::clamp(ReadFloat(L"Tuning", L"DefaultCustomSpeed", 2.0f, path), 0.25f, 4.0f);
+    g_config.panelBgAlpha = std::clamp(ReadFloat(L"UI", L"PanelBgAlpha", 0.88f, path), 0.25f, 1.0f);
+    g_config.panelWidth = std::clamp(ReadFloat(L"UI", L"PanelWidth", 900.0f, path), 460.0f, 2400.0f);
+    g_config.panelHeight = std::clamp(ReadFloat(L"UI", L"PanelHeight", 740.0f, path), 400.0f, 1600.0f);
     g_config.showHudSpeedBar = GetPrivateProfileIntW(L"UI", L"ShowHudSpeedBar", 1, path.c_str()) != 0;
     g_config.showOverlayBadges = GetPrivateProfileIntW(L"UI", L"ShowOverlayBadges", 1, path.c_str()) != 0;
 
@@ -75,6 +78,9 @@ bool Load(const std::wstring& configDir) {
     g_config.vkQuickSavePlan = GetPrivateProfileIntW(L"Hotkeys", L"QuickSavePlan", g_config.vkQuickSavePlan, path.c_str());
     g_config.vkQuickLoadPlan = GetPrivateProfileIntW(L"Hotkeys", L"QuickLoadPlan", g_config.vkQuickLoadPlan, path.c_str());
     g_config.vkSquadSplitMerge = GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMerge", g_config.vkSquadSplitMerge, path.c_str());
+    g_config.vkSquadModifier = GetPrivateProfileIntW(L"Hotkeys", L"SquadModifier", g_config.vkSquadModifier, path.c_str());
+    g_config.vkUndo = GetPrivateProfileIntW(L"Hotkeys", L"Undo", g_config.vkUndo, path.c_str());
+    g_config.vkRedo = GetPrivateProfileIntW(L"Hotkeys", L"Redo", g_config.vkRedo, path.c_str());
     return true;
 }
 
@@ -93,6 +99,9 @@ bool Save(const std::wstring& configDir) {
     WriteFloat(L"Tuning", L"FormationSpacing", g_config.defaultFormationSpacing, path);
     WriteFloat(L"Tuning", L"HoverHitRadiusPx", g_config.hoverHitRadiusPx, path);
     WriteFloat(L"Tuning", L"DefaultCustomSpeed", g_config.defaultCustomSpeed, path);
+    WriteFloat(L"UI", L"PanelBgAlpha", g_config.panelBgAlpha, path);
+    WriteFloat(L"UI", L"PanelWidth", g_config.panelWidth, path);
+    WriteFloat(L"UI", L"PanelHeight", g_config.panelHeight, path);
     WriteInt(L"UI", L"ShowHudSpeedBar", g_config.showHudSpeedBar ? 1 : 0, path);
     WriteInt(L"UI", L"ShowOverlayBadges", g_config.showOverlayBadges ? 1 : 0, path);
 
@@ -103,6 +112,9 @@ bool Save(const std::wstring& configDir) {
     WriteInt(L"Hotkeys", L"QuickSavePlan", g_config.vkQuickSavePlan, path);
     WriteInt(L"Hotkeys", L"QuickLoadPlan", g_config.vkQuickLoadPlan, path);
     WriteInt(L"Hotkeys", L"SquadSplitMerge", g_config.vkSquadSplitMerge, path);
+    WriteInt(L"Hotkeys", L"SquadModifier", g_config.vkSquadModifier, path);
+    WriteInt(L"Hotkeys", L"Undo", g_config.vkUndo, path);
+    WriteInt(L"Hotkeys", L"Redo", g_config.vkRedo, path);
     return true;
 }
 

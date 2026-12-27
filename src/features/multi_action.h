@@ -11,6 +11,10 @@ void Reset();
 
 // Queue editing (planning phase)
 uint32_t AppendAction(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos, const QueuedAction& action);
+// Appends a follow-up action after an existing native ActionWP #1 (sets hasNativeFirst=true on new queue).
+uint32_t AppendFollowUpAfterNative(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos, const QueuedAction& action);
+// If native Action #1 was deleted by the user in planning mode, clears hasNativeFirst so items[0] becomes #1.
+bool PromoteNativeFirstToQueue(uint32_t trooperId, int32_t wpIndex);
 bool RemoveAction(uint32_t trooperId, int32_t wpIndex, uint32_t queueItemId);
 bool MoveActionUp(uint32_t trooperId, int32_t wpIndex, uint32_t queueItemId);
 bool MoveActionDown(uint32_t trooperId, int32_t wpIndex, uint32_t queueItemId);
@@ -31,6 +35,10 @@ bool ShouldHoldTrooperAtWaypoint(uint32_t trooperId, int32_t currentWpIndex,
 bool TryConsumePendingMount(uint32_t trooperId, int32_t currentWpIndex,
                             const Vec3& trooperOrigin, RawActionWP& outAction,
                             float arrivalRadiusM = 0.45f);
+
+// Called when native Action #1 completes on a waypoint that has follow-up queued items (hasNativeFirst=true).
+// Flips hasNativeFirst=false, marks items[0] as mounted, writes it to outFirstFollowUp, and returns true.
+bool OnNativeFirstActionCompleted(uint32_t trooperId, int32_t wpIndex, RawActionWP& outFirstFollowUp);
 
 // Called when the currently mounted ActionWP on (trooperId, wpIndex) finishes.
 // If a next action exists in queue, writes it to outNextAction and returns true.

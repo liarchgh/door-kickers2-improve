@@ -1927,6 +1927,12 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
         }
         ResetSpacingRegenTracking(g_ui.formationSpacing, Clock::now());
         g_ui.spacingRegenLastAt = Clock::now() - std::chrono::milliseconds(kSpacingRegenMinIntervalMs);
+    } else if (hasActive) {
+        g_ui.formationChoice = active.formation;
+        if (!g_ui.spacingRegenPending) {
+            g_ui.formationSpacing = active.spacing;
+            g_ui.spacingRegenLastValue = active.spacing;
+        }
     }
     if (g_ui.formationSpacing < 0.6f) g_ui.formationSpacing = cfg.defaultFormationSpacing;
 

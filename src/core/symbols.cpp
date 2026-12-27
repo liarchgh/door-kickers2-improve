@@ -10,6 +10,7 @@ dk2ml::Global<GameLinkedList<void>> Human_Client_typeList{"Human_Client::typeLis
 dk2ml::Global<GameLinkedList<void>> ActionWP_Client_typeList{"ActionWP_Client::typeList"};
 dk2ml::Global<GameLinkedList<void>> Human_Server_typeList{"Human_Server::typeList", dk2ml::Optional};
 dk2ml::Global<GameLinkedList<void>> ActionWP_Server_typeList{"ActionWP_Server::typeList", dk2ml::Optional};
+dk2ml::Global<void*> ActionWP_Client_s_potential{"?s_potential@ActionWP_Client@@2PEAV1@EA", dk2ml::Optional};
 dk2ml::Global<void*> g_textureManager{"?g_textureManager@@3PEAVTextureManager@@EA", dk2ml::Optional};
 dk2ml::Global<uint32_t> g_covertStatusTexture{"?g_covertStatusTexture@@3IA", dk2ml::Optional};
 dk2ml::Global<uint32_t> g_suspiciousStatusTexture{"?g_suspiciousStatusTexture@@3IA", dk2ml::Optional};
@@ -36,6 +37,7 @@ dk2ml::Fn<void*(void*, bool, int, int, uint8_t*, int)> GameServer_Net_AddNetwork
 dk2ml::Fn<bool(const void*)> Human_Client_Net_CanLocalClientControl{"Human_Client::Net_CanLocalClientControl"};
 dk2ml::Fn<void(void*, const void*, int, int, int, const RawActionWP*, bool)> Human_Client_NotifyServerOfPathModification{"Human_Client::NotifyServerOfPathModification"};
 dk2ml::Fn<void(void*, int, float, float, bool)> Human_Client_DeletePathFromIndexOnward{"Human_Client::DeletePathFromIndexOnward"};
+dk2ml::Fn<void(void*, int32_t, int32_t, uint32_t)> ActionWP_Client_OnChangeAction{"?OnChangeAction@ActionWP_Client@@QEAAXW4eActionType@@W4eType@Inventory@@I@Z", dk2ml::Optional};
 
 // Human_Server & ActionWP_Server functions (x64 ABI hidden pointer for 84-byte RawActionWP)
 dk2ml::Fn<void(void*, int)> Human_Server_UpdateWaypointsMove{"Human_Server::UpdateWaypointsMove"};

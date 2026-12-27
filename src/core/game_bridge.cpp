@@ -509,7 +509,9 @@ bool FindPendingServerActionAtWaypoint(uint32_t trooperId, int32_t wpIndex, cons
         if (node->owner) {
             bool triggered = sym::ActionWP_Server_m_alreadyTriggered(node->owner);
             const auto& raw = sym::ActionWP_Server_m_action(node->owner);
-            if (!triggered && raw.ownerId == trooperId && raw.type > 0) {
+            const bool isRealAction = raw.type > 0 && raw.type != 4 && raw.type != 5 &&
+                                      raw.type != 6 && raw.type != 19 && raw.type != 50 && raw.type != 51;
+            if (!triggered && raw.ownerId == trooperId && isRealAction) {
                 bool sameIdx = (wpIndex >= 0 && raw.wpIndex == wpIndex);
                 float dx = raw.origin.x - origin.x;
                 float dz = raw.origin.z - origin.z;

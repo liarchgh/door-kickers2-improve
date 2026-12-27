@@ -61,6 +61,9 @@ door-kickers-mod/
 └── tools/                     # build.ps1, test.ps1, install.ps1, package.ps1
 ```
 
+- **单点多操作深度融合**：同时 SafeHook `ActionWP_Client::OnChangeAction`（过滤 `ActionWP_Client::s_potential`，玩家点击已有原生操作圆环菜单选择第 2 个操作时不覆盖第 1 项，直接追加至队尾）与 `Human_Server::OnPlayerRequestedWaypointCreation`（在已有操作节点位置再次放置新操作时同样拦截并追加），原生第 1 项完结后无缝移交队列后续项执行；地图上紧邻第 1 项右侧水平绘制顺序迷你图标（优先 `TextureManagerImpl` 原生 OpenGL 纹理 + atlas UV，缺失回退矢量战术图标）。
+- **测试体系**：`tests/` 包含 8 套独立 C++17 单元测试（新增 `test_plan_history` 撤销/重做指纹与栈测试）。
+
 ### 一键前置安装器设计（方案 B：纯在线拉取官方 `dk2ml`）
 - **背景与限制**：《破门而入2》本体创意工坊仅支持声明式 XML 数据，无内置脚本引擎，因此 6 项深度交互优化必须依赖官方沙盒加载器 `dk2ml`；为免去玩家手动查目录、下载、解压复制与找沙盒启动程序的操作，在 Mod 根目录内置纯明文、免杀软误报的中英双语 WinForms 图形一键安装器。
 - **核心流程**：

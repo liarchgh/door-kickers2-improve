@@ -14,6 +14,7 @@ extern dk2ml::Global<GameLinkedList<void>> Human_Client_typeList;
 extern dk2ml::Global<GameLinkedList<void>> ActionWP_Client_typeList;
 extern dk2ml::Global<GameLinkedList<void>> Human_Server_typeList;
 extern dk2ml::Global<GameLinkedList<void>> ActionWP_Server_typeList;
+extern dk2ml::Global<void*> ActionWP_Client_s_potential;
 extern dk2ml::Global<void*> g_textureManager;
 extern dk2ml::Global<uint32_t> g_covertStatusTexture;
 extern dk2ml::Global<uint32_t> g_suspiciousStatusTexture;
@@ -40,6 +41,7 @@ extern dk2ml::Fn<void*(void* server, bool reliable, int cmd, int mask, uint8_t* 
 extern dk2ml::Fn<bool(const void* human)> Human_Client_Net_CanLocalClientControl;
 extern dk2ml::Fn<void(void* human, const void* waypoints, int a, int b, int c, const RawActionWP* wp, bool flag)> Human_Client_NotifyServerOfPathModification;
 extern dk2ml::Fn<void(void* human, int idx, float x, float y, bool flag)> Human_Client_DeletePathFromIndexOnward;
+extern dk2ml::Fn<void(void* awpClient, int32_t actionType, int32_t invItem, uint32_t targetId)> ActionWP_Client_OnChangeAction;
 
 // Human_Server & ActionWP_Server functions (x64 ABI: structs > 8 bytes pass via const T*)
 extern dk2ml::Fn<void(void* human, int dt)> Human_Server_UpdateWaypointsMove;

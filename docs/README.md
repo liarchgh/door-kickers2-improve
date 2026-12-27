@@ -1,4 +1,4 @@
-# 战术规划增强套件 / Tactical Planning Suite
+# 战术规划增强套件 / Tactical Planning Suite (v1.1.0)
 
 一款面向《破门而入2》（Door Kickers 2: Task Force North v1.16+）的原生战术规划与操作优化 Mod，基于 `dk2ml`（API v3）开发，全面支持联机同步与中英双语界面。
 
@@ -8,18 +8,19 @@
 
 ## 核心功能
 
-1. **规划路线暂存与读取**：按地图独立保存与读取完整战术规划（5 个快速槽位 + 自定义命名槽位），完整保留路线、原生动作、多顺序操作队列、自定义同步点与编队信息，支持全队或单干员恢复，重开任务后自动按干员名称回退匹配。
-2. **单点多顺序操作**：支持在单个路径点上挂载多个顺序执行的操作（如蹲伏 → 换弹 → 投掷闪光弹 → 踢门），支持排序调整与 2D 顺序徽章显示。
-3. **组队协同行动**：按住 `Ctrl + 左键` 点击干员即可编队，提供 5 种战术队形（纵队、双列纵队、横队、楔形、交错纵队）与碰撞安全路径生成；支持路径分支（Split）与汇合（Merge）自动屏障同步；遇到单人交互点支持按装备/距离自动择优或手动指定执行者。
+1. **规划路线暂存、读取与撤销/重做（`Ctrl+Z` / `Ctrl+Y`）**：按地图独立保存与读取完整战术规划（5 个快速槽位 + 自定义命名槽位），完整保留路线、原生动作、多顺序操作队列（含 `hasNativeFirst` 原生首项标记）、自定义同步点与编队信息，支持全队或单干员恢复；新增 50 步规划撤销/重做历史栈，支持回退手动拖线、编队生成/调参、多操作与同步点修改。
+2. **单点多顺序操作（深度融合原生节点编辑）**：在已有操作的路径节点再次直接放置新操作时，自动保留第 1 项原生动作并将新操作顺延追加到该节点队列；地图上在第 1 项右侧水平排列顺序迷你图标（优先渲染游戏原生纹理，缺失回退矢量战术图标，自动适配 1080p/4K 分辨率），F9 面板同步支持微调顺序。
+3. **组队协同行动（V2 平滑算法 + 即时同步）**：默认按住 **`Alt + 左键`** 点击干员编队（可在 F9 设置页或 Modloader 选项自定义为 `Alt` / `Ctrl` / `Shift`），组队瞬间自动为队友生成平滑跟随路径；修改队形（纵队、双列纵队、横队、楔形、交错纵队）、间距、分兵/汇合或拖动队长路径时自动实时重算且可一键 `Ctrl+Z` 回退；V2 弧长平滑算法彻底消除转弯掉头、折返与无意义抖动；单人交互支持自动择优或手动指定。
 4. **多种自定义同步点**：突破原版 4 个行动代号限制，支持无限编号同步点（`S1..Sn`）：单向等待他人到达某节点、多人/全员到达屏障同步及 0~10 秒可选延时。
 5. **倍速模式**：支持 `0.25x ~ 4.0x` 多档倍速切换与顶部紧凑 HUD 倍速条，兼容原版慢动作与回放，支持联机倍速同步与房主权限控制。
-6. **悬停路线状态预览**：光标悬浮在路线上实时推演并显示隐藏/潜行、蹲伏/站立、奔跑/步行、静音模式、速度同步、交战规则、队列动作、同步状态与预计耗时。
+6. **悬停路线状态预览（图文图标）与可缩放透明 F9 面板**：光标悬浮在路线上实时推演并显示隐藏/潜行、蹲伏/站立、奔跑/步行、静音模式、速度同步、交战规则、观察模式、队列动作、同步点与预计耗时，并在文本右侧精准显示游戏原生/矢量图标；F9 面板支持自由拖拽调整大小（最小 `460×400`，内容自适应换行）与背景透明度（`25% ~ 100%`）。
 
 ## 快捷键与入口
 
-- `F9` 或暂停菜单（Esc）中的 **TPS** 按钮：开关战术主面板（支持局内实时切换简体中文 / English）。
+- `F9` 或暂停菜单（Esc）中的 **TPS** 按钮：开关战术主面板（支持中英文切换、自由调大小与透明度）。
+- `Ctrl + Z` / `Ctrl + Y`：规划阶段撤销 / 重做（最多 50 步；顶部 HUD 倍速条亦提供快捷「撤销」按钮）。
 - `F10` / `F11`：快速暂存 / 读取当前快速槽位路线。
-- `Ctrl + 左键点击干员`：将干员加入或移出当前编队；`Ctrl + Shift + M`：在领队路线末端切换分支/汇合点。
+- `Alt + 左键点击干员`（可修改为 `Alt` / `Ctrl` / `Shift`）：编组并立即生成跟随路线；`Ctrl + Shift + M`：在领队路线末端切换分兵/汇合点。
 - `小键盘 + / - / *` 或顶部 HUD 倍速条：调整倍速 / 切换 1x 与自定义倍速。
 
 ## 安装前置（内置一键图形安装器）
@@ -40,7 +41,7 @@
 # 编译 Release DLL（支持 MinGW-w64 GCC / Clang / MSVC x64）
 .\tools\build.ps1
 
-# 运行全部 7 套 C++17 单元测试
+# 运行全部 8 套 C++17 单元测试
 .\tools\test.ps1
 
 # 针对真实 DoorKickers2.pdb 运行干跑校验
@@ -49,7 +50,7 @@
 
 ---
 
-## Tactical Planning Suite (English)
+## Tactical Planning Suite (English, v1.1.0)
 
 A native C++17 tactical planning and quality-of-life mod for **Door Kickers 2: Task Force North (v1.16+)** powered by **dk2ml (API v3)**, with full **Co-op Multiplayer** synchronization and **Simplified Chinese / English** UI.
 
@@ -59,12 +60,12 @@ A native C++17 tactical planning and quality-of-life mod for **Door Kickers 2: T
 
 ### Features
 
-1. **Plan Staging & Recall** — Save and restore full tactical plans per map (5 quick slots + custom named slots), preserving waypoints, native actions, multi-action queues, custom sync points, and squads, with trooper-name fallback across restarts.
-2. **Multi-Action Waypoints** — Queue multiple sequential actions on a single waypoint (e.g., Crouch -> Reload -> Flashbang -> Kick Door) with visual order badges.
-3. **Squad & Formation Movement** — `Ctrl + Click` troopers to form squads, choose from 5 formations (Column, Double Column, Line, Wedge, Staggered), split & merge routes with automatic barriers, and auto-select or manually assign single-operator interactions.
-4. **Custom Sync Points** — Unlimited custom sync rules (`S1..Sn`): one-way Wait-For-Target, multi-trooper All-Reach Barriers, and optional 0-10s post-arrival delay.
+1. **Plan Staging, Recall & Undo/Redo (`Ctrl+Z` / `Ctrl+Y`)** — Save and restore full tactical plans per map (5 quick slots + custom named slots) with trooper-name fallback across restarts, plus a 50-step planning Undo/Redo history stack covering manual path edits, squad formation/parameter edits, multi-action queues, sync rules, and plan recalls.
+2. **In-World Multi-Action Waypoints** — Placing another action directly on an occupied waypoint preserves native Action #1 and automatically appends follow-ups to that node's sequential queue, rendered as crisp sequential mini-icons to the right of Action #1 (native game icon textures with vector fallback, DPI-scaled for 1080p–4K).
+3. **Squad & Formation V2 (Rebindable Hotkey + Live Smooth Routing)** — Hold **`Alt + Left Click`** (rebindable to `Alt` / `Ctrl` / `Shift`) to form squads and immediately generate smooth follower paths; editing formation, spacing, split/merge, or dragging the leader's path updates follower paths live (undoable via `Ctrl+Z`). V2 arc-length routing eliminates spins, U-turns, and jitter; supports Split/Merge barriers and Auto/Manual single-operator interactions.
+4. **Custom Sync Points** — Unlimited custom sync rules (`S1..Sn`): one-way Wait-For-Target, multi-trooper All-Reach Barriers, and optional 0–10s post-arrival delay.
 5. **Game Speed Multiplier** — Adjust simulation speed from `0.25x` to `4.0x` with hotkeys and HUD controls, synchronized in co-op.
-6. **Path Hover State Tooltip** — Hover over any path segment to inspect predicted concealment/stealth, stance, sprint, silent mode, speed sync, ROE, queued actions, sync status, and estimated ETA.
+6. **Path Hover State Tooltip with Icons & Resizable/Translucent F9 Panel** — Hover any path segment to inspect predicted stance, concealment, sprint, silent/wait/speed-sync, ROE, look mode, queued actions, sync status, and ETA with aligned native/vector icons right next to each line; resize the F9 panel freely (min `460x400`, adaptive wrapping) and tune background opacity (`25%–100%`).
 
 ### Requirements & One-Click Prerequisite Setup
 
@@ -75,7 +76,7 @@ This mod ships native DLL code and requires **Door Kickers 2 Modloader (`dk2ml` 
    - Auto-detects your Steam `DoorKickers2` folder via registry & `libraryfolders.vdf` (with manual browse fallback);
    - Fetches and installs the latest official `dk2ml` loader ZIP directly from GitHub (`https://github.com/gabrweu/doorkickers-modloader/releases/latest`);
    - Creates a desktop shortcut for `DoorKickers2_sandbox.exe` and launches sandbox mode immediately;
-   - Includes a **"Uninstall & Restore Vanilla"** button in the same window.
+   - Includes an **"Uninstall & Restore Vanilla"** button in the same window.
 3. Enable this mod in the in-game Mods menu (in Co-op multiplayer, all players should enable it for complete synchronization).
 
 ### Building & Testing

@@ -4,18 +4,19 @@
 
 ## 1. 自动化验证总览（中文）
 
-运行命令：`.\tools\test.ps1`（构建 Release DLL 并运行 CTest 全套 7 个 C++17 测试可执行程序）。
+运行命令：`.\tools\test.ps1`（构建 Release DLL 并运行 CTest 全套 8 个 C++17 测试可执行程序）。
 
 | # | 测试套件 | 源文件 | 用例数 | 断言数 | 覆盖模块与目标 | 状态 |
 |---|---|---|---:|---:|---|---|
 | 1 | `test_net_bus` | `tests/test_net_bus.cpp` | 27 | 1,339 | 联机扩展协议帧、CRC32、分片重组、Peer 握手与定向掩码 | PASS |
-| 2 | `test_plan_staging` | `tests/test_plan_staging.cpp` | 8 | 644 | 路线暂存 JSON 编解码、防路径穿越、槽位存取、联机本地过滤 | PASS |
-| 3 | `test_multi_action` | `tests/test_multi_action.cpp` | 19 | 2,444 | 单点多顺序操作队列编辑、空间驻停、首次挂载与顺序推进 | PASS |
-| 4 | `test_squad_formation` | `tests/test_squad_formation.cpp` | 11 | 671 | Ctrl+点击编队、5 种队形几何、避障、分支保留、单人交互选人 | PASS |
-| 5 | `test_sync_points` | `tests/test_sync_points.cpp` | 20 | 2,137 | 单向等待/多人屏障/延时同步、X-Y 地面到达半径、自死锁拦截 | PASS |
-| 6 | `test_speed_and_hover` | `tests/test_speed_and_hover.cpp` | 40 | 633 | 倍速档位与权限控制、悬停命中、沿线状态推演与插值 ETA | PASS |
-| 7 | `test_i18n` | `tests/test_i18n.cpp` | 5 | 789 | 269 条中英双语词条完备性、UTF-8 校验、语言切换与标签映射 | PASS |
-| — | **总计** | **7 套测试套件** | **130** | **8,657** | **全量核心逻辑与协议编解码** | **100% PASS** |
+| 2 | `test_plan_staging` | `tests/test_plan_staging.cpp` | 8 | 649 | 路线暂存 JSON 编解码（含 `hasNativeFirst` 及 v1.0 兼容）、防路径穿越、联机本地过滤 | PASS |
+| 3 | `test_plan_history` | `tests/test_plan_history.cpp` | 14 | 502 | 规划撤销/重做历史栈、64 位 FNV-1a 确定性指纹、基线去重与 50 步容量钳制 | PASS |
+| 4 | `test_multi_action` | `tests/test_multi_action.cpp` | 28 | 3,177 | 单点多顺序操作队列、原生首项 `hasNativeFirst` 接管与晋升、`MAQ2`/`MAQ1` 联机编解码 | PASS |
+| 5 | `test_squad_formation` | `tests/test_squad_formation.cpp` | 15 | 4,747 | 编队管理、V2 弧长平滑队形（84 点抖动转弯/出发前向汇入/窄门渐收）、分支保留与选人 | PASS |
+| 6 | `test_sync_points` | `tests/test_sync_points.cpp` | 20 | 2,137 | 单向等待/多人屏障/延时同步、X-Z 地面到达半径、自死锁拦截 | PASS |
+| 7 | `test_speed_and_hover` | `tests/test_speed_and_hover.cpp` | 40 | 633 | 倍速档位与权限控制、悬停命中、沿线状态推演与插值 ETA | PASS |
+| 8 | `test_i18n` | `tests/test_i18n.cpp` | 5 | 1,019 | 296 条中英双语词条完备性、UTF-8 校验、动态快捷键格式串与标签映射 | PASS |
+| — | **总计** | **8 套测试套件** | **157** | **14,203** | **全量核心逻辑、V2 平滑算法与协议编解码** | **100% PASS** |
 
 ---
 
@@ -140,19 +141,21 @@
 | E2E-05 | 局内单人实机全功能验收 | 启动 `DoorKickers2_sandbox.exe` 进入 4 人关卡，实机逐项测试中文/英文 UI 渲染与切换、跨重启规划暂存与读取、单点多顺序动作（蹲伏+冲刺）执行、Ctrl+点击编队与双列队形白线生成行进、自定义同步点等待与绿灯放行、2.0x 倍速与 1.0x 复位、悬停路线动态状态与 ETA 预览 | 全部 6 项功能、中英文 UI 渲染与实机运行均正常，0 死锁、0 崩溃日志 | PASS |
 | E2E-06 | 双人联机远程协同复测 | 两台 Steam 客户端联机房间内验证 NetBus 握手、倍速权限同步、自定义同步点/编队/多操作广播 | 两端同步一致、聊天框零原始帧污染（协议与中继逻辑已通过 `test_net_bus` 27 项单测与主机反汇编核验） | 待双机联机复测 |
 | E2E-07 | 图形化一键前置安装器验证 | 运行 `one_click_setup.ps1 -SelfTest` 及双击 `一键安装前置_OneClickSetup.bat` 实机截图校验 DPI 缩放与中文渲染 | 自动定位 Steam 游戏目录、免限流拉取 GitHub 官方最新 `dk2ml` v2.1.0、安装校验与一键卸载全通过，4K 高 DPI 界面无裁切无乱码 | PASS |
+| E2E-08 | v1.1 场内多操作融合、V2 平滑组队、撤销与 4K 图标实机验收 | 启动 `DoorKickers2_sandbox.exe` 进「齐心协力」规划模式，实机测试：1) 对已有蹲伏节点直接圆环追加换弹+冲刺并验证右侧无重叠顺序迷你图标及实机连续执行；2) `Alt+左键` 组队瞬间生成平滑纵队、切换楔形队实时刷新、`Ctrl+Z` 一键原子回退；3) F9 调低透明度至 0.41 并缩窄窗口校验自适应排版；4) 悬停路线核对全部状态/动作图标与文本精准同行对齐 | 全部 5 项 v1.1 升级实机截屏与运行验证 100% 通过，0 死锁、0 图标漂移、0 崩溃日志 | PASS |
 
 ---
 
 ## 4. Test Cases Summary (English)
 
-Run `.\tools\test.ps1` to build the Release DLL and execute all 7 standalone C++17 unit test suites via CTest (**130 test cases, 8,657 checks, 0 failures**):
+Run `.\tools\test.ps1` to build the Release DLL and execute all 8 standalone C++17 unit test suites via CTest (**157 test cases, 14,203 checks, 0 failures**):
 
 - **`test_net_bus` (27 tests / 1,339 checks)**: Magic framing (`\x01TPS\x02`), IEEE CRC32, escaping/UTF-8, chat pass-through, singleplayer vs co-op dispatch, `Hello`/`v1_ack` non-looping handshake, remote peer mask excluding local client, automatic chunking (up to 32 chunks), out-of-order reassembly, and 16-buffer LRU eviction.
-- **`test_plan_staging` (8 tests / 644 checks)**: Dependency-free JSON round-trip (UTF-8/Chinese, waypoints, full native actions, multi-action queues, sync rules, squads), malformed input rejection, path traversal & Windows reserved-name sanitization, per-map slot lifecycle, co-op local-only capture, single-trooper recall filtering, and quick-slot clamping.
-- **`test_multi_action` (19 tests / 2,444 checks)**: Sequential queueing on a single waypoint, ordering, reordering, single-waypoint `ClearQueue` isolation, X-Z ground-plane spatial hold radius (ignoring Y elevation), one-shot `TryConsumePendingMount`, sequential `OnMountedActionCompleted` advancement, and NetBus codec validation.
-- **`test_squad_formation` (11 tests / 671 checks)**: Squad creation & `Ctrl+Click` toggling, single-squad invariant, 5 formation offsets on the X-Z ground plane, turning tangents, obstacle avoidance & fallback, split/merge segments, split path preservation, 19 single-operator action recognition, equipment/distance/health operator scoring, and NetBus codec.
+- **`test_plan_staging` (8 tests / 649 checks)**: Dependency-free JSON round-trip (UTF-8/Chinese, waypoints, full native actions, multi-action queues including `hasNativeFirst` with v1.0 compatibility, sync rules, squads), malformed input rejection, path traversal & Windows reserved-name sanitization, per-map slot lifecycle, co-op local-only capture, single-trooper recall filtering, and quick-slot clamping.
+- **`test_plan_history` (14 tests / 502 checks)**: Local-only trooper snapshot filtering/sorting, deterministic 64-bit FNV-1a fingerprinting, baseline deduplication, 50-step capacity clamping, and Undo/Redo stack transitions.
+- **`test_multi_action` (28 tests / 3,177 checks)**: Sequential queueing on a single waypoint, native Action #1 preservation (`hasNativeFirst`), seamless `OnNativeFirstActionCompleted` handoff, planning-mode promotion, `MAQ2` codec with `MAQ1` backward compatibility, X-Z ground-plane spatial hold radius, and sequential execution advancement.
+- **`test_squad_formation` (15 tests / 4,747 checks)**: Squad management, V2 arc-length smooth routing (84-point jittered 90° L-route without reversals, forward origin blend-in without U-turns, narrow doorway corridor tuck & recovery, secondary closest-clear snapping), split path preservation, 19 single-operator action recognition, equipment/distance/health operator scoring, and NetBus codec.
 - **`test_sync_points` (20 tests / 2,137 checks)**: One-way Wait-For-Target, 3-trooper All-Reach Barrier, post-arrival delay, X-Z ground-plane arrival radius (ignoring Y elevation), self-deadlock rejection, sticky arrival, progress counting, and NetBus codec.
-- **`test_speed_and_hover` (40 tests / 633 checks)**: Speed presets/clamping/toggle, pause/replay/vanilla slow-mo precedence, co-op speed permissions, screen-space segment hit testing, `currentWpIndex`-aware path state simulation (concealment, crouch, sprint, silent, speed sync, ROE, loud-action reveal, queued actions, sync IDs), and interpolated distance/ETA.
-- **`test_i18n` (5 tests / 789 checks)**: Completeness & UTF-8 validity across all 269 bilingual keys, `Auto`/manual language switching, and full `eActionType`/formation/sync-mode labels.
+- **`test_speed_and_hover` (40 tests / 633 checks)**: Speed presets/clamping/toggle, pause/replay/vanilla slow-mo precedence, co-op speed permissions, screen-space segment hit testing, `currentWpIndex`-aware path state simulation, and interpolated distance/ETA.
+- **`test_i18n` (5 tests / 1,019 checks)**: Completeness & UTF-8 validity across all 296 bilingual keys, `Auto`/manual language switching, dynamic hotkey formatting, and full `eActionType`/formation/sync-mode labels.
 
-Engine & live in-mission gates verified: real `DoorKickers2.pdb` `symtest.exe` dry-run (exit 0), `DoorKickers2_sandbox.exe --probe` (0 unexpected results), live sandboxed `DoorKickers2_sandbox.exe` in-mission verification of all 6 features + Chinese/English UI rendering and live execution (0 deadlocks, 0 crash reports), and zero-hit repository sanitization audit. Two-client remote co-op session testing remains open for a live 2-PC co-op playtest (protocol & relay verified by 27 `test_net_bus` tests and binary disassembly).
+Engine & live in-mission gates verified: real `DoorKickers2.pdb` `symtest.exe` dry-run (exit 0), `DoorKickers2_sandbox.exe --probe` (0 unexpected results), live sandboxed `DoorKickers2_sandbox.exe` in-mission verification of all v1.0 & v1.1 features (in-world multi-action fusion + sequential execution, `Alt+Click` instant smooth V2 formation + live Wedge switch + atomic `Ctrl+Z` undo, resizable/translucent F9 panel at 0.41 opacity, and pixel-aligned native/vector hover tooltip icons on 4K display; 0 deadlocks, 0 crash reports), and zero-hit repository sanitization audit. Two-client remote co-op session testing remains open for a live 2-PC co-op playtest (protocol & relay verified by 27 `test_net_bus` tests and binary disassembly).

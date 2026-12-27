@@ -157,8 +157,9 @@ std::vector<TrooperSnapshot> CollectClientTroopers() {
         auto* ahead = &(*sym::ActionWP_Client_typeList);
         auto* anode = ahead->next;
         int guard = 0;
+        void* potentialPtr = sym::ActionWP_Client_s_potential.Resolved() ? *sym::ActionWP_Client_s_potential : nullptr;
         while (anode && anode != ahead && ++guard < kMaxEntityListWalk) {
-            if (anode->owner) {
+            if (anode->owner && anode->owner != potentialPtr) {
                 allActions.push_back(sym::ActionWP_Client_m_action(anode->owner));
             }
             anode = anode->next;

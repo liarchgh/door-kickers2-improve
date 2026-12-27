@@ -167,6 +167,8 @@ extern dk2ml::Field<uint8_t> ImGuiContext_IO;
 extern dk2ml::Field<uint8_t> ImGuiContext_NextWindowData;
 extern dk2ml::Field<void*> ImGuiContext_CurrentWindow;
 extern dk2ml::Field<ImVec2> ImGuiWindow_Size;
+extern dk2ml::Field<uint8_t> ImGuiWindow_DC;
+extern dk2ml::Field<ImVec2> ImGuiWindowTempData_CursorPos;
 extern dk2ml::Field<ImVec2> ImGuiIO_DisplaySize;
 extern dk2ml::Field<bool> ImGuiIO_WantCaptureMouse;
 extern dk2ml::Field<bool> ImGuiIO_WantCaptureKeyboard;
@@ -214,6 +216,7 @@ void SetNextWindowPos(float x, float y, int cond, float pivotX = 0.0f, float piv
 void SetNextWindowSize(float w, float h, int cond);
 bool GetImGuiMousePos(ImVec2& outPos, ImVec2& outDisplay);
 bool GetCurrentImGuiWindowSize(ImVec2& outSize);
+bool GetCurrentImGuiCursorScreenPos(ImVec2& outPos);
 bool WantImGuiKeyboardCapture();
 bool ShouldCaptureImGuiInput(bool anyInteractiveWindowOpen, bool waitingKeyBind);
 

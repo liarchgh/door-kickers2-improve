@@ -163,6 +163,8 @@ dk2ml::Field<uint8_t> ImGuiContext_IO{"ImGuiContext", "IO", dk2ml::Optional};
 dk2ml::Field<uint8_t> ImGuiContext_NextWindowData{"ImGuiContext", "NextWindowData", dk2ml::Optional};
 dk2ml::Field<void*> ImGuiContext_CurrentWindow{"ImGuiContext", "CurrentWindow", dk2ml::Optional};
 dk2ml::Field<ImVec2> ImGuiWindow_Size{"ImGuiWindow", "Size", dk2ml::Optional};
+dk2ml::Field<uint8_t> ImGuiWindow_DC{"ImGuiWindow", "DC", dk2ml::Optional};
+dk2ml::Field<ImVec2> ImGuiWindowTempData_CursorPos{"ImGuiWindowTempData", "CursorPos", dk2ml::Optional};
 dk2ml::Field<ImVec2> ImGuiIO_DisplaySize{"ImGuiIO", "DisplaySize", dk2ml::Optional};
 dk2ml::Field<bool> ImGuiIO_WantCaptureMouse{"ImGuiIO", "WantCaptureMouse", dk2ml::Optional};
 dk2ml::Field<bool> ImGuiIO_WantCaptureKeyboard{"ImGuiIO", "WantCaptureKeyboard", dk2ml::Optional};
@@ -259,6 +261,19 @@ bool GetCurrentImGuiWindowSize(ImVec2& outSize) {
     if (!win) return false;
     outSize = ImGuiWindow_Size(win);
     return outSize.x > 1.0f && outSize.y > 1.0f;
+}
+
+bool GetCurrentImGuiCursorScreenPos(ImVec2& outPos) {
+    if (!GImGui.Resolved() || !ImGuiContext_CurrentWindow.Resolved() ||
+        !ImGuiWindow_DC.Resolved() || !ImGuiWindowTempData_CursorPos.Resolved()) {
+        return false;
+    }
+    void* ctx = *GImGui;
+    if (!ctx) return false;
+    void* win = ImGuiContext_CurrentWindow(ctx);
+    if (!win) return false;
+    outPos = dk2ml::At<ImVec2>(win, ImGuiWindow_DC.Offset() + ImGuiWindowTempData_CursorPos.Offset());
+    return true;
 }
 
 bool WantImGuiKeyboardCapture() {

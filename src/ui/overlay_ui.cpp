@@ -1081,26 +1081,26 @@ void DrawMicroNumber(const Draw2D& d, float rightX, float bottomY, int value) {
     }
 }
 
-void DrawMiniActionBadge(const Draw2D& d, float centerX, float centerY, int32_t actionType, int ordinal) {
-    const float half = 10.0f;
+void DrawMiniActionBadge(const Draw2D& d, float centerX, float centerY, int32_t actionType, int ordinal, float scale = 1.0f) {
+    const float half = 10.0f * scale;
     const ImVec2 minPt{centerX - half, centerY - half};
     const ImVec2 maxPt{centerX + half, centerY + half};
-    d.RectFilled(minPt, maxPt, Rgba(10, 15, 25, 238), 5.0f, 0);
-    d.Rect(minPt, maxPt, Rgba(255, 206, 110, 235), 5.0f, 0, 1.4f);
+    d.RectFilled(minPt, maxPt, Rgba(10, 15, 25, 238), 5.0f * scale, 0);
+    d.Rect(minPt, maxPt, Rgba(255, 206, 110, 235), 5.0f * scale, 0, 1.4f * std::min(scale, 1.5f));
     const GameIconInfo icon = bridge::GetActionIcon(actionType);
     bool drewNative = false;
     if (icon.valid && icon.texId && sym::ImDrawList_AddImage.Resolved()) {
-        const ImVec2 imgMin{centerX - 8.0f, centerY - 8.0f};
-        const ImVec2 imgMax{centerX + 6.0f, centerY + 6.0f};
+        const ImVec2 imgMin{centerX - 8.0f * scale, centerY - 8.0f * scale};
+        const ImVec2 imgMax{centerX + 6.5f * scale, centerY + 6.5f * scale};
         ImVec2 uvMin = icon.uv0;
         ImVec2 uvMax = icon.uv1;
         d.Image(icon.texId, imgMin, imgMax, uvMin, uvMax, Rgba(255, 255, 255, 255));
         drewNative = true;
     }
     if (!drewNative) {
-        DrawActionGlyph(d, actionType, ImVec2{centerX - 0.8f, centerY - 0.8f}, 5.8f, ActionGlyphColor(actionType));
+        DrawActionGlyph(d, actionType, ImVec2{centerX - 0.8f * scale, centerY - 0.8f * scale}, 5.8f * scale, ActionGlyphColor(actionType));
     }
-    DrawMicroNumber(d, centerX + 9.0f, centerY + 9.0f, ordinal);
+    DrawMicroNumber(d, centerX + 9.0f * scale, centerY + 9.0f * scale, ordinal);
 }
 
 // ============================================================================
@@ -2824,18 +2824,21 @@ void DrawMultiActionBadges(const Draw2D& d, const std::vector<TrooperSnapshot>& 
         const int count = static_cast<int>(q.items.size());
         const int first = std::max(q.activeIndex, 0);
         if (first >= count) continue;
+        const float uiScale = std::clamp(display.y / 1080.0f, 1.0f, 1.75f);
+        const float stepX = 25.0f * uiScale;
         if (q.hasNativeFirst) {
-            // Native Action #1 is drawn by the game at sp; follow-ups start just to its right.
+            // Native Action #1 is drawn by the game at sp; place follow-ups cleanly outside its right edge.
+            const float firstX = sp.x + 28.0f * uiScale;
             for (int i = first; i < count; ++i) {
-                const float cx = sp.x + 22.0f + 24.0f * static_cast<float>(i - first);
-                DrawMiniActionBadge(d, cx, sp.y, q.items[static_cast<size_t>(i)].actionType, i + 2);
+                const float cx = firstX + stepX * static_cast<float>(i - first);
+                DrawMiniActionBadge(d, cx, sp.y, q.items[static_cast<size_t>(i)].actionType, i + 2, uiScale);
             }
         } else {
-            DrawMiniActionBadge(d, sp.x, sp.y, q.items[static_cast<size_t>(first)].actionType, first + 1);
+            DrawMiniActionBadge(d, sp.x, sp.y, q.items[static_cast<size_t>(first)].actionType, first + 1, uiScale);
             int slot = 0;
             for (int i = first + 1; i < count; ++i, ++slot) {
-                const float cx = sp.x + 24.0f + 24.0f * static_cast<float>(slot);
-                DrawMiniActionBadge(d, cx, sp.y, q.items[static_cast<size_t>(i)].actionType, i + 1);
+                const float cx = sp.x + stepX * static_cast<float>(slot + 1);
+                DrawMiniActionBadge(d, cx, sp.y, q.items[static_cast<size_t>(i)].actionType, i + 1, uiScale);
             }
         }
     }
@@ -3281,6 +3284,7 @@ void RenderHoverTooltip(const HoverPathInfo& info, const ImVec2& display) {
     sym::SetNextWindowPos(x, y, CondAlways(), 0.0f, 0.0f);
     Draw2D tooltipDraw = AcquireDraw2D();
     if (WindowScope window("##tps_hover_tooltip", nullptr, flags); window) {
+        const float iconDim = std::round(kTooltipIconSize * std::clamp(display.y / 1080.0f, 1.0f, 1.35f));
         constexpr float kTooltipWindowPadding = 8.0f;
         const float contentX = x + kTooltipWindowPadding;
         float rowTop = y + kTooltipWindowPadding;
@@ -3292,7 +3296,7 @@ void RenderHoverTooltip(const HoverPathInfo& info, const ImVec2& display) {
                 const GameIconInfo tex = ResolveTooltipIconTexture(icon);
                 if (tex.valid && tex.texId && sym::ImGui_Image.Resolved()) {
                     UiSameLine(kTooltipIconGap);
-                    const ImVec2 iconSize{kTooltipIconSize, kTooltipIconSize};
+                    const ImVec2 iconSize{iconDim, iconDim};
                     ImVec2 uv0 = tex.uv0;
                     ImVec2 uv1 = tex.uv1;
                     const ImVec4 tint{1.0f, 1.0f, 1.0f, line.dimIcons ? 0.55f : 1.0f};
@@ -3300,15 +3304,22 @@ void RenderHoverTooltip(const HoverPathInfo& info, const ImVec2& display) {
                     sym::ImGui_Image(tex.texId, &iconSize, &uv0, &uv1, &tint, &border);
                 } else if (tooltipDraw.dl && tooltipDraw.HasAny()) {
                     UiSameLine(kTooltipIconGap);
-                    UiDummy(kTooltipIconSize, kTooltipIconSize);
-                    const float slotX = contentX + textWidth + kTooltipIconGap +
-                                        static_cast<float>(iconSlot) * (kTooltipIconSize + kTooltipIconGap);
-                    const ImVec2 center{slotX + kTooltipIconSize * 0.5f, rowTop + kTooltipIconSize * 0.5f};
+                    ImVec2 cursorPos{};
+                    const bool gotCursor = sym::GetCurrentImGuiCursorScreenPos(cursorPos);
+                    UiDummy(iconDim, iconDim);
+                    ImVec2 center{};
+                    if (gotCursor) {
+                        center = ImVec2{cursorPos.x + iconDim * 0.5f, cursorPos.y + iconDim * 0.5f};
+                    } else {
+                        const float slotX = contentX + textWidth + kTooltipIconGap +
+                                            static_cast<float>(iconSlot) * (iconDim + kTooltipIconGap);
+                        center = ImVec2{slotX + iconDim * 0.5f, rowTop + iconDim * 0.5f};
+                    }
                     DrawTooltipVectorIcon(tooltipDraw, icon, center, line.dimIcons);
                 }
                 ++iconSlot;
             }
-            rowTop += (line.icons.empty() ? 13.0f : kTooltipIconSize) + kTooltipRowSpacingY;
+            rowTop += (line.icons.empty() ? 13.0f : iconDim) + kTooltipRowSpacingY;
         }
     }
 }

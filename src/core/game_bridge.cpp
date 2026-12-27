@@ -254,6 +254,38 @@ bool FindClientTrooper(uint32_t entityId, TrooperSnapshot& out) {
     return false;
 }
 
+bool GetLiveEditedPath(uint32_t trooperId, std::vector<Vec3>& outPoints) {
+    outPoints.clear();
+    void* h = FindClientTrooperPtr(trooperId);
+    if (!h) return false;
+    const int baseWpOff = sym::Human_Client_m_path.Offset() + sym::Path_m_waypoints.Offset();
+    const auto& pts = dk2ml::At<GameList<Vec3>>(h, baseWpOff + sym::Waypoints_m_vPoints.Offset());
+    if (pts.m_list && pts.m_elements > 0 && pts.m_elements < 4096) {
+        outPoints.assign(pts.m_list, pts.m_list + pts.m_elements);
+    }
+
+    // If the user is actively dragging a middle-segment replacement branch, splice it live!
+    if (sym::Human_Client_m_pathBranch.Resolved() && sym::Human_Client_m_pathEditBranchIndices.Resolved()) {
+        const int brWpOff = sym::Human_Client_m_pathBranch.Offset() + sym::Path_m_waypoints.Offset();
+        const auto& brPts = dk2ml::At<GameList<Vec3>>(h, brWpOff + sym::Waypoints_m_vPoints.Offset());
+        if (brPts.m_list && brPts.m_elements > 0 && brPts.m_elements < 4096) {
+            int32_t startIdx = dk2ml::At<int32_t>(h, sym::Human_Client_m_pathEditBranchIndices.Offset());
+            int32_t endIdx = dk2ml::At<int32_t>(h, sym::Human_Client_m_pathEditBranchIndices.Offset() + 4);
+            if (startIdx >= 0 && static_cast<size_t>(startIdx) <= outPoints.size()) {
+                std::vector<Vec3> merged;
+                merged.reserve(static_cast<size_t>(startIdx) + static_cast<size_t>(brPts.m_elements) + outPoints.size());
+                merged.insert(merged.end(), outPoints.begin(), outPoints.begin() + startIdx);
+                merged.insert(merged.end(), brPts.m_list, brPts.m_list + brPts.m_elements);
+                if (endIdx > startIdx && static_cast<size_t>(endIdx) < outPoints.size()) {
+                    merged.insert(merged.end(), outPoints.begin() + endIdx, outPoints.end());
+                }
+                outPoints = std::move(merged);
+            }
+        }
+    }
+    return true;
+}
+
 bool ScreenToMap(float screenX, float screenY, Vec3& outWorld) {
     if (!sym::g_pGameClient.Resolved() || !*sym::g_pGameClient ||
         !sym::GameClient_ConvertScreenToMapCoords.Resolved()) {
@@ -421,14 +453,28 @@ void* MountAndTriggerServerAction(uint32_t trooperId, const RawActionWP& action,
     void* hs = FindServerTrooperPtr(trooperId);
     if (!hs || !sym::Human_Server_OnPlayerRequestedWaypointCreation.Resolved()) return nullptr;
     int mask = static_cast<int>(sym::Human_Server_m_ownerMask(hs));
-    // x64 MSVC ABI: pass local copy via pointer (84-byte struct passed by value uses caller-owned copy)
+    // x64 MSVC ABI: pass local copy via pointer (84-byte struct passed by value uses caller-owned copy).
+    // Verified via disassembly:
+    // - arg4 (isBranch) MUST be false so the action enters Human_Server::m_actionWaypoints (+0x1528),
+    //   which Human_Server::Update() actually executes via DoAction().
+    // - Snap wpIndex to server's current waypoint index so it sorts to m_actionWaypoints[0].
     RawActionWP localCopy = action;
     localCopy.ownerId = trooperId;
-    void* created = sym::Human_Server_OnPlayerRequestedWaypointCreation(hs, mask, &localCopy, true, false);
+    localCopy.flags = 0;
+    localCopy.state = 0;
+    int wpOff = sym::Human_Server_m_waypoints.Offset();
+    int32_t curIdx = dk2ml::At<int32_t>(hs, wpOff + sym::Waypoints_m_iCurrentIndex.Offset());
+    if (curIdx >= 0) {
+        localCopy.wpIndex = curIdx;
+    }
+    localCopy.origin = sym::Entity_Common_m_origin(hs);
+
+    void* created = sym::Human_Server_OnPlayerRequestedWaypointCreation(hs, mask, &localCopy, false, false);
     if (!created) return nullptr;
 
-    // Explicitly trigger the mounted action since Human_Server::UpdateWaypointsMove is held
-    // while multi-action queue owns the trooper at this waypoint.
+    // Trigger() sets m_action.flags |= 0x2 (ACTIVE/TRIGGERED). Human_Server::Update() then calls
+    // ActionWP_Server::DoAction() each tick until the action finishes and calls ActionWP_Server::Disable(),
+    // which sets m_action.flags |= 0x1 (DISABLED/COMPLETED).
     if (sym::ActionWP_Server_Trigger.Resolved()) {
         sym::ActionWP_Server_Trigger(created);
     }
@@ -436,12 +482,9 @@ void* MountAndTriggerServerAction(uint32_t trooperId, const RawActionWP& action,
     if (!IsServerActionAlive(created)) {
         outCompletedImmediately = true;
     } else {
-        bool started = sym::ActionWP_Server_m_actionStarted(created);
-        bool triggered = sym::ActionWP_Server_m_alreadyTriggered(created);
         const auto& raw = sym::ActionWP_Server_m_action(created);
-        // Instant toggle/flag actions complete synchronously inside Trigger() without entering actionStarted
-        bool flagDoneOrFailed = (raw.flags & 0x3u) != 0;
-        if (!started && (triggered || flagDoneOrFailed)) {
+        // ONLY bit 0x1 means disabled/completed; bit 0x2 means triggered & waiting for DoAction()!
+        if ((raw.flags & 0x1u) != 0) {
             outCompletedImmediately = true;
         }
     }

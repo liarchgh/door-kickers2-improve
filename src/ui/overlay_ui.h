@@ -19,6 +19,7 @@ struct UiCallbacks {
 void Init();
 void SetCallbacks(UiCallbacks callbacks);
 void ToggleMainPanel();
+void SetMainPanelOpen(bool open);
 bool IsMainPanelOpen();
 void SetStatusToast(const std::string& text, float durationSec = 2.5f);
 
@@ -27,6 +28,7 @@ void RenderFrame(const std::vector<TrooperSnapshot>& troopers,
                  const HoverPathInfo& hoverInfo,
                  float currentSpeed,
                  bool isCoop,
-                 bool isHost);
+                 bool isHost,
+                 bool gameMenuOpen = false);
 
 } // namespace tps::ui

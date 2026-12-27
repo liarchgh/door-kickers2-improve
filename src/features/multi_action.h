@@ -45,6 +45,12 @@ bool OnNativeFirstActionCompleted(uint32_t trooperId, int32_t wpIndex, RawAction
 // If a next action exists in queue, writes it to outNextAction and returns true.
 bool OnMountedActionCompleted(uint32_t trooperId, int32_t wpIndex, RawActionWP& outNextAction);
 
+// Two-tick safe handoff helpers (called from ActionWP_Server::Disable so Human_Server::Update
+// deletes the disabled ActionWP on the next tick before Pre_GameServerUpdate mounts the next item).
+bool MarkNativeFirstFinished(uint32_t trooperId, int32_t wpIndex);
+bool MarkMountedActionFinished(uint32_t trooperId, int32_t wpIndex);
+bool MarkQueueCompleted(uint32_t trooperId, int32_t wpIndex);
+
 // Compact NetBus payload encode/decode
 std::string EncodeAllQueues();
 bool DecodeAllQueues(const std::string& payload, std::vector<WaypointActionQueue>& outQueues);

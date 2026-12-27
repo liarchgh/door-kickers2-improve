@@ -480,10 +480,18 @@ bool ShouldHoldTrooperAtWaypoint(uint32_t trooperId, int32_t currentWpIndex,
                                  const Vec3& trooperOrigin, float arrivalRadiusM) {
     auto it = g_queues.find(MakeKey(trooperId, currentWpIndex));
     if (it == g_queues.end()) return false;
-    const auto& queue = it->second.queue;
+    const auto& entry = it->second;
+    const auto& queue = entry.queue;
     // Native ActionWP #1 is driven by the game until OnNativeFirstActionCompleted.
     if (queue.hasNativeFirst) return false;
     if (!HasActiveItem(queue)) return false;
+    // Movement-coupled continuous actions (ActionSprint = 8) only complete once the trooper
+    // advances along the path (DoAction does not set STOP_MOVEMENT). Hold during the 1-tick
+    // handoff gap before mount, then release movement as soon as Sprint is mounted.
+    if (entry.mountedActiveIndex == queue.activeIndex &&
+        queue.items[static_cast<size_t>(queue.activeIndex)].actionType == 8) {
+        return false;
+    }
     return Distance2D(trooperOrigin, queue.anchorPos) <= static_cast<double>(arrivalRadiusM);
 }
 
@@ -540,6 +548,51 @@ bool OnMountedActionCompleted(uint32_t trooperId, int32_t wpIndex, RawActionWP& 
     const QueuedAction& item = queue.items[static_cast<size_t>(queue.activeIndex)];
     outNextAction = BuildRawAction(trooperId, wpIndex, queue.anchorPos, item);
     entry.mountedActiveIndex = queue.activeIndex;
+    return true;
+}
+
+bool MarkNativeFirstFinished(uint32_t trooperId, int32_t wpIndex) {
+    auto it = g_queues.find(MakeKey(trooperId, wpIndex));
+    if (it == g_queues.end()) return false;
+    auto& entry = it->second;
+    auto& queue = entry.queue;
+    if (!queue.hasNativeFirst || queue.completed || queue.items.empty()) return false;
+    queue.hasNativeFirst = false;
+    queue.activeIndex = 0;
+    entry.mountedActiveIndex = -1;
+    return true;
+}
+
+bool MarkMountedActionFinished(uint32_t trooperId, int32_t wpIndex) {
+    auto it = g_queues.find(MakeKey(trooperId, wpIndex));
+    if (it == g_queues.end()) return false;
+    auto& entry = it->second;
+    auto& queue = entry.queue;
+    if (queue.completed) return false;
+    if (queue.activeIndex < 0) queue.activeIndex = 0;
+    if (queue.activeIndex == std::numeric_limits<int32_t>::max()) {
+        queue.completed = true;
+        entry.mountedActiveIndex = -1;
+        return true;
+    }
+    ++queue.activeIndex;
+    entry.mountedActiveIndex = -1;
+    if (queue.activeIndex >= static_cast<int32_t>(queue.items.size())) {
+        queue.completed = true;
+        queue.activeIndex = static_cast<int32_t>(queue.items.size());
+    }
+    return true;
+}
+
+bool MarkQueueCompleted(uint32_t trooperId, int32_t wpIndex) {
+    auto it = g_queues.find(MakeKey(trooperId, wpIndex));
+    if (it == g_queues.end()) return false;
+    auto& entry = it->second;
+    if (entry.queue.completed) return false;
+    entry.queue.completed = true;
+    entry.queue.hasNativeFirst = false;
+    entry.queue.activeIndex = static_cast<int32_t>(entry.queue.items.size());
+    entry.mountedActiveIndex = -1;
     return true;
 }
 

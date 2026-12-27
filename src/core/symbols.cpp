@@ -38,12 +38,14 @@ dk2ml::Fn<bool(const void*)> Human_Client_Net_CanLocalClientControl{"Human_Clien
 dk2ml::Fn<void(void*, const void*, int, int, int, const RawActionWP*, bool)> Human_Client_NotifyServerOfPathModification{"Human_Client::NotifyServerOfPathModification"};
 dk2ml::Fn<void(void*, int, float, float, bool)> Human_Client_DeletePathFromIndexOnward{"Human_Client::DeletePathFromIndexOnward"};
 dk2ml::Fn<void(void*, int32_t, int32_t, uint32_t)> ActionWP_Client_OnChangeAction{"?OnChangeAction@ActionWP_Client@@QEAAXW4eActionType@@W4eType@Inventory@@I@Z", dk2ml::Optional};
+dk2ml::Fn<void(void*)> ActionWP_Client_RequestActionWaypointCreation{"?RequestActionWaypointCreation@ActionWP_Client@@QEAAXXZ", dk2ml::Optional};
 
 // Human_Server & ActionWP_Server functions (x64 ABI hidden pointer for 84-byte RawActionWP)
 dk2ml::Fn<void(void*, int)> Human_Server_UpdateWaypointsMove{"Human_Server::UpdateWaypointsMove"};
 dk2ml::Fn<void*(void*, int, const RawActionWP*, bool, bool)> Human_Server_OnPlayerRequestedWaypointCreation{"Human_Server::OnPlayerRequestedWaypointCreation", dk2ml::Optional};
 dk2ml::Fn<void(void*, int)> ActionWP_Server_Update{"ActionWP_Server::Update", dk2ml::Optional};
 dk2ml::Fn<void(void*)> ActionWP_Server_Trigger{"?Trigger@ActionWP_Server@@QEAAXXZ", dk2ml::Optional};
+dk2ml::Fn<void(void*)> ActionWP_Server_Disable{"?Disable@ActionWP_Server@@QEAAXXZ", dk2ml::Optional};
 
 // Pathfinder, Path, Waypoints, BitPacker
 dk2ml::Fn<bool(const void*, Vec2, uint32_t)> Pathfinder_IsPointClear{"?IsPointClear@Pathfinder@@QEBA_NVVector2@@I@Z", dk2ml::Optional};
@@ -128,6 +130,8 @@ dk2ml::Field<uint32_t> Human_Client_m_assignedColorIndex{"Human_Client", "m_assi
 dk2ml::Field<bool> Human_Client_m_currentCommandIsRevealing{"Human_Client", "m_currentCommandIsRevealing"};
 dk2ml::Field<uint8_t> Human_Client_m_inventory{"Human_Client", "m_inventory"};
 dk2ml::Field<uint8_t> Human_Client_m_path{"Human_Client", "m_path"};
+dk2ml::Field<uint8_t> Human_Client_m_pathBranch{"Human_Client", "m_pathBranch", dk2ml::Optional};
+dk2ml::Field<int32_t> Human_Client_m_pathEditBranchIndices{"Human_Client", "m_pathEditBranchIndices", dk2ml::Optional};
 dk2ml::Field<uint8_t> Path_m_waypoints{"Path", "m_waypoints"};
 dk2ml::Field<bool> Path_m_bPathRedrawUnconfirmed{"Path", "m_bPathRedrawUnconfirmed", dk2ml::Optional};
 dk2ml::Field<int32_t> Waypoints_m_iCurrentIndex{"Waypoints", "m_iCurrentIndex"};

@@ -25,6 +25,8 @@ std::vector<TrooperSnapshot> CollectClientTroopers();
 bool FindClientTrooper(uint32_t entityId, TrooperSnapshot& out);
 void* FindClientTrooperPtr(uint32_t entityId);
 void* FindServerTrooperPtr(uint32_t entityId);
+// Returns the live edited path of a trooper, including any in-progress middle-segment branch drag.
+bool GetLiveEditedPath(uint32_t trooperId, std::vector<Vec3>& outPoints);
 
 // Coordinate projection
 bool ScreenToMap(float screenX, float screenY, Vec3& outWorld);

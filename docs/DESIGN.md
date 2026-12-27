@@ -61,8 +61,12 @@ door-kickers-mod/
 └── tools/                     # build.ps1, test.ps1, install.ps1, package.ps1
 ```
 
-- **单点多操作深度融合**：同时 SafeHook `ActionWP_Client::OnChangeAction`（过滤 `ActionWP_Client::s_potential`，玩家点击已有原生操作圆环菜单选择第 2 个操作时不覆盖第 1 项，直接追加至队尾）与 `Human_Server::OnPlayerRequestedWaypointCreation`（在已有操作节点位置再次放置新操作时同样拦截并追加），原生第 1 项完结后无缝移交队列后续项执行；地图上紧邻第 1 项右侧水平绘制按 `display.y/1080` 自适应缩放的顺序迷你图标（优先 `TextureManagerImpl` 原生 OpenGL 纹理 + atlas UV，缺失回退矢量战术图标）。
+- **单点多操作深度融合与真执行状态机（v1.1.1 根因修复）**：
+  - **仅拦截显式用户操作（零拖线穿门误触发）**：移除服务端 `OnPlayerRequestedWaypointCreation` 拦截（该入口会被左键拖线穿门自动建门动作反复触发），改为仅在客户端 SafeHook `ActionWP_Client::OnChangeAction`（点击已有动作圆环选新动作）与 `ActionWP_Client::RequestActionWaypointCreation`（在已有动作节点上显式确认新动作/手雷瞄准）。
+  - **两帧安全接力真执行（经二进制反汇编核实）**：调用 `Human_Server::OnPlayerRequestedWaypointCreation(hs, mask, &action, /*isBranch=*/false, false)` 写入主列表 `m_actionWaypoints`（`+0x1528`，修复旧版 `true` 误入分支列表 `m_actionWaypointsBranch` 导致 `Human_Server::Update` 永不调用 `DoAction()` 的缺陷）；SafeHook `ActionWP_Server::Disable` 精确捕获每次动作真正完成（仅位 `0x1` 为完成/禁用，位 `0x2` 为 `Trigger()` 置位的激活态，修复旧版将 `0x2` 误判完成而跳过后续队列项的缺陷），并在下一帧 `Human_Server::Update` 清理前项后挂载触发下一项。针对位移耦合型动作 **冲刺（`ActionSprint = 8`）**，由于引擎 `ActionWP_Server::DoAction`（`0x1402cb0c9`）与 `ActionSprint`（`0x1402d0140`）仅在干员持续移动到达冲刺终点时才调用 `Disable()`，挂载瞬间 `ShouldHoldTrooperAtWaypoint` 自动放行移动，避免在冲刺节点原地死锁。
+  - **节点经过与路径重绘清理 + Esc 菜单隔离**：干员走过节点（`currentWpIndex > wpIndex + 1`）或规划期路径缩短/重绘后自动隐藏并清理过期队列；`IsGameMenuOpen()` 为真（Esc 暂停菜单等）时自动关闭 F9 并彻底隐藏所有 2D 队伍标记、多操作徽章、同步连线、HUD 倍速条与悬停提示；在 F9 面板打开时按 `Esc` 也可直接关闭面板。
 - **悬停图标像素级对齐与候选过滤**：通过 `ImGuiWindow::DC + ImGuiWindowTempData::CursorPos` 精确读取每个图标槽位的屏幕坐标绘制矢量回退图标，彻底消除高 DPI / 4K 下行高漂移；在 `CollectClientTroopers` 中过滤临时圆环候选实体 `ActionWP_Client::s_potential`，避免悬停圆环菜单污染撤销历史栈。
+- **队长路线变动实时联动（v1.1.1）**：将小队实时同步从规划撤销采样中解耦为独立管线 `TickLiveSquadFollowerSync`，支持规划模式与局中暂停/实时态（`gameTime >= 0`）：1) 仅对队长完整 `m_vPoints` 做毫米级哈希，避免正常行进 `currentWpIndex` 递增触发误重算；2) 拖拽队长路线按住左键期间以 80ms 节流实时重算并重绘队员路径（不刷历史栈），松手瞬间补一次精确终态并由规划历史栈合并为单步 `Ctrl+Z` 撤销；3) 局中修改队长路线时自动截取 `currentWpIndex..end` 剩余路径供 V2 算法从队员当前坐标平滑跟进，避免队员折返出生点；4) 清空队长路径时同步清空本地队员路径。
 - **测试体系**：`tests/` 包含 8 套独立 C++17 单元测试（共 157 用例 / 14,203 断言，新增 `test_plan_history` 撤销/重做指纹与栈测试）。
 
 ### 一键前置安装器设计（方案 B：纯在线拉取官方 `dk2ml`）

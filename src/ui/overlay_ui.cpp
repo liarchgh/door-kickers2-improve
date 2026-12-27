@@ -2806,17 +2806,19 @@ void DrawSquadOverlays(const Draw2D& d, const std::vector<TrooperSnapshot>& troo
 }
 
 void DrawMultiActionBadges(const Draw2D& d, const std::vector<TrooperSnapshot>& troopers, const ImVec2& display) {
+    const int32_t gameTimeMs = bridge::GetGameTimeMs();
     std::vector<WaypointActionQueue> queues = multi_action::GetAllQueues();
     for (const auto& q : queues) {
         if (q.completed || q.items.empty()) continue;
+        const TrooperSnapshot* t = FindTrooper(troopers, q.trooperId);
+        if (!t) continue;
+        // Hide badges whose waypoint was truncated/cleared or already passed during execution
+        if (q.wpIndex >= 0 && static_cast<size_t>(q.wpIndex) >= t->pathPoints.size()) continue;
+        if (gameTimeMs > 0 && q.wpIndex >= 0 && t->currentWpIndex > q.wpIndex + 1) continue;
+
         Vec3 world = q.anchorPos;
-        bool anchorNonZero = (world.x != 0.0f || world.y != 0.0f || world.z != 0.0f);
-        if (!anchorNonZero && q.wpIndex >= 0) {
-            if (const TrooperSnapshot* t = FindTrooper(troopers, q.trooperId)) {
-                if (q.wpIndex < static_cast<int32_t>(t->pathPoints.size())) {
-                    world = t->pathPoints[static_cast<size_t>(q.wpIndex)];
-                }
-            }
+        if (q.wpIndex >= 0 && static_cast<size_t>(q.wpIndex) < t->pathPoints.size()) {
+            world = t->pathPoints[static_cast<size_t>(q.wpIndex)];
         }
         ImVec2 sp{};
         if (!bridge::WorldToScreen(world, sp)) continue;
@@ -3369,6 +3371,10 @@ void ToggleMainPanel() {
     g_ui.mainOpen = !g_ui.mainOpen;
 }
 
+void SetMainPanelOpen(bool open) {
+    g_ui.mainOpen = open;
+}
+
 bool IsMainPanelOpen() {
     return g_ui.mainOpen;
 }
@@ -3384,17 +3390,22 @@ void SetStatusToast(const std::string& text, float durationSec) {
 }
 
 void RenderFrame(const std::vector<TrooperSnapshot>& troopers, const HoverPathInfo& hoverInfo, float currentSpeed,
-                 bool isCoop, bool isHost) {
+                 bool isCoop, bool isHost, bool gameMenuOpen) {
     const ModConfig& cfg = config::Get();
     EnsureSelectedTrooper(troopers);
     const ImVec2 display = DisplaySize();
 
-    if (cfg.showOverlayBadges) RenderWorldOverlays(troopers, display);
-    if (cfg.showHudSpeedBar) RenderHudSpeedBar(currentSpeed, isCoop, isHost, display);
+    // Hide all world overlays, HUD speed bar, hover tooltip, and toasts whenever Esc / game menu is open.
+    if (!gameMenuOpen) {
+        if (cfg.showOverlayBadges) RenderWorldOverlays(troopers, display);
+        if (cfg.showHudSpeedBar) RenderHudSpeedBar(currentSpeed, isCoop, isHost, display);
+    }
     if (g_ui.mainOpen) RenderMainPanel(troopers, currentSpeed, isCoop, isHost, display);
-    TickPendingSpacingRegen(troopers);
-    if (hoverInfo.valid && cfg.enablePathHover) RenderHoverTooltip(hoverInfo, display);
-    RenderStatusToast(display);
+    if (!gameMenuOpen) {
+        TickPendingSpacingRegen(troopers);
+        if (hoverInfo.valid && cfg.enablePathHover) RenderHoverTooltip(hoverInfo, display);
+        RenderStatusToast(display);
+    }
 }
 
 } // namespace tps::ui

@@ -42,12 +42,14 @@ extern dk2ml::Fn<bool(const void* human)> Human_Client_Net_CanLocalClientControl
 extern dk2ml::Fn<void(void* human, const void* waypoints, int a, int b, int c, const RawActionWP* wp, bool flag)> Human_Client_NotifyServerOfPathModification;
 extern dk2ml::Fn<void(void* human, int idx, float x, float y, bool flag)> Human_Client_DeletePathFromIndexOnward;
 extern dk2ml::Fn<void(void* awpClient, int32_t actionType, int32_t invItem, uint32_t targetId)> ActionWP_Client_OnChangeAction;
+extern dk2ml::Fn<void(void* awpClient)> ActionWP_Client_RequestActionWaypointCreation;
 
 // Human_Server & ActionWP_Server functions (x64 ABI: structs > 8 bytes pass via const T*)
 extern dk2ml::Fn<void(void* human, int dt)> Human_Server_UpdateWaypointsMove;
 extern dk2ml::Fn<void*(void* human, int mask, const RawActionWP* action, bool flag1, bool flag2)> Human_Server_OnPlayerRequestedWaypointCreation;
 extern dk2ml::Fn<void(void* awp, int dt)> ActionWP_Server_Update;
 extern dk2ml::Fn<void(void* awp)> ActionWP_Server_Trigger;
+extern dk2ml::Fn<void(void* awp)> ActionWP_Server_Disable;
 
 // Pathfinder (verified PDB mangling: Vec2 is 8 bytes passed by value), Path, Waypoints, BitPacker
 extern dk2ml::Fn<bool(const void* pf, Vec2 pos, uint32_t mask)> Pathfinder_IsPointClear;
@@ -132,6 +134,8 @@ extern dk2ml::Field<uint32_t> Human_Client_m_assignedColorIndex;
 extern dk2ml::Field<bool> Human_Client_m_currentCommandIsRevealing;
 extern dk2ml::Field<uint8_t> Human_Client_m_inventory;
 extern dk2ml::Field<uint8_t> Human_Client_m_path;
+extern dk2ml::Field<uint8_t> Human_Client_m_pathBranch;
+extern dk2ml::Field<int32_t> Human_Client_m_pathEditBranchIndices;
 extern dk2ml::Field<uint8_t> Path_m_waypoints;
 extern dk2ml::Field<bool> Path_m_bPathRedrawUnconfirmed;
 extern dk2ml::Field<int32_t> Waypoints_m_iCurrentIndex;

@@ -2345,6 +2345,57 @@ void TestCodecMaq1BackwardCompatibility() {
     }
 }
 
+void TestTwoTickDisableHandoffAndCompletion() {
+    namespace ma = tps::multi_action;
+    ma::Reset();
+    const Vec3 anchor{5.0f, 0.0f, 12.0f};
+    const QueuedAction a2 = MakeAction(1); // Reload
+    const QueuedAction a3 = MakeAction(8); // Sprint
+    CHECK(ma::AppendFollowUpAfterNative(77, 4, anchor, a2) != 0);
+    CHECK(ma::AppendFollowUpAfterNative(77, 4, anchor, a3) != 0);
+
+    // While native Action #1 runs, hold/mount are suppressed.
+    RawActionWP mounted{};
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(77, 4, anchor));
+    CHECK(!ma::TryConsumePendingMount(77, 4, anchor, mounted));
+
+    // Tick N: native Action #1 calls Disable() -> MarkNativeFirstFinished flips hasNativeFirst=false
+    // without marking item 0 mounted yet (waits for next tick after Human_Server::Update cleans up #1).
+    CHECK(ma::MarkNativeFirstFinished(77, 4));
+    CHECK(!ma::MarkNativeFirstFinished(77, 4)); // idempotent
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(77, 4, anchor));
+
+    // Tick N+1: TryConsumePendingMount mounts item 0 (Reload)
+    CHECK(ma::TryConsumePendingMount(77, 4, anchor, mounted));
+    CHECK(mounted.type == 1);
+    CHECK(!ma::TryConsumePendingMount(77, 4, anchor, mounted)); // not mounted twice
+    // Blocking action (Reload=1) keeps holding movement while mounted
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(77, 4, anchor));
+
+    // Tick N+K: item 0 calls Disable() -> MarkMountedActionFinished advances activeIndex to 1
+    CHECK(ma::MarkMountedActionFinished(77, 4));
+    // Hold during the 1-tick handoff gap before Sprint mounts
+    CHECK(ma::ShouldHoldTrooperAtWaypoint(77, 4, anchor));
+
+    // Tick N+K+1: TryConsumePendingMount mounts item 1 (Sprint=8) -> releases movement immediately!
+    CHECK(ma::TryConsumePendingMount(77, 4, anchor, mounted));
+    CHECK(mounted.type == 8);
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(77, 4, anchor));
+
+    // Tick N+K+2: item 1 calls Disable() -> queue completes and releases movement
+    CHECK(ma::MarkMountedActionFinished(77, 4));
+    CHECK(!ma::ShouldHoldTrooperAtWaypoint(77, 4, anchor));
+    const auto* q = ma::FindQueue(77, 4);
+    CHECK(q != nullptr && q->completed && q->activeIndex == 2);
+
+    // MarkQueueCompleted cleanly terminates an active queue (e.g. trooper walked past node)
+    CHECK(ma::AppendFollowUpAfterNative(88, 2, anchor, a2) != 0);
+    CHECK(ma::MarkQueueCompleted(88, 2));
+    CHECK(!ma::MarkQueueCompleted(88, 2));
+    const auto* q2 = ma::FindQueue(88, 2);
+    CHECK(q2 != nullptr && q2->completed && !q2->hasNativeFirst);
+}
+
 void Run(const char* name, void (*test)()) {
     const int before = g_failures;
     test();
@@ -2386,6 +2437,7 @@ int main() {
     Run("on_native_first_failure_guards", TestOnNativeFirstFailureGuards);
     Run("codec_maq2_preserves_native_first", TestCodecMaq2PreservesNativeFirst);
     Run("codec_maq1_backward_compatibility", TestCodecMaq1BackwardCompatibility);
+    Run("two_tick_disable_handoff_and_completion", TestTwoTickDisableHandoffAndCompletion);
     std::cout << (g_failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED") << ": " << g_checks
               << " checks, " << g_failures << " failures\n";
     return g_failures == 0 ? 0 : 1;

@@ -27,7 +27,7 @@
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION,
                       "Tactical Planning Suite",
-                      "1.1.2",
+                      "1.1.3",
                       "TacticalOps",
                       "https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066",
                       116);
@@ -351,13 +351,21 @@ bool RegenerateSquadPaths(uint32_t squadId,
         memberOrigins[t.entityId] = t.origin;
         localControlMap[t.entityId] = t.localControlled;
     }
+    if (!leader) return false;
     std::vector<tps::Vec3> liveLeaderPts;
     if (!tps::bridge::GetLiveEditedPath(leader->entityId, liveLeaderPts)) {
         liveLeaderPts = leader->pathPoints;
     }
     const int32_t gameTimeMs = tps::bridge::GetGameTimeMs();
     const std::vector<tps::Vec3> activeRoute = BuildActiveLeaderRoute(*leader, liveLeaderPts, gameTimeMs);
-    if (activeRoute.empty()) return false;
+    if (activeRoute.empty()) {
+        auto& track = g_squadLiveTrack[squadId];
+        track.lastLeaderPathHash = HashPathPoints(liveLeaderPts);
+        track.lastLeaderHadPath = false;
+        track.pendingFinalSync = false;
+        track.lastSyncAt = SteadyClock::now();
+        return false;
+    }
 
     if (manageUndo && g_planMutateDepth == 0) {
         EnsureCurrentBaseline(troopers, reason ? reason : "squad_regen");
@@ -698,6 +706,13 @@ int Pre_ActionWPClientRequestCreation(DK2ML_Regs* regs, void*) {
     }
     if (!foundExisting) return DK2ML_CALL_ORIGINAL;
 
+    if (tps::multi_action::IsAimedActionType(incoming.type)) {
+        tps::ui::BeginTargetPicker(incoming.ownerId, existingWpIdx, existingAnchor,
+                                   incoming.type, incoming.inventoryItem, incoming.targetId,
+                                   /*appendAfterNative=*/true, 0);
+        return DK2ML_SKIP_ORIGINAL;
+    }
+
     auto troopers = tps::bridge::CollectClientTroopers();
     EnsureCurrentBaseline(troopers, "inworld_ma_create");
 
@@ -755,7 +770,17 @@ void MountSingleQueuedAction(uint32_t trooperId, int32_t queueWpIdx, const tps::
         tps::net::Broadcast(tps::net::MsgType::MultiActionSync, tps::multi_action::EncodeAllQueues());
         return;
     }
-    if (g_api) {
+    if (g_api && action.type == 23) {
+        const auto& mountedRaw = tps::sym::ActionWP_Server_m_action(awp);
+        char buf[220];
+        std::snprintf(buf, sizeof(buf),
+                      "[TPS] MultiAction mounted & triggered: trooper=%u wp=%d type=23 inv=%d "
+                      "throwOrigin=(%.2f,%.2f,%.2f) target=(%.2f,%.2f,%.2f) angle=%.1f awp=%p",
+                      trooperId, queueWpIdx, mountedRaw.inventoryItem,
+                      mountedRaw.direction.x, mountedRaw.direction.y, mountedRaw.direction.z,
+                      mountedRaw.v1.x, mountedRaw.v1.y, mountedRaw.v1.z, mountedRaw.v2.x, awp);
+        g_api->Log(buf);
+    } else if (g_api) {
         char buf[160];
         std::snprintf(buf, sizeof(buf),
                       "[TPS] MultiAction mounted & triggered: trooper=%u wp=%d type=%d awp=%p",
@@ -1298,7 +1323,7 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
         tps::ImVec2 mousePos{}, disp{};
         if (tps::sym::GetImGuiMousePos(mousePos, disp)) {
             uint32_t bestId = 0;
-            float bestDistSq = 30.0f * 30.0f;
+            float bestDistSq = 42.0f * 42.0f;
             for (const auto& t : troopers) {
                 if (!t.localControlled) continue;
                 tps::ImVec2 sp{};
@@ -1318,6 +1343,22 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
                     tps::net::Broadcast(tps::net::MsgType::SquadSync, tps::squad_formation::EncodeAllSquads());
                     uint32_t activeSid = tps::squad_formation::GetActiveSquadId();
                     bool generated = RegenerateSquadPaths(activeSid, troopers, false, "squad_hotkey_join");
+                    if (!generated && activeSid != 0) {
+                        if (const auto* sq = tps::squad_formation::FindSquad(activeSid);
+                            sq && !sq->memberIds.empty()) {
+                            std::vector<tps::Vec3> livePts;
+                            if (!tps::bridge::GetLiveEditedPath(sq->memberIds[0], livePts)) {
+                                for (const auto& t : troopers) {
+                                    if (t.entityId == sq->memberIds[0]) {
+                                        livePts = t.pathPoints;
+                                        break;
+                                    }
+                                }
+                            }
+                            g_squadLiveTrack[activeSid] = {
+                                HashPathPoints(livePts), !livePts.empty(), false, SteadyClock::now()};
+                        }
+                    }
                     CommitCurrentState("squad_hotkey_toggle");
                     tps::ui::SetStatusToast(tps::i18n::Tr(
                         generated ? "toast_formation_generated" : "toast_squad_member_updated"));
@@ -1364,8 +1405,27 @@ bool TickLiveSquadFollowerSync(std::vector<tps::TrooperSnapshot>& troopers) {
 
         auto it = g_squadLiveTrack.find(sq.squadId);
         if (it == g_squadLiveTrack.end()) {
-            g_squadLiveTrack[sq.squadId] = {h, hasPath, false, now};
-            continue;
+            bool anyLocalFollowerEmpty = false;
+            if (hasPath) {
+                for (size_t i = 1; i < sq.memberIds.size(); ++i) {
+                    for (const auto& t : troopers) {
+                        if (t.entityId == sq.memberIds[i] && t.localControlled && t.pathPoints.size() < 2) {
+                            anyLocalFollowerEmpty = true;
+                            break;
+                        }
+                    }
+                    if (anyLocalFollowerEmpty) break;
+                }
+            }
+            if (!anyLocalFollowerEmpty) {
+                g_squadLiveTrack[sq.squadId] = {h, hasPath, false, now};
+                continue;
+            }
+            // Leader already has a path while followers are still empty (e.g. brand-new drag on an unseeded squad):
+            // seed an empty baseline and fall straight through so this very first drag syncs immediately!
+            it = g_squadLiveTrack.emplace(
+                sq.squadId,
+                SquadLiveTrack{0, false, true, now - std::chrono::milliseconds(kLiveDragThrottleMs)}).first;
         }
 
         auto& track = it->second;
@@ -1388,10 +1448,11 @@ bool TickLiveSquadFollowerSync(std::vector<tps::TrooperSnapshot>& troopers) {
             track.pendingFinalSync = false;
             track.lastSyncAt = now;
         } else if (hashChanged && mouseHeld) {
-            // Live drag in progress -> throttle smooth real-time follower updates at ~13 Hz
+            // Live drag in progress -> bypass throttle on the very first transition from empty->non-empty
+            // so followers respond immediately on drag #1, then smooth-throttle at ~13 Hz.
             const auto elapsedMs =
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - track.lastSyncAt).count();
-            if (elapsedMs >= kLiveDragThrottleMs) {
+            if (!track.lastLeaderHadPath || elapsedMs >= kLiveDragThrottleMs) {
                 if (RegenerateSquadPaths(sq.squadId, troopers, false, "leader_drag_live")) {
                     regeneratedAny = true;
                 }
@@ -1726,6 +1787,6 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         return 4;
     }
 
-    api->Log("Tactical Planning Suite v1.1.2 initialized.");
+    api->Log("Tactical Planning Suite v1.1.3 initialized.");
     return 0;
 }

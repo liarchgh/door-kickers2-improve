@@ -482,23 +482,46 @@ bool IsAimedActionType(int32_t actionType) {
 }
 
 void ConfigureAimedActionTarget(QueuedAction& item, const Vec3& anchorPos, const Vec3& targetWorldPos) {
-    // Verified via DoorKickers2.exe disassembly (ActionWP_Client::OnChangeAction 0x1400a231a,
-    // ActionGrenade 0x1402cba9a, Task_Grenade 0x1402ef933):
-    // - ACTION_THROW_GRENADE (23): v1 = landing world pos (y=0.11f), direction = throw aim pos (=v1 for direct throw),
-    //   v2.x = 45.0f (throw arc elevation degrees).
-    // - ACTION_GRENADE_LAUNCHER (15) / ROCKET (16) / SUPPRESS (17): v1 = target world pos (y=0.11f),
-    //   direction = normalized X-Z aim vector, v2 = {0,0,0}.
-    Vec3 landing{targetWorldPos.x, 0.11f, targetWorldPos.z};
-    item.targetPos = landing;
+    // Verified via DoorKickers2.exe disassembly (ActionWP_Client::UpdateGrenadeTrajectory 0x1400a4585,
+    // Task_Grenade 0x1402efcc8, Grenade::Update 0x14030ed34, GameServer::CreateProjectile 0x1403197f0,
+    // Ballistics::GetInitialVelocity 0x14020f440) and PDB fields (Grenade::m_throwOrigin +0x40,
+    // m_throwAngle +0x4c, m_target +0x50):
+    // - ACTION_THROW_GRENADE (23):
+    //     direction = m_throwOrigin = {anchor.x, anchor.y + 0.9f, anchor.z} (hand release point),
+    //     v1 (targetPos) = m_target = {tx, landingY, tz} clamped to [0.35m, 20.0m] horizontal range,
+    //     v2.x = 45.0f (throw arc elevation degrees), targetEntityId = 0.
+    //   NOTE: Setting direction == targetPos caused horizontalDist == 0 in Ballistics::GetInitialVelocity,
+    //   resulting in v0 = 0 / timeMs = INT_MIN so ammo decremented with no detonation!
+    // - ACTION_GRENADE_LAUNCHER (15) / ROCKET (16) / SUPPRESS (17):
+    //     v1 = target world pos (y=0.11f on ground), direction = normalized X-Z aim vector, v2 = {0,0,0}.
+    const float landingY = (targetWorldPos.y > 0.05f) ? targetWorldPos.y : 0.11f;
+    float dx = targetWorldPos.x - anchorPos.x;
+    float dz = targetWorldPos.z - anchorPos.z;
+    float horizDist = std::sqrt(dx * dx + dz * dz);
+
     if (item.actionType == 23) {
-        item.direction = landing;
+        constexpr float kMinThrowDistM = 0.35f;
+        constexpr float kMaxThrowDistM = 20.0f;
+        float tx = targetWorldPos.x;
+        float tz = targetWorldPos.z;
+        if (horizDist < kMinThrowDistM) {
+            float nx = (horizDist > 1e-4f) ? (dx / horizDist) : 1.0f;
+            float nz = (horizDist > 1e-4f) ? (dz / horizDist) : 0.0f;
+            tx = anchorPos.x + nx * kMinThrowDistM;
+            tz = anchorPos.z + nz * kMinThrowDistM;
+        } else if (horizDist > kMaxThrowDistM) {
+            float scale = kMaxThrowDistM / horizDist;
+            tx = anchorPos.x + dx * scale;
+            tz = anchorPos.z + dz * scale;
+        }
+        item.targetPos = Vec3{tx, landingY, tz};
+        item.direction = Vec3{anchorPos.x, anchorPos.y + 0.9f, anchorPos.z};
         item.extraVec = Vec3{45.0f, 0.0f, 0.0f};
+        item.targetEntityId = 0;
     } else {
-        float dx = targetWorldPos.x - anchorPos.x;
-        float dz = targetWorldPos.z - anchorPos.z;
-        float len = std::sqrt(dx * dx + dz * dz);
-        if (len > 1e-4f) {
-            item.direction = Vec3{dx / len, 0.0f, dz / len};
+        item.targetPos = Vec3{targetWorldPos.x, landingY, targetWorldPos.z};
+        if (horizDist > 1e-4f) {
+            item.direction = Vec3{dx / horizDist, 0.0f, dz / horizDist};
         } else {
             item.direction = Vec3{1.0f, 0.0f, 0.0f};
         }

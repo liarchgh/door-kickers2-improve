@@ -264,8 +264,12 @@ bool GetLiveEditedPath(uint32_t trooperId, std::vector<Vec3>& outPoints) {
         outPoints.assign(pts.m_list, pts.m_list + pts.m_elements);
     }
 
-    // If the user is actively dragging a middle-segment replacement branch, splice it live!
-    if (sym::Human_Client_m_pathBranch.Resolved() && sym::Human_Client_m_pathEditBranchIndices.Resolved()) {
+    // If the user is actively dragging a middle-segment replacement branch (m_pathEditMode == 2),
+    // splice m_pathBranch live! Never splice stale m_pathBranch contents when m_pathEditMode != 2.
+    const bool isBranchEdit = !sym::Human_Client_m_pathEditMode.Resolved() ||
+                              (dk2ml::At<int32_t>(h, sym::Human_Client_m_pathEditMode.Offset()) == 2);
+    if (isBranchEdit && sym::Human_Client_m_pathBranch.Resolved() &&
+        sym::Human_Client_m_pathEditBranchIndices.Resolved()) {
         const int brWpOff = sym::Human_Client_m_pathBranch.Offset() + sym::Path_m_waypoints.Offset();
         const auto& brPts = dk2ml::At<GameList<Vec3>>(h, brWpOff + sym::Waypoints_m_vPoints.Offset());
         if (brPts.m_list && brPts.m_elements > 0 && brPts.m_elements < 4096) {
@@ -470,12 +474,42 @@ void* MountAndTriggerServerAction(uint32_t trooperId, const RawActionWP& action,
     //   which Human_Server::Update() actually executes via DoAction().
     // - Set wpIndex = 0 so OnPlayerRequestedWaypointCreation always inserts this immediately-triggered
     //   action at m_actionWaypoints[0] ahead of any pending future waypoints or LookAt actions.
+    const Vec3 hsOrigin = sym::Entity_Common_m_origin(hs);
     RawActionWP localCopy = action;
     localCopy.ownerId = trooperId;
     localCopy.flags = 0;
     localCopy.state = 0;
     localCopy.wpIndex = 0;
-    localCopy.origin = sym::Entity_Common_m_origin(hs);
+    localCopy.origin = hsOrigin;
+
+    // For ACTION_THROW_GRENADE (23), Grenade::Update spawns Projectile_Server using:
+    //   m_throwOrigin = localCopy.direction (hand height y + 0.9m),
+    //   m_target      = localCopy.v1 (landing pos, y >= 0.11m),
+    //   m_throwAngle  = localCopy.v2.x (45 deg).
+    // Always launch from the trooper's actual current position and enforce valid horizontal range
+    // [0.35m, 20.0m] so Ballistics::GetInitialVelocity never divides by zero (even for legacy plans
+    // or doorway early-trigger offsets).
+    if (localCopy.type == 23) {
+        localCopy.targetId = 0;
+        localCopy.direction = Vec3{hsOrigin.x, hsOrigin.y + 0.9f, hsOrigin.z};
+        if (localCopy.v1.y < 0.05f) localCopy.v1.y = 0.11f;
+        float dx = localCopy.v1.x - localCopy.direction.x;
+        float dz = localCopy.v1.z - localCopy.direction.z;
+        float dist = std::sqrt(dx * dx + dz * dz);
+        if (dist < 0.35f) {
+            float nx = (dist > 1e-4f) ? (dx / dist) : 1.0f;
+            float nz = (dist > 1e-4f) ? (dz / dist) : 0.0f;
+            localCopy.v1.x = localCopy.direction.x + nx * 0.35f;
+            localCopy.v1.z = localCopy.direction.z + nz * 0.35f;
+        } else if (dist > 20.0f) {
+            float scale = 20.0f / dist;
+            localCopy.v1.x = localCopy.direction.x + dx * scale;
+            localCopy.v1.z = localCopy.direction.z + dz * scale;
+        }
+        if (!(localCopy.v2.x > 5.0f && localCopy.v2.x < 85.0f)) {
+            localCopy.v2.x = 45.0f;
+        }
+    }
 
     void* created = sym::Human_Server_OnPlayerRequestedWaypointCreation(hs, mask, &localCopy, false, false);
     if (!created) return nullptr;

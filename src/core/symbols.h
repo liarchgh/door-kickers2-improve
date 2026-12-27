@@ -135,6 +135,7 @@ extern dk2ml::Field<bool> Human_Client_m_currentCommandIsRevealing;
 extern dk2ml::Field<uint8_t> Human_Client_m_inventory;
 extern dk2ml::Field<uint8_t> Human_Client_m_path;
 extern dk2ml::Field<uint8_t> Human_Client_m_pathBranch;
+extern dk2ml::Field<int32_t> Human_Client_m_pathEditMode;
 extern dk2ml::Field<int32_t> Human_Client_m_pathEditBranchIndices;
 extern dk2ml::Field<uint8_t> Path_m_waypoints;
 extern dk2ml::Field<bool> Path_m_bPathRedrawUnconfirmed;

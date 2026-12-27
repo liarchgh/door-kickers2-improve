@@ -78,6 +78,23 @@ door-kickers-mod/
   2. 通过免限流的 `https://github.com/gabrweu/doorkickers-modloader/releases/latest` 302 跳转 + `expanded_assets/<tag>` 获取最新版 `dk2ml-loader-*.zip` 下载地址（避开 `api.github.com` 匿名限流），在线下载并校验提取 `dk2ml.dll`、`dbghelp.dll` 及 `*.dk2sym` 写入游戏根目录。
   3. 自动创建桌面「破门而入2 (Mod沙盒)」快捷方式并可选立即启动 `DoorKickers2_sandbox.exe`；同窗口提供「一键卸载恢复原版」按钮。
 
+### v1.1.3 根因修复设计（投掷物弹道抛射原点 + 组队首次拖拽实时同步）
+- **投掷物弹道抛射原点修正（`multi_action.cpp` + `game_bridge.cpp` + `plugin_main.cpp`）**：
+  - 经 `DoorKickers2.exe` 反汇编（`ActionWP_Client::UpdateGrenadeTrajectory`、`Task_Grenade`、`Grenade::Update`、`GameServer::CreateProjectile`、`Ballistics::GetInitialVelocity`）与 PDB 字段（`Grenade::m_throwOrigin` @ `+0x40`、`m_throwAngle` @ `+0x4c`、`m_target` @ `+0x50`）精确确认：
+    - `RawActionWP::direction` 实际存储**三维抛射起点 `m_throwOrigin`**（手部高度 `y = origin.y + 0.9f`），**并非落点坐标**；
+    - `RawActionWP::v1` 存储**三维落点 `m_target`**（`y = 0.11f`，水平距离限制在 `[0.35m, 20.0m]`）；
+    - `RawActionWP::v2.x` 存储**抛射仰角 `m_throwAngle`**（`45.0f` 度）。
+  - 旧版将 `direction` 与 `v1` 设为同一落点导致 `Ballistics::GetInitialVelocity` 中水平距离 `dist == 0`，`v0 = 0 / t_hit = INT_MIN`，投掷动画播完且扣减数量后弹体无效无引爆。
+  - 修复方案：
+    1. `ConfigureAimedActionTarget` 对 `ACTION_THROW_GRENADE (23)` 写入 `direction = {anchorPos.x, anchorPos.y + 0.9f, anchorPos.z}`、`targetPos = clampedLanding(y=0.11f)`、`extraVec = {45.0f, 0, 0}`。
+    2. `MountAndTriggerServerAction` 在服务端挂载 `type == 23` 时，将 `localCopy.direction` 同步为干员当前真实站位手高 `{hsOrigin.x, hsOrigin.y + 0.9f, hsOrigin.z}` 并做 `[0.35m, 20.0m]` 最小/最大水平距离钳制（兼容旧存档及门口提前触发站位偏差，同时将 `targetId` 置 `0` 避免失效实体引用）。
+    3. 局内圆环对已有操作节点追加投掷物/发射器（`Pre_HumanServerOnPlayerRequestedWaypointCreation` 拦截）时，自动呼出场内落点选择器 `BeginTargetPicker`，避免跳过原生 `GrenadeTarget_Client` 后落点停在默认点。
+- **组队首次拖拽立即同步（`symbols.h/cpp` + `game_bridge.cpp` + `plugin_main.cpp`）**：
+  - 解析 `Human_Client::m_pathEditMode`（`offset 3460`：`0=无`、`1=主路径绘制`、`2=中段分支编辑`），`GetLiveEditedPath` 仅在 `m_pathEditMode == 2` 时拼接 `m_pathBranch`，消除残留分支数据干扰。
+  - 组队（`Alt+点击` 或 F9 面板）创建/增删成员时立即为 `g_squadLiveTrack[squadId]` 播种基线（即使队长当前为空路径）；`TickLiveSquadFollowerSync` 若遇到未播种小队但队长已有路径且任一本地队员无路径，**不再吞掉本次拖拽**而是立即生成队员路径。
+  - 队长路径首拖过短或刚起手（`RegenerateSquadPaths` 补齐 `leader == nullptr` 空指针保护）时，仅在至少 1 名本地队员确实获得 `>= 2` 点有效路径时才认为已同步，并在鼠标松开时确保最终一次全量生成，避免首次短拖被 1 点路径吞掉且不再重试。
+  - 将 `Alt+点击` 选中干员的屏幕点击半径从 `30px` 放宽至 `42px`，减少高分屏点偏导致的漏选。
+
 ---
 
 ## 2. Architecture & Design (English)
@@ -106,3 +123,7 @@ door-kickers-mod/
 - All symbols, field offsets, type sizes, and enums are resolved dynamically at init; all x64 MSVC ABI conventions (`const ImVec2*`, `const RawActionWP*`, exact decorated overload names) are strictly followed.
 - All persisted files live under `api->GetConfigDir()`. Interactive ImGui panels and HUD bar capture input only when ImGui requires it (R28).
 - **One-Click Prerequisite Installer (`mod/一键安装前置_OneClickSetup.bat` + `mod/setup/one_click_setup.ps1`)**: Because vanilla Door Kickers 2 has no built-in script engine, the mod ships a plain-text bilingual Windows Forms GUI installer that auto-detects the Steam `DoorKickers2` folder via registry + `libraryfolders.vdf`, fetches the latest official `dk2ml` loader ZIP directly from GitHub (`releases/latest` redirect + `expanded_assets`, avoiding `api.github.com` rate limits), installs `dk2ml.dll` / `dbghelp.dll` / `*.dk2sym`, creates a Sandbox desktop shortcut, launches `DoorKickers2_sandbox.exe`, and provides one-click uninstallation.
+
+### v1.1.3 Root-Cause Fixes (Grenade Throw Ballistics & First-Drag Squad Sync)
+- **Queued Throwable Ballistics (`multi_action.cpp`, `game_bridge.cpp`, `plugin_main.cpp`)**: Disassembly of `Grenade::Update`, `GameServer::CreateProjectile`, and `Ballistics::GetInitialVelocity` confirmed that `RawActionWP::direction` holds `Grenade::m_throwOrigin` (`{origin.x, origin.y + 0.9f, origin.z}`), `RawActionWP::v1` holds `m_target` (`{tx, 0.11f, tz}`, clamped to `[0.35m, 20.0m]` horizontal distance), and `RawActionWP::v2.x` holds `m_throwAngle` (`45.0f`). Setting `direction == v1` caused zero horizontal distance (`v0 = 0`, `t_hit = INT_MIN`), making the throw animation play and decrement ammo with no projectile detonation. Both planning configuration and server-side mount sanitization now populate the true throw origin, and in-world radial throwable appends automatically open the interactive target picker.
+- **Squad First-Drag Real-Time Sync (`symbols.h/cpp`, `game_bridge.cpp`, `plugin_main.cpp`)**: Resolves `Human_Client::m_pathEditMode` so `GetLiveEditedPath` splices `m_pathBranch` only when `m_pathEditMode == 2`; seeds `g_squadLiveTrack` immediately upon squad creation/membership change (even with an empty leader path); never swallows an unseeded squad's first non-empty drag when local followers still lack paths; guards `leader == nullptr`; and ensures first-drag updates always trigger follower path generation cleanly without requiring repeated drags.

@@ -131,6 +131,7 @@ dk2ml::Field<bool> Human_Client_m_currentCommandIsRevealing{"Human_Client", "m_c
 dk2ml::Field<uint8_t> Human_Client_m_inventory{"Human_Client", "m_inventory"};
 dk2ml::Field<uint8_t> Human_Client_m_path{"Human_Client", "m_path"};
 dk2ml::Field<uint8_t> Human_Client_m_pathBranch{"Human_Client", "m_pathBranch", dk2ml::Optional};
+dk2ml::Field<int32_t> Human_Client_m_pathEditMode{"Human_Client", "m_pathEditMode", dk2ml::Optional};
 dk2ml::Field<int32_t> Human_Client_m_pathEditBranchIndices{"Human_Client", "m_pathEditBranchIndices", dk2ml::Optional};
 dk2ml::Field<uint8_t> Path_m_waypoints{"Path", "m_waypoints"};
 dk2ml::Field<bool> Path_m_bPathRedrawUnconfirmed{"Path", "m_bPathRedrawUnconfirmed", dk2ml::Optional};

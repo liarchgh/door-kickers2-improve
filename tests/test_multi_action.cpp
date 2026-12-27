@@ -2415,14 +2415,46 @@ void TestAimedThrowableAndEarlyTriggerHandoff() {
     QueuedAction gren{};
     gren.actionType = 23;
     gren.inventoryItem = 7;
+    gren.targetEntityId = 999;
     ma::ConfigureAimedActionTarget(gren, anchor, target);
+    // m_target (v1) = landing world pos, m_throwOrigin (direction) = anchor at hand height y+0.9m,
+    // m_throwAngle (v2.x) = 45 deg, targetEntityId cleared to 0.
     CHECK(std::fabs(gren.targetPos.x - 11.0f) < 1e-4f);
     CHECK(std::fabs(gren.targetPos.y - 0.11f) < 1e-4f);
     CHECK(std::fabs(gren.targetPos.z - 18.0f) < 1e-4f);
-    CHECK(std::fabs(gren.direction.x - 11.0f) < 1e-4f);
-    CHECK(std::fabs(gren.direction.y - 0.11f) < 1e-4f);
-    CHECK(std::fabs(gren.direction.z - 18.0f) < 1e-4f);
+    CHECK(std::fabs(gren.direction.x - 5.0f) < 1e-4f);
+    CHECK(std::fabs(gren.direction.y - 0.9f) < 1e-4f);
+    CHECK(std::fabs(gren.direction.z - 10.0f) < 1e-4f);
     CHECK(std::fabs(gren.extraVec.x - 45.0f) < 1e-4f);
+    CHECK(gren.targetEntityId == 0);
+
+    // Zero-distance clamp (>= 0.35m) prevents Ballistics::GetInitialVelocity 0/0 NaN
+    QueuedAction zeroDistGren{};
+    zeroDistGren.actionType = 23;
+    ma::ConfigureAimedActionTarget(zeroDistGren, anchor, anchor);
+    {
+        float dx = zeroDistGren.targetPos.x - zeroDistGren.direction.x;
+        float dz = zeroDistGren.targetPos.z - zeroDistGren.direction.z;
+        CHECK(std::sqrt(dx * dx + dz * dz) >= 0.34f);
+        CHECK(std::fabs(zeroDistGren.direction.y - 0.9f) < 1e-4f);
+    }
+
+    // Max-range clamp (<= 20.0m) matches DK2's UpdateGrenadeTrajectory cap
+    QueuedAction farGren{};
+    farGren.actionType = 23;
+    ma::ConfigureAimedActionTarget(farGren, anchor, Vec3{anchor.x + 35.0f, 0.0f, anchor.z});
+    {
+        float dx = farGren.targetPos.x - farGren.direction.x;
+        float dz = farGren.targetPos.z - farGren.direction.z;
+        CHECK(std::fabs(std::sqrt(dx * dx + dz * dz) - 20.0f) < 1e-3f);
+    }
+
+    // Elevated floor preserves elevation offset for throw origin and target
+    QueuedAction elevGren{};
+    elevGren.actionType = 23;
+    ma::ConfigureAimedActionTarget(elevGren, Vec3{2.0f, 3.0f, 4.0f}, Vec3{8.0f, 3.0f, 4.0f});
+    CHECK(std::fabs(elevGren.direction.y - 3.9f) < 1e-4f);
+    CHECK(std::fabs(elevGren.targetPos.y - 3.0f) < 1e-4f);
 
     QueuedAction gl{};
     gl.actionType = 15;

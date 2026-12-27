@@ -90,23 +90,24 @@ bool IsInsideSplit(const SquadGroup& squad, size_t wpIndex) {
 }
 
 Vec2 ComputeTravelTangent(const std::vector<Vec3>& path, size_t index) {
+    // Door Kickers 2 ground plane is X-Z (Y is vertical elevation).
     float dx = 0.0f;
-    float dy = 0.0f;
+    float dz = 0.0f;
     if (path.size() >= 2) {
         if (index == 0) {
             dx = path[1].x - path[0].x;
-            dy = path[1].y - path[0].y;
+            dz = path[1].z - path[0].z;
         } else if (index + 1 == path.size()) {
             dx = path[path.size() - 1].x - path[path.size() - 2].x;
-            dy = path[path.size() - 1].y - path[path.size() - 2].y;
+            dz = path[path.size() - 1].z - path[path.size() - 2].z;
         } else {
             dx = path[index + 1].x - path[index - 1].x;
-            dy = path[index + 1].y - path[index - 1].y;
+            dz = path[index + 1].z - path[index - 1].z;
         }
     }
-    const float length = std::sqrt(dx * dx + dy * dy);
+    const float length = std::sqrt(dx * dx + dz * dz);
     if (!(length > 1e-6f) || !std::isfinite(length)) return Vec2{0.0f, 1.0f};
-    return Vec2{dx / length, dy / length};
+    return Vec2{dx / length, dz / length};
 }
 
 std::string NormalizeEquipmentName(const std::string& name) {
@@ -634,41 +635,42 @@ std::vector<MemberGeneratedPath> GenerateFormationPaths(
             }
 
             const Vec2 tangent = ComputeTravelTangent(leaderPath, i);
+            // Ground plane is (X, Z): tangent = (tx, tz), right = (tz, -tx)
             const float rightX = tangent.y;
-            const float rightY = -tangent.x;
+            const float rightZ = -tangent.x;
             const float px = leader.x + rightX * offset.x + tangent.x * offset.y;
-            const float py = leader.y + rightY * offset.x + tangent.y * offset.y;
+            const float pz = leader.z + rightZ * offset.x + tangent.y * offset.y;
             float resolvedX = px;
-            float resolvedY = py;
+            float resolvedZ = pz;
 
-            if (isClearFn && !isClearFn(Vec2{px, py})) {
+            if (isClearFn && !isClearFn(Vec2{px, pz})) {
                 bool resolved = false;
                 for (float factor : {0.5f, 0.25f}) {
                     const float sx = leader.x + (px - leader.x) * factor;
-                    const float sy = leader.y + (py - leader.y) * factor;
-                    if (isClearFn(Vec2{sx, sy})) {
+                    const float sz = leader.z + (pz - leader.z) * factor;
+                    if (isClearFn(Vec2{sx, sz})) {
                         resolvedX = sx;
-                        resolvedY = sy;
+                        resolvedZ = sz;
                         resolved = true;
                         break;
                     }
                 }
                 if (!resolved && closestClearFn) {
                     Vec2 snapped{};
-                    if (closestClearFn(Vec2{px, py}, snapped) &&
+                    if (closestClearFn(Vec2{px, pz}, snapped) &&
                         std::isfinite(snapped.x) && std::isfinite(snapped.y) &&
                         isClearFn(snapped)) {
                         resolvedX = snapped.x;
-                        resolvedY = snapped.y;
+                        resolvedZ = snapped.y;
                         resolved = true;
                     }
                 }
                 if (!resolved) {
                     resolvedX = leader.x;
-                    resolvedY = leader.y;
+                    resolvedZ = leader.z;
                 }
             }
-            member.points.push_back(Vec3{resolvedX, resolvedY, leader.z});
+            member.points.push_back(Vec3{resolvedX, leader.y, resolvedZ});
         }
         generated.push_back(std::move(member));
     }

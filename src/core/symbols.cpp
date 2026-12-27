@@ -11,8 +11,9 @@ dk2ml::Global<GameLinkedList<void>> ActionWP_Client_typeList{"ActionWP_Client::t
 dk2ml::Global<GameLinkedList<void>> Human_Server_typeList{"Human_Server::typeList", dk2ml::Optional};
 dk2ml::Global<GameLinkedList<void>> ActionWP_Server_typeList{"ActionWP_Server::typeList", dk2ml::Optional};
 
-// GameClient functions
+// GameClient / Math functions
 dk2ml::Fn<Vec3*(const void*, Vec3*, float, float)> GameClient_ConvertScreenToMapCoords{"GameClient::ConvertScreenToMapCoords"};
+dk2ml::Fn<Vec2*(Vec2*, const Vec3*, const Mat4*, const Mat4*, const int32_t*)> Math_ProjectToScreen{"?ProjectToScreen@Math@@YA?AVVector2@@AEBVVector3@@AEBVMatrix@@1PEBH@Z", dk2ml::Optional};
 dk2ml::Fn<bool(const void*)> GameClient_Net_IsCoopGame{"GameClient::Net_IsCoopGame"};
 dk2ml::Fn<void*(void*, bool, int, int, uint8_t*, int)> GameClient_Net_AddNetworkCommand{"GameClient::Net_AddNetworkCommand", dk2ml::Optional};
 dk2ml::Fn<void(void*, int, uint32_t, const void*, char)> GameClient_Net_ProcessCommand{"GameClient::Net_ProcessCommand"};
@@ -33,11 +34,13 @@ dk2ml::Fn<void(void*, int, float, float, bool)> Human_Client_DeletePathFromIndex
 dk2ml::Fn<void(void*, int)> Human_Server_UpdateWaypointsMove{"Human_Server::UpdateWaypointsMove"};
 dk2ml::Fn<void*(void*, int, const RawActionWP*, bool, bool)> Human_Server_OnPlayerRequestedWaypointCreation{"Human_Server::OnPlayerRequestedWaypointCreation", dk2ml::Optional};
 dk2ml::Fn<void(void*, int)> ActionWP_Server_Update{"ActionWP_Server::Update", dk2ml::Optional};
+dk2ml::Fn<void(void*)> ActionWP_Server_Trigger{"?Trigger@ActionWP_Server@@QEAAXXZ", dk2ml::Optional};
 
-// Pathfinder, Waypoints, BitPacker
+// Pathfinder, Path, Waypoints, BitPacker
 dk2ml::Fn<bool(const void*, Vec2, uint32_t)> Pathfinder_IsPointClear{"?IsPointClear@Pathfinder@@QEBA_NVVector2@@I@Z", dk2ml::Optional};
 dk2ml::Fn<bool(const void*, Vec2*, Vec2, uint32_t)> Pathfinder_ClosestEmptyCell{"?ClosestEmptyCell@Pathfinder@@QEBA_NAEAVVector2@@V2@I@Z", dk2ml::Optional};
 dk2ml::Fn<bool(const void*, Vec2, Vec2, uint32_t)> Pathfinder_LineHitsAny{"?LineHitsAny@Pathfinder@@QEBA_NVVector2@@0I@Z", dk2ml::Optional};
+dk2ml::Fn<void(void*, int, int, int, const Vec3*)> Path_ReplacePoints{"?ReplacePoints@Path@@QEAAXHHHPEBVVector3@@@Z", dk2ml::Optional};
 dk2ml::Fn<void(void*, const Vec3*)> Waypoints_Add{"Waypoints::Add", dk2ml::Optional};
 dk2ml::Fn<void(void*, int)> Waypoints_Resize{"Waypoints::Resize", dk2ml::Optional};
 dk2ml::Fn<void(void*, int, int)> BitPacker_WriteBits{"?WriteBits@BitPacker@@QEAAXHH@Z", dk2ml::Optional};
@@ -112,6 +115,7 @@ dk2ml::Field<bool> Human_Client_m_currentCommandIsRevealing{"Human_Client", "m_c
 dk2ml::Field<uint8_t> Human_Client_m_inventory{"Human_Client", "m_inventory"};
 dk2ml::Field<uint8_t> Human_Client_m_path{"Human_Client", "m_path"};
 dk2ml::Field<uint8_t> Path_m_waypoints{"Path", "m_waypoints"};
+dk2ml::Field<bool> Path_m_bPathRedrawUnconfirmed{"Path", "m_bPathRedrawUnconfirmed", dk2ml::Optional};
 dk2ml::Field<int32_t> Waypoints_m_iCurrentIndex{"Waypoints", "m_iCurrentIndex"};
 dk2ml::Field<GameList<Vec3>> Waypoints_m_vPoints{"Waypoints", "m_vPoints"};
 dk2ml::Field<uint8_t> sHumanId_name{"sHumanId", "name"};

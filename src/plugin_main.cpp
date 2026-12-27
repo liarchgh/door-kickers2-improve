@@ -140,6 +140,61 @@ uint32_t ResolveTrooperIdForRecall(const tps::StagedTrooperPlan& tp,
     return 0;
 }
 
+// Track active mounted ActionWP_Server* per (trooperId, wpIndex) to prevent deadlocks
+// if an action finishes synchronously or is destroyed outside ActionWP_Server::Update.
+std::unordered_map<uint64_t, void*> g_activeMultiActionPtrs;
+
+uint64_t MakeMultiActionKey(uint32_t trooperId, int32_t wpIndex) {
+    return (static_cast<uint64_t>(trooperId) << 32) | static_cast<uint32_t>(wpIndex);
+}
+
+void ExecuteMultiActionChain(uint32_t trooperId, int32_t wpIndex, tps::RawActionWP currentAction) {
+    const uint64_t key = MakeMultiActionKey(trooperId, wpIndex);
+    bool synced = false;
+    for (int step = 0; step < 16; ++step) {
+        bool completedImmediately = false;
+        void* awp = tps::bridge::MountAndTriggerServerAction(trooperId, currentAction, completedImmediately);
+        if (!awp || completedImmediately) {
+            g_activeMultiActionPtrs.erase(key);
+            synced = true;
+            tps::RawActionWP nextAction{};
+            if (!tps::multi_action::OnMountedActionCompleted(trooperId, wpIndex, nextAction)) {
+                break;
+            }
+            currentAction = nextAction;
+        } else {
+            g_activeMultiActionPtrs[key] = awp;
+            break;
+        }
+    }
+    if (synced) {
+        tps::net::Broadcast(tps::net::MsgType::MultiActionSync, tps::multi_action::EncodeAllQueues());
+    }
+}
+
+void PruneStaleSquadMembersInPlanning(const std::vector<tps::TrooperSnapshot>& troopers) {
+    if (troopers.empty() || tps::bridge::GetGameTimeMs() != 0) return;
+    auto squads = tps::squad_formation::GetAllSquads();
+    if (squads.empty()) return;
+    bool changed = false;
+    for (auto& sq : squads) {
+        std::vector<uint32_t> alive;
+        alive.reserve(sq.memberIds.size());
+        for (uint32_t mid : sq.memberIds) {
+            bool found = false;
+            for (const auto& t : troopers) {
+                if (t.entityId == mid) { found = true; break; }
+            }
+            if (found) alive.push_back(mid);
+            else changed = true;
+        }
+        sq.memberIds = std::move(alive);
+    }
+    if (changed) {
+        tps::squad_formation::ReplaceAllSquads(squads);
+    }
+}
+
 // ============================================================================
 // SafeHook callbacks (R1, R5, R6, R10)
 // ============================================================================
@@ -181,11 +236,35 @@ int Pre_GameServerUpdate(DK2ML_Regs* regs, void*) {
                     tps::Vec3 origin = tps::sym::Entity_Common_m_origin(node->owner);
                     progress[id] = {curIdx, origin};
 
-                    // Mount first pending queued action once trooper arrives at anchorPos
+                    // Mount & trigger first pending queued action once trooper arrives at anchorPos
                     if (cfg.enableMultiAction) {
-                        tps::RawActionWP firstAction{};
-                        if (tps::multi_action::TryConsumePendingMount(id, curIdx, origin, firstAction)) {
-                            tps::bridge::MountServerActionAtWaypoint(id, firstAction);
+                        const uint64_t mkey = MakeMultiActionKey(id, curIdx);
+                        auto activeIt = g_activeMultiActionPtrs.find(mkey);
+                        if (activeIt != g_activeMultiActionPtrs.end()) {
+                            void* awp = activeIt->second;
+                            bool done = !tps::bridge::IsServerActionAlive(awp);
+                            if (!done) {
+                                bool started = tps::sym::ActionWP_Server_m_actionStarted(awp);
+                                bool triggered = tps::sym::ActionWP_Server_m_alreadyTriggered(awp);
+                                const auto& raw = tps::sym::ActionWP_Server_m_action(awp);
+                                if (!started && (triggered || (raw.flags & 0x3u) != 0)) {
+                                    done = true;
+                                }
+                            }
+                            if (done) {
+                                g_activeMultiActionPtrs.erase(activeIt);
+                                tps::RawActionWP nextAction{};
+                                if (tps::multi_action::OnMountedActionCompleted(id, curIdx, nextAction)) {
+                                    ExecuteMultiActionChain(id, curIdx, nextAction);
+                                } else {
+                                    tps::net::Broadcast(tps::net::MsgType::MultiActionSync, tps::multi_action::EncodeAllQueues());
+                                }
+                            }
+                        } else {
+                            tps::RawActionWP firstAction{};
+                            if (tps::multi_action::TryConsumePendingMount(id, curIdx, origin, firstAction)) {
+                                ExecuteMultiActionChain(id, curIdx, firstAction);
+                            }
                         }
                     }
                 }
@@ -266,10 +345,16 @@ void Post_ActionWPServerUpdate(DK2ML_Regs* regs, void*) {
     }
 
     if (completed) {
-        tps::RawActionWP nextAction{};
-        if (tps::multi_action::OnMountedActionCompleted(ownerId, wpIndex, nextAction)) {
-            tps::bridge::MountServerActionAtWaypoint(ownerId, nextAction);
-            tps::net::Broadcast(tps::net::MsgType::MultiActionSync, tps::multi_action::EncodeAllQueues());
+        const uint64_t mkey = MakeMultiActionKey(ownerId, wpIndex);
+        auto it = g_activeMultiActionPtrs.find(mkey);
+        if (it != g_activeMultiActionPtrs.end() && it->second == awp) {
+            g_activeMultiActionPtrs.erase(it);
+            tps::RawActionWP nextAction{};
+            if (tps::multi_action::OnMountedActionCompleted(ownerId, wpIndex, nextAction)) {
+                ExecuteMultiActionChain(ownerId, wpIndex, nextAction);
+            } else {
+                tps::net::Broadcast(tps::net::MsgType::MultiActionSync, tps::multi_action::EncodeAllQueues());
+            }
         }
     }
 }
@@ -371,6 +456,7 @@ void RegisterNetHandlers() {
 
 void OnMapLoaded(const DK2ML_Event*, void*) {
     tps::multi_action::Reset();
+    g_activeMultiActionPtrs.clear();
     tps::sync_points::Reset();
     tps::squad_formation::Reset();
     tps::speed_control::Reset();
@@ -569,6 +655,7 @@ void OnFrame(const DK2ML_Event*, void*) {
     bool isCoop = tps::bridge::IsCoopGame();
     bool isHost = tps::bridge::IsLocalHost();
     auto troopers = tps::bridge::CollectClientTroopers();
+    PruneStaleSquadMembersInPlanning(troopers);
 
     HandleHotkeysAndCtrlClick(troopers, isCoop, isHost);
 

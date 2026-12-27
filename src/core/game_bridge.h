@@ -41,6 +41,7 @@ bool SubmitTrooperPath(uint32_t trooperId, const std::vector<Vec3>& points, cons
 bool SubmitTrooperPlanWithActions(uint32_t trooperId, const std::vector<Vec3>& points, const std::vector<RawActionWP>& actions);
 bool ClearTrooperPath(uint32_t trooperId);
 bool MountServerActionAtWaypoint(uint32_t trooperId, const RawActionWP& action);
+void* MountAndTriggerServerAction(uint32_t trooperId, const RawActionWP& action, bool& outCompletedImmediately);
 bool TriggerGoCode(int32_t goCode);
 
 // Reliable co-op NetBus frame transport (bypasses 63-byte Net_SendChatMessage cap)

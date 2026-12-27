@@ -65,9 +65,10 @@ RawActionWP BuildRawAction(uint32_t trooperId, int32_t wpIndex, const Vec3& anch
 }
 
 double Distance2D(const Vec3& a, const Vec3& b) {
+    // Door Kickers 2 ground plane is X-Z (Y is vertical elevation).
     const double dx = static_cast<double>(a.x) - static_cast<double>(b.x);
-    const double dy = static_cast<double>(a.y) - static_cast<double>(b.y);
-    return std::sqrt(dx * dx + dy * dy);
+    const double dz = static_cast<double>(a.z) - static_cast<double>(b.z);
+    return std::sqrt(dx * dx + dz * dz);
 }
 
 bool HasActiveItem(const WaypointActionQueue& queue) {

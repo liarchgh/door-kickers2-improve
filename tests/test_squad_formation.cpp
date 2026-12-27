@@ -416,7 +416,8 @@ void TestFormationPathGeometry() {
     squad.memberIds = {10, 20, 30};
     squad.formation = FormationType::Column;
     squad.spacing = 1.25f;
-    std::vector<Vec3> leaderPath = {{10.0f, 20.0f, 5.0f}, {10.0f, 21.0f, 6.0f}, {10.0f, 22.0f, 7.0f}};
+    // DK2 ground plane is (X, Z) with Y as elevation.
+    std::vector<Vec3> leaderPath = {{10.0f, 5.0f, 20.0f}, {10.0f, 6.0f, 21.0f}, {10.0f, 7.0f, 22.0f}};
     std::vector<sf::MemberGeneratedPath> paths = sf::GenerateFormationPaths(squad, leaderPath);
     REQUIRE(paths.size() == 3);
     CHECK_EQ(paths[0].trooperId, 10u);
@@ -428,48 +429,48 @@ void TestFormationPathGeometry() {
     for (size_t i = 0; i < leaderPath.size(); ++i) {
         CHECK_POINT(paths[0].points[i], leaderPath[i].x, leaderPath[i].y, leaderPath[i].z);
     }
-    CHECK_POINT(paths[1].points[0], 10.0f, 18.75f, 5.0f);
-    CHECK_POINT(paths[1].points[1], 10.0f, 19.75f, 6.0f);
-    CHECK_POINT(paths[1].points[2], 10.0f, 20.75f, 7.0f);
-    CHECK_POINT(paths[2].points[0], 10.0f, 17.5f, 5.0f);
-    CHECK_POINT(paths[2].points[1], 10.0f, 18.5f, 6.0f);
-    CHECK_POINT(paths[2].points[2], 10.0f, 19.5f, 7.0f);
+    CHECK_POINT(paths[1].points[0], 10.0f, 5.0f, 18.75f);
+    CHECK_POINT(paths[1].points[1], 10.0f, 6.0f, 19.75f);
+    CHECK_POINT(paths[1].points[2], 10.0f, 7.0f, 20.75f);
+    CHECK_POINT(paths[2].points[0], 10.0f, 5.0f, 17.5f);
+    CHECK_POINT(paths[2].points[1], 10.0f, 6.0f, 18.5f);
+    CHECK_POINT(paths[2].points[2], 10.0f, 7.0f, 19.5f);
 
-    // Wedge travelling east: right is (0, -1), so lateral offset shifts y down and rear offset shifts x back.
+    // Wedge travelling east (+X): right in XZ is (0, -1), so lateral offset shifts z down and rear offset shifts x back.
     squad.formation = FormationType::Wedge;
     squad.spacing = 1.0f;
     squad.memberIds = {1, 2};
-    leaderPath = {{0.0f, 0.0f, 3.0f}, {2.0f, 0.0f, 4.0f}};
+    leaderPath = {{0.0f, 3.0f, 0.0f}, {2.0f, 4.0f, 0.0f}};
     paths = sf::GenerateFormationPaths(squad, leaderPath);
     REQUIRE(paths.size() == 2);
     REQUIRE(paths[1].points.size() == 2);
-    CHECK_POINT(paths[1].points[0], -0.85f, -0.75f, 3.0f);
-    CHECK_POINT(paths[1].points[1], 1.15f, -0.75f, 4.0f);
+    CHECK_POINT(paths[1].points[0], -0.85f, 3.0f, -0.75f);
+    CHECK_POINT(paths[1].points[1], 1.15f, 4.0f, -0.75f);
 
-    // Turning path: central difference at the middle node, forward/backward at the ends.
+    // Turning path in XZ: central difference at the middle node, forward/backward at the ends.
     squad.formation = FormationType::Line;
     squad.spacing = 1.25f;
     squad.memberIds = {1, 2};
-    leaderPath = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f}};
+    leaderPath = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 1.0f}};
     paths = sf::GenerateFormationPaths(squad, leaderPath);
     REQUIRE(paths.size() == 2);
     REQUIRE(paths[1].points.size() == 3);
-    CHECK_POINT(paths[1].points[0], 0.0f, -1.25f, 0.0f);
+    CHECK_POINT(paths[1].points[0], 0.0f, 0.0f, -1.25f);
     const float diagonal = 1.25f * std::sqrt(0.5f);
-    CHECK_POINT(paths[1].points[1], 1.0f + diagonal, -diagonal, 0.0f);
-    CHECK_POINT(paths[1].points[2], 2.25f, 1.0f, 0.0f);
+    CHECK_POINT(paths[1].points[1], 1.0f + diagonal, 0.0f, -diagonal);
+    CHECK_POINT(paths[1].points[2], 2.25f, 0.0f, 1.0f);
 
-    // A single waypoint is degenerate: tangent falls back to (0, 1), right to (1, 0).
+    // A single waypoint is degenerate: tangent falls back to (0, 1) in XZ, right to (1, 0).
     squad.formation = FormationType::Column;
     squad.spacing = 1.0f;
     squad.memberIds = {7, 8};
-    leaderPath = {{5.0f, 5.0f, 3.0f}};
+    leaderPath = {{5.0f, 3.0f, 5.0f}};
     paths = sf::GenerateFormationPaths(squad, leaderPath);
     REQUIRE(paths.size() == 2);
     REQUIRE(paths[0].points.size() == 1);
     REQUIRE(paths[1].points.size() == 1);
-    CHECK_POINT(paths[0].points[0], 5.0f, 5.0f, 3.0f);
-    CHECK_POINT(paths[1].points[0], 5.0f, 4.0f, 3.0f);
+    CHECK_POINT(paths[0].points[0], 5.0f, 3.0f, 5.0f);
+    CHECK_POINT(paths[1].points[0], 5.0f, 3.0f, 4.0f);
 
     squad.memberIds = {7, 8, 9};
     const std::vector<Vec3> emptyLeaderPath;
@@ -511,8 +512,8 @@ void TestObstacleAvoidance() {
     squad.memberIds = {1, 2};
     squad.formation = FormationType::Line;
     squad.spacing = 2.0f;
-    // Slot 1 sits at local (+2, 0); with the fallback tangent its world candidate is (2, 0, 9).
-    const std::vector<Vec3> leaderPath = {{0.0f, 0.0f, 9.0f}};
+    // Slot 1 sits at local (+2, 0); with the fallback tangent its world candidate is (2, 9, 0) in (x, y_up, z).
+    const std::vector<Vec3> leaderPath = {{0.0f, 9.0f, 0.0f}};
 
     {
         int closestCalls = 0;
@@ -528,7 +529,7 @@ void TestObstacleAvoidance() {
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
         REQUIRE(paths.size() == 2);
         REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 1.0f, 0.0f, 9.0f);
+        CHECK_POINT(paths[1].points[0], 1.0f, 9.0f, 0.0f);
         CHECK_EQ(clearCalls, 2);
         CHECK_EQ(closestCalls, 0);
     }
@@ -544,7 +545,7 @@ void TestObstacleAvoidance() {
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
         REQUIRE(paths.size() == 2);
         REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 0.5f, 0.0f, 9.0f);
+        CHECK_POINT(paths[1].points[0], 0.5f, 9.0f, 0.0f);
         CHECK_EQ(closestCalls, 0);
     }
     {
@@ -556,7 +557,7 @@ void TestObstacleAvoidance() {
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear);
         REQUIRE(paths.size() == 2);
         REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 0.0f, 0.0f, 9.0f);
+        CHECK_POINT(paths[1].points[0], 0.0f, 9.0f, 0.0f);
         CHECK_EQ(clearCalls, 3);
     }
     {
@@ -576,7 +577,7 @@ void TestObstacleAvoidance() {
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
         REQUIRE(paths.size() == 2);
         REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 0.25f, 0.1f, 9.0f);
+        CHECK_POINT(paths[1].points[0], 0.25f, 9.0f, 0.1f);
         CHECK_VEC2(requested, 2.0f, 0.0f);
         CHECK_EQ(closestCalls, 1);
         CHECK_EQ(clearCalls, 4);
@@ -592,7 +593,7 @@ void TestObstacleAvoidance() {
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
         REQUIRE(paths.size() == 2);
         REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 0.0f, 0.0f, 9.0f);
+        CHECK_POINT(paths[1].points[0], 0.0f, 9.0f, 0.0f);
         CHECK_EQ(closestCalls, 1);
     }
     {
@@ -605,7 +606,7 @@ void TestObstacleAvoidance() {
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
         REQUIRE(paths.size() == 2);
         REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 0.0f, 0.0f, 9.0f);
+        CHECK_POINT(paths[1].points[0], 0.0f, 9.0f, 0.0f);
         CHECK_EQ(closestCalls, 1);
     }
     {
@@ -623,7 +624,7 @@ void TestObstacleAvoidance() {
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, isClear, closest);
         REQUIRE(paths.size() == 2);
         REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 2.0f, 0.0f, 9.0f);
+        CHECK_POINT(paths[1].points[0], 2.0f, 9.0f, 0.0f);
         CHECK_EQ(clearCalls, 1);
         CHECK_EQ(closestCalls, 0);
     }
@@ -637,7 +638,7 @@ void TestObstacleAvoidance() {
         const auto paths = sf::GenerateFormationPaths(squad, leaderPath, nullptr, closest);
         REQUIRE(paths.size() == 2);
         REQUIRE(paths[1].points.size() == 1);
-        CHECK_POINT(paths[1].points[0], 2.0f, 0.0f, 9.0f);
+        CHECK_POINT(paths[1].points[0], 2.0f, 9.0f, 0.0f);
         CHECK_EQ(closestCalls, 0);
     }
 }
@@ -702,8 +703,8 @@ void TestSplitAndMergeSegments() {
     squad = sf::FindSquad(genId);
     REQUIRE(squad != nullptr);
     const std::vector<Vec3> leaderPath = {
-        {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 2.0f}, {0.0f, 2.0f, 3.0f},
-        {0.0f, 3.0f, 4.0f}, {0.0f, 4.0f, 5.0f}, {0.0f, 5.0f, 6.0f},
+        {0.0f, 1.0f, 0.0f}, {0.0f, 2.0f, 1.0f}, {0.0f, 3.0f, 2.0f},
+        {0.0f, 4.0f, 3.0f}, {0.0f, 5.0f, 4.0f}, {0.0f, 6.0f, 5.0f},
     };
     const auto paths = sf::GenerateFormationPaths(*squad, leaderPath);
     REQUIRE(paths.size() == 3);
@@ -712,18 +713,18 @@ void TestSplitAndMergeSegments() {
     CHECK_EQ(paths[2].trooperId, 30u);
     REQUIRE(paths[1].points.size() == leaderPath.size());
     REQUIRE(paths[2].points.size() == leaderPath.size());
-    CHECK_POINT(paths[1].points[0], 0.0f, -2.0f, 1.0f);
-    CHECK_POINT(paths[1].points[1], 0.0f, -1.0f, 2.0f);
-    CHECK_POINT(paths[1].points[2], 0.0f, 2.0f, 3.0f);
-    CHECK_POINT(paths[1].points[3], 0.0f, 1.0f, 4.0f);
-    CHECK_POINT(paths[1].points[4], 0.0f, 2.0f, 5.0f);
-    CHECK_POINT(paths[1].points[5], 0.0f, 3.0f, 6.0f);
-    CHECK_POINT(paths[2].points[0], 0.0f, -4.0f, 1.0f);
-    CHECK_POINT(paths[2].points[1], 0.0f, -3.0f, 2.0f);
-    CHECK_POINT(paths[2].points[2], 0.0f, 2.0f, 3.0f);
-    CHECK_POINT(paths[2].points[3], 0.0f, -1.0f, 4.0f);
-    CHECK_POINT(paths[2].points[4], 0.0f, 0.0f, 5.0f);
-    CHECK_POINT(paths[2].points[5], 0.0f, 1.0f, 6.0f);
+    CHECK_POINT(paths[1].points[0], 0.0f, 1.0f, -2.0f);
+    CHECK_POINT(paths[1].points[1], 0.0f, 2.0f, -1.0f);
+    CHECK_POINT(paths[1].points[2], 0.0f, 3.0f, 2.0f);
+    CHECK_POINT(paths[1].points[3], 0.0f, 4.0f, 1.0f);
+    CHECK_POINT(paths[1].points[4], 0.0f, 5.0f, 2.0f);
+    CHECK_POINT(paths[1].points[5], 0.0f, 6.0f, 3.0f);
+    CHECK_POINT(paths[2].points[0], 0.0f, 1.0f, -4.0f);
+    CHECK_POINT(paths[2].points[1], 0.0f, 2.0f, -3.0f);
+    CHECK_POINT(paths[2].points[2], 0.0f, 3.0f, 2.0f);
+    CHECK_POINT(paths[2].points[3], 0.0f, 4.0f, -1.0f);
+    CHECK_POINT(paths[2].points[4], 0.0f, 5.0f, 0.0f);
+    CHECK_POINT(paths[2].points[5], 0.0f, 6.0f, 1.0f);
 
     // Open split at index 1: index 1 keeps its formation slot, later indices follow the leader.
     const uint32_t openId = sf::CreateSquad("Open Split", {40, 50}, FormationType::Column, 1.0f);
@@ -731,15 +732,15 @@ void TestSplitAndMergeSegments() {
     squad = sf::FindSquad(openId);
     REQUIRE(squad != nullptr);
     const std::vector<Vec3> openLeader = {
-        {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, {0.0f, 3.0f, 0.0f},
+        {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 2.0f}, {0.0f, 0.0f, 3.0f},
     };
     const auto openPaths = sf::GenerateFormationPaths(*squad, openLeader);
     REQUIRE(openPaths.size() == 2);
     REQUIRE(openPaths[1].points.size() == 4);
-    CHECK_POINT(openPaths[1].points[0], 0.0f, -1.0f, 0.0f);
+    CHECK_POINT(openPaths[1].points[0], 0.0f, 0.0f, -1.0f);
     CHECK_POINT(openPaths[1].points[1], 0.0f, 0.0f, 0.0f);
-    CHECK_POINT(openPaths[1].points[2], 0.0f, 2.0f, 0.0f);
-    CHECK_POINT(openPaths[1].points[3], 0.0f, 3.0f, 0.0f);
+    CHECK_POINT(openPaths[1].points[2], 0.0f, 0.0f, 2.0f);
+    CHECK_POINT(openPaths[1].points[3], 0.0f, 0.0f, 3.0f);
 }
 
 void TestSplitPathPreservation() {
@@ -755,7 +756,7 @@ void TestSplitPathPreservation() {
 
     std::vector<Vec3> leaderPath;
     for (int i = 0; i < 8; ++i) {
-        leaderPath.push_back(Vec3{10.0f, static_cast<float>(i), static_cast<float>(i) + 1.0f});
+        leaderPath.push_back(Vec3{10.0f, static_cast<float>(i) + 1.0f, static_cast<float>(i)});
     }
     std::vector<Vec3> existing20;
     for (int i = 0; i < 8; ++i) {
@@ -774,18 +775,18 @@ void TestSplitPathPreservation() {
 
     for (size_t i = 0; i < leaderPath.size(); ++i) {
         const float f = static_cast<float>(i);
-        CHECK_POINT(paths[0].points[i], 10.0f, f, f + 1.0f);
+        CHECK_POINT(paths[0].points[i], 10.0f, f + 1.0f, f);
         // Strictly inside closed split (1, 4): indices 2 and 3 keep member 20's own waypoints.
         if (i == 2 || i == 3) {
             CHECK_POINT(paths[1].points[i], existing20[i].x, existing20[i].y, existing20[i].z);
         } else {
-            CHECK_POINT(paths[1].points[i], 10.0f, f - 2.0f, f + 1.0f);
+            CHECK_POINT(paths[1].points[i], 10.0f, f + 1.0f, f - 2.0f);
         }
         // Member 30 has no existing path, so it keeps the old fallback of the leader's point.
         if (i == 2 || i == 3) {
-            CHECK_POINT(paths[2].points[i], 10.0f, f, f + 1.0f);
+            CHECK_POINT(paths[2].points[i], 10.0f, f + 1.0f, f);
         } else {
-            CHECK_POINT(paths[2].points[i], 10.0f, f - 4.0f, f + 1.0f);
+            CHECK_POINT(paths[2].points[i], 10.0f, f + 1.0f, f - 4.0f);
         }
     }
 
@@ -795,12 +796,12 @@ void TestSplitPathPreservation() {
     paths = sf::GenerateFormationPaths(*squad, leaderPath, nullptr, nullptr, &existing);
     REQUIRE(paths.size() == 3);
     REQUIRE(paths[1].points.size() == leaderPath.size());
-    CHECK_POINT(paths[1].points[0], 10.0f, -2.0f, 1.0f);
-    CHECK_POINT(paths[1].points[1], 10.0f, -1.0f, 2.0f);
+    CHECK_POINT(paths[1].points[0], 10.0f, 1.0f, -2.0f);
+    CHECK_POINT(paths[1].points[1], 10.0f, 2.0f, -1.0f);
     CHECK_POINT(paths[1].points[2], existing20[2].x, existing20[2].y, existing20[2].z);
-    CHECK_POINT(paths[1].points[3], 10.0f, 3.0f, 4.0f);
-    CHECK_POINT(paths[1].points[4], 10.0f, 2.0f, 5.0f);
-    CHECK_POINT(paths[1].points[5], 10.0f, 3.0f, 6.0f);
+    CHECK_POINT(paths[1].points[3], 10.0f, 4.0f, 3.0f);
+    CHECK_POINT(paths[1].points[4], 10.0f, 5.0f, 2.0f);
+    CHECK_POINT(paths[1].points[5], 10.0f, 6.0f, 3.0f);
 
     // Open split: every index after splitWpIndex is preserved; the split anchor is not.
     sf::Reset();
@@ -809,8 +810,8 @@ void TestSplitPathPreservation() {
     const SquadGroup* openSquad = sf::FindSquad(openId);
     REQUIRE(openSquad != nullptr);
     const std::vector<Vec3> openLeader = {
-        {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 2.0f}, {0.0f, 2.0f, 3.0f},
-        {0.0f, 3.0f, 4.0f}, {0.0f, 4.0f, 5.0f},
+        {0.0f, 1.0f, 0.0f}, {0.0f, 2.0f, 1.0f}, {0.0f, 3.0f, 2.0f},
+        {0.0f, 4.0f, 3.0f}, {0.0f, 5.0f, 4.0f},
     };
     std::vector<Vec3> existing50;
     for (int i = 0; i < 5; ++i) {
@@ -827,8 +828,8 @@ void TestSplitPathPreservation() {
         if (i > 2) {
             CHECK_POINT(openPaths[1].points[i], existing50[i].x, existing50[i].y, existing50[i].z);
         } else {
-            CHECK_POINT(openPaths[1].points[i], 0.0f, static_cast<float>(i) - 1.0f,
-                        static_cast<float>(i) + 1.0f);
+            CHECK_POINT(openPaths[1].points[i], 0.0f, static_cast<float>(i) + 1.0f,
+                        static_cast<float>(i) - 1.0f);
         }
     }
 
@@ -848,7 +849,7 @@ void TestSplitPathPreservation() {
     std::vector<Vec3> existing70;
     for (int i = 0; i < 9; ++i) {
         const float f = static_cast<float>(i);
-        multiLeader.push_back(Vec3{0.0f, f, f + 1.0f});
+        multiLeader.push_back(Vec3{0.0f, f + 1.0f, f});
         existing70.push_back(Vec3{200.0f + f, 300.0f + f, 400.0f + f});
     }
     existing.clear();
@@ -861,7 +862,7 @@ void TestSplitPathPreservation() {
         if (i == 2 || i == 6) {
             CHECK_POINT(multiPaths[1].points[i], existing70[i].x, existing70[i].y, existing70[i].z);
         } else {
-            CHECK_POINT(multiPaths[1].points[i], 0.0f, f - 2.0f, f + 1.0f);
+            CHECK_POINT(multiPaths[1].points[i], 0.0f, f + 1.0f, f - 2.0f);
         }
     }
 
@@ -873,8 +874,8 @@ void TestSplitPathPreservation() {
     obstacleSquad.spacing = 2.0f;
     obstacleSquad.splits.push_back(SquadSplitSegment{1, 4, true, 77u});
     const std::vector<Vec3> obstacleLeader = {
-        {10.0f, 0.0f, 1.0f}, {10.0f, 1.0f, 2.0f}, {10.0f, 2.0f, 3.0f},
-        {10.0f, 3.0f, 4.0f}, {10.0f, 4.0f, 5.0f}, {10.0f, 5.0f, 6.0f},
+        {10.0f, 1.0f, 0.0f}, {10.0f, 2.0f, 1.0f}, {10.0f, 3.0f, 2.0f},
+        {10.0f, 4.0f, 3.0f}, {10.0f, 5.0f, 4.0f}, {10.0f, 6.0f, 5.0f},
     };
     std::vector<Vec3> existing2;
     for (int i = 0; i < 6; ++i) {
@@ -897,7 +898,7 @@ void TestSplitPathPreservation() {
         if (i == 2 || i == 3) {
             CHECK_POINT(obstaclePaths[1].points[i], existing2[i].x, existing2[i].y, existing2[i].z);
         } else {
-            CHECK_POINT(obstaclePaths[1].points[i], 10.0f, f - 2.0f, f + 1.0f);
+            CHECK_POINT(obstaclePaths[1].points[i], 10.0f, f + 1.0f, f - 2.0f);
         }
     }
     CHECK_EQ(clearCalls, 4);

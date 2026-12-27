@@ -736,9 +736,9 @@ void TestShouldHoldConditions() {
     CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, anchor));
     tps::multi_action::AppendAction(1, 0, anchor, MakeAction(1));
     CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, anchor));
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.2f, 4.2f, 6.0f}));
-    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.0f, 4.36f, 6.0f}));
-    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.0f, 4.0f, 106.0f}));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.2f, 4.0f, 6.2f}));
+    CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.0f, 4.0f, 6.36f}));
+    CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.0f, 104.0f, 6.0f}));
     CHECK(tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.25f, 4.0f, 6.0f}, 0.25f));
     CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, Vec3{2.26f, 4.0f, 6.0f}, 0.25f));
     CHECK(!tps::multi_action::ShouldHoldTrooperAtWaypoint(1, 0, anchor, -1.0f));
@@ -813,9 +813,9 @@ void TestPendingMountLifecycle() {
     CHECK(!tps::multi_action::TryConsumePendingMount(500, 2, anchor, out));
     CHECK(SameRawAction(out, untouched));
 
-    // Arrival uses 2D distance; the first active item is mounted exactly once.
+    // Arrival uses 2D X-Z ground-plane distance (Y elevation ignored); the first active item is mounted exactly once.
     CHECK(tps::multi_action::TryConsumePendingMount(
-        500, 3, Vec3{anchor.x, anchor.y, anchor.z + 500.0f}, out));
+        500, 3, Vec3{anchor.x, anchor.y + 500.0f, anchor.z}, out));
     QueuedAction expectedFirst = MakeAction(1);
     expectedFirst.queueItemId = first;
     CheckMappedRaw(out, expectedFirst, 500, 3, anchor);

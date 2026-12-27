@@ -1473,14 +1473,14 @@ void TestWaitForTargetRejectsSelfDeadlock() {
 
 void TestSpatialArrivalAtInitialWaypointRequiresRadius() {
     Reset();
-    const Vec3 anchor = MakePos(10.0f, 20.0f, 0.0f);
-    const std::vector<SyncParticipant> members{MakeParticipant(101u, 0, 10.0f, 20.0f, 0.0f)};
+    const Vec3 anchor = MakePos(10.0f, 0.0f, 20.0f);
+    const std::vector<SyncParticipant> members{MakeParticipant(101u, 0, 10.0f, 0.0f, 20.0f)};
     const uint32_t id = CreateAllReachBarrierRule("wp0 spatial", members, 0);
     CHECK_EQ(id, uint32_t{1});
 
     // wpIndex 0 alone is not arrival while the trooper is still away from the node.
     std::vector<uint32_t> released =
-        EvaluateTick(100, MakeProgressAt({{101u, {0, MakePos(9.0f, 20.0f, 0.0f)}}}));
+        EvaluateTick(100, MakeProgressAt({{101u, {0, MakePos(9.0f, 0.0f, 20.0f)}}}));
     CHECK_EQ(released.size(), size_t{0});
     const SyncPointRule* rule = FindRule(id);
     CHECK_TRUE(rule != nullptr);
@@ -1488,13 +1488,13 @@ void TestSpatialArrivalAtInitialWaypointRequiresRadius() {
     CHECK_TRUE(!rule->participants[0].arrived);
     CHECK_EQ(rule->satisfiedAtMs, int32_t{-1});
     CHECK_TRUE(!rule->released);
-    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 0, MakePos(9.0f, 20.0f, 0.0f)));
-    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 0, MakePos(10.4f, 20.0f, 0.0f)));
-    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 0, MakePos(10.0f, 21.0f, 0.0f)));
-    CHECK_TRUE(ShouldTrooperWaitAt(101u, 0, MakePos(10.0f, 20.0f, 500.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 0, MakePos(9.0f, 0.0f, 20.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 0, MakePos(10.4f, 0.0f, 20.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(101u, 0, MakePos(10.0f, 0.0f, 21.0f)));
+    CHECK_TRUE(ShouldTrooperWaitAt(101u, 0, MakePos(10.0f, 500.0f, 20.0f)));
 
-    // Within the 2D X-Y ground-plane radius arrives; Z elevation is ignored.
-    released = EvaluateTick(150, MakeProgressAt({{101u, {0, MakePos(10.2f, 20.2f, 500.0f)}}}));
+    // Within the 2D X-Z ground-plane radius arrives; Y elevation is ignored.
+    released = EvaluateTick(150, MakeProgressAt({{101u, {0, MakePos(10.2f, 500.0f, 20.2f)}}}));
     CHECK_EQ(released.size(), size_t{1});
     if (!released.empty()) CHECK_EQ(released[0], id);
     rule = FindRule(id);
@@ -1531,9 +1531,9 @@ void TestSpatialArrivalRadiusBoundaryAndStickyBarrier() {
     CHECK_TRUE(!ShouldTrooperWaitAt(202u, 3, MakePos(-4.4f, -5.0f, 0.0f)));
     CHECK_TRUE(ShouldTrooperWaitAt(202u, 3, MakePos(-5.0f, -5.0f, 0.0f)));
 
-    // 201 is inside the default radius (Z ignored); 202 is still 0.6m away.
+    // 201 is inside the default radius (Y elevation ignored); 202 is still 0.6m away.
     released = EvaluateTick(
-        200, MakeProgressAt({{201u, {3, MakePos(5.3f, 5.15f, 123.0f)}},
+        200, MakeProgressAt({{201u, {3, MakePos(5.3f, 123.0f, 0.15f)}},
                              {202u, {3, MakePos(-4.4f, -5.0f, 0.0f)}}}));
     CHECK_EQ(released.size(), size_t{0});
     rule = FindRule(id);
@@ -1602,23 +1602,23 @@ void TestSpatialArrivalRadiusBoundaryAndStickyBarrier() {
 
 void TestShouldTrooperWaitAtRequiresPhysicalArrivalAtNode() {
     Reset();
-    const Vec3 waiterAnchor = MakePos(12.0f, 30.0f, 4.0f);
-    const Vec3 triggerAnchor = MakePos(50.0f, 60.0f, 0.0f);
+    const Vec3 waiterAnchor = MakePos(12.0f, 4.0f, 30.0f);
+    const Vec3 triggerAnchor = MakePos(50.0f, 0.0f, 60.0f);
     const uint32_t id = CreateWaitForTargetRule("Wait at node", 501u, 2, waiterAnchor, 502u, 4,
                                                 triggerAnchor, 0);
     CHECK_EQ(id, uint32_t{1});
 
     CHECK_TRUE(!ShouldTrooperWaitAt(501u, 1, waiterAnchor));
-    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(11.5f, 30.0f, 4.0f)));
-    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(12.36f, 30.0f, 4.0f)));
-    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(12.0f, 31.0f, 4.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(11.5f, 4.0f, 30.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(12.36f, 4.0f, 30.0f)));
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(12.0f, 4.0f, 31.0f)));
     CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, waiterAnchor));
-    CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, MakePos(12.0f, 30.0f, 999.0f)));
-    CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, MakePos(12.1f, 30.1f, 4.0f)));
-    const Vec3 halfMeterAway = MakePos(12.5f, 30.0f, 4.0f);
+    CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, MakePos(12.0f, 999.0f, 30.0f)));
+    CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, MakePos(12.1f, 4.0f, 30.1f)));
+    const Vec3 halfMeterAway = MakePos(12.5f, 4.0f, 30.0f);
     CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, halfMeterAway));
     CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, halfMeterAway, 0.5f));
-    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(12.5001f, 30.0f, 4.0f), 0.5f));
+    CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, MakePos(12.5001f, 4.0f, 30.0f), 0.5f));
     CHECK_TRUE(!ShouldTrooperWaitAt(501u, 2, halfMeterAway, 0.49f));
     CHECK_TRUE(!ShouldTrooperWaitAt(501u, 3, waiterAnchor));
     CHECK_TRUE(!ShouldTrooperWaitAt(502u, 4, triggerAnchor));
@@ -1637,8 +1637,8 @@ void TestShouldTrooperWaitAtRequiresPhysicalArrivalAtNode() {
     CHECK_TRUE(!rule->released);
     CHECK_TRUE(ShouldTrooperWaitAt(501u, 2, waiterAnchor));
 
-    // The trigger arrives at its node in the same tick and releases the waiter.
-    released = EvaluateTick(200, MakeProgressAt({{502u, {4, MakePos(50.0f, 60.0f, 50.0f)}}}));
+    // The trigger arrives at its node in the same tick and releases the waiter (Y ignored).
+    released = EvaluateTick(200, MakeProgressAt({{502u, {4, MakePos(50.0f, 50.0f, 60.0f)}}}));
     CHECK_EQ(released.size(), size_t{1});
     if (!released.empty()) CHECK_EQ(released[0], id);
     rule = FindRule(id);

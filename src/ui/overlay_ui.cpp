@@ -236,7 +236,7 @@ bool UiSliderFloat(const std::string& visible, const std::string& id, float* val
 
 bool UiTabItemBegin(const std::string& visible, const std::string& id) {
     if (!sym::ImGui_BeginTabItem.Resolved() || !sym::ImGui_EndTabItem.Resolved()) return false;
-    std::string label = visible + "##" + id;
+    std::string label = visible + "###" + id;
     return sym::ImGui_BeginTabItem(label.c_str(), nullptr, 0);
 }
 
@@ -1431,12 +1431,13 @@ void RenderSyncTab(const std::vector<TrooperSnapshot>& troopers) {
     UiText(St("sync_section_create"));
     bool waitMode = g_ui.syncCreateMode == SyncPointMode::WaitForTarget;
     {
-        std::string visible = std::string(waitMode ? "[x] " : "[ ] ") + i18n::SyncModeLabel(SyncPointMode::WaitForTarget);
-        if (UiSelectable(visible, "sync_mode_wait", waitMode)) g_ui.syncCreateMode = SyncPointMode::WaitForTarget;
+        std::string waitText = i18n::SyncModeLabel(SyncPointMode::WaitForTarget);
+        std::string waitLabel = waitMode ? ("[" + waitText + "]") : waitText;
+        if (UiButton(waitLabel, "sync_mode_wait")) g_ui.syncCreateMode = SyncPointMode::WaitForTarget;
         UiSameLine();
-        std::string bVisible =
-            std::string(!waitMode ? "[x] " : "[ ] ") + i18n::SyncModeLabel(SyncPointMode::AllReachBarrier);
-        if (UiSelectable(bVisible, "sync_mode_barrier", !waitMode)) {
+        std::string barrierText = i18n::SyncModeLabel(SyncPointMode::AllReachBarrier);
+        std::string barrierLabel = !waitMode ? ("[" + barrierText + "]") : barrierText;
+        if (UiButton(barrierLabel, "sync_mode_barrier")) {
             g_ui.syncCreateMode = SyncPointMode::AllReachBarrier;
         }
     }
@@ -1596,19 +1597,22 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost) {
     Language pref = i18n::GetLanguagePreference();
     {
         bool selAuto = pref == Language::Auto;
-        if (UiSelectable(St("lang_auto"), "lang_auto", selAuto)) {
+        std::string autoLabel = selAuto ? ("[" + St("lang_auto") + "]") : St("lang_auto");
+        if (UiButton(autoLabel, "lang_auto")) {
             cfg.language = Language::Auto;
             i18n::SetLanguagePreference(Language::Auto);
         }
         UiSameLine();
         bool selZh = pref == Language::ZhCN;
-        if (UiSelectable(St("lang_zh_cn"), "lang_zh_cn", selZh)) {
+        std::string zhLabel = selZh ? ("[" + St("lang_zh_cn") + "]") : St("lang_zh_cn");
+        if (UiButton(zhLabel, "lang_zh_cn")) {
             cfg.language = Language::ZhCN;
             i18n::SetLanguagePreference(Language::ZhCN);
         }
         UiSameLine();
         bool selEn = pref == Language::EnUS;
-        if (UiSelectable(St("lang_en_us"), "lang_en_us", selEn)) {
+        std::string enLabel = selEn ? ("[" + St("lang_en_us") + "]") : St("lang_en_us");
+        if (UiButton(enLabel, "lang_en_us")) {
             cfg.language = Language::EnUS;
             i18n::SetLanguagePreference(Language::EnUS);
         }
@@ -1890,8 +1894,10 @@ void RenderHudSpeedBar(float currentSpeed, bool isCoop, bool isHost, const ImVec
 
 void RenderMainPanel(const std::vector<TrooperSnapshot>& troopers, float currentSpeed, bool isCoop, bool isHost,
                      const ImVec2& display) {
-    sym::SetNextWindowSize(900.0f, 640.0f, CondFirstUseEver());
-    sym::SetNextWindowPos(std::max(24.0f, (display.x - 900.0f) * 0.5f), std::max(24.0f, (display.y - 640.0f) * 0.35f),
+    float initW = std::min(920.0f, std::max(540.0f, display.x * 0.45f));
+    float initH = std::min(780.0f, std::max(520.0f, display.y * 0.80f));
+    sym::SetNextWindowSize(initW, initH, CondFirstUseEver());
+    sym::SetNextWindowPos(std::max(24.0f, (display.x - initW) * 0.5f), std::max(24.0f, (display.y - initH) * 0.30f),
                           CondFirstUseEver(), 0.0f, 0.0f);
     std::string title = St("panel_title") + "###tps_main_panel";
     if (WindowScope window(title, &g_ui.mainOpen, 0); window) {

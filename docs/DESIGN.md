@@ -6,14 +6,19 @@
 
 ### 功能范围
 1. **规划路线暂存与读取（`plan_staging`）**：按地图哈希隔离存至 `GetConfigDir()/plans/`（5 个快速槽位 + 自定义命名槽位），完整保存本地干员路径、全部原生动作、多顺序操作队列、自定义同步点与编队数据；读取时按实体 ID 优先、干员名称回退匹配。
-2. **单点多顺序操作队列（`multi_action`）**：单个路径点支持挂载有序操作列表（如蹲伏 → 换弹 → 投掷闪光弹 → 踢门）；干员到达锚点（X-Y 地面平面半径判定）后挂载当前队首操作，Host 监听动作完成回调并无缝切换下一项，全部完成后释放移动。
-3. **组队协同行动（`squad_formation`）**：`Ctrl + 左键` 点击干员编组，支持 5 种战术队形（纵队、双列纵队、横队、楔形、交错纵队），结合引擎原生 `Pathfinder` 避障（使用动态解析掩码 `COL_WORLD | COL_SOLID | COL_MOVEMENT_BLOCK | COL_INACCESSIBLE`）；支持 Split 分支保留各队员独立路径及 Merge 汇合自动创建屏障同步；单人交互点支持读取干员背包装备名自动择优或手动指定。
-4. **多种自定义同步点（`sync_points`）**：无限编号规则 `S1..Sn`，支持单向等待他人到达（拒绝同兵自死锁）、多人屏障同时释放及 0~10 秒可选延时；以 `Waypoints::m_iCurrentIndex` + X-Y 平面到达半径双条件判定。
+2. **单点多顺序操作队列（`multi_action`）**：单个路径点支持挂载有序操作列表（如蹲伏 → 换弹 → 投掷闪光弹 → 踢门）；干员到达锚点（引擎 X-Z 地面平面半径判定，Y 为竖直高度）后挂载当前队首操作，Host 监听动作完成回调并无缝切换下一项，全部完成后释放移动。
+3. **组队协同行动（`squad_formation`）**：`Ctrl + 左键` 点击干员编组，支持 5 种战术队形（纵队、双列纵队、横队、楔形、交错纵队），在 X-Z 地面平面结合引擎原生 `Pathfinder` 避障（使用动态解析掩码 `COL_WORLD | COL_SOLID | COL_MOVEMENT_BLOCK | COL_INACCESSIBLE`）；支持 Split 分支保留各队员独立路径及 Merge 汇合自动创建屏障同步；单人交互点支持读取干员背包装备名自动择优或手动指定。
+4. **多种自定义同步点（`sync_points`）**：无限编号规则 `S1..Sn`，支持单向等待他人到达（拒绝同兵自死锁）、多人屏障同时释放及 0~10 秒可选延时；以 `Waypoints::m_iCurrentIndex` + X-Z 地面平面到达半径双条件判定。
 5. **倍速模式（`speed_control`）**：支持 `0.25x ~ 4.0x` 多档倍速，通过 `dk2ml::Hook` 安全挂钩 `GameServer::Update` 调节 `GameServer::m_gameSpeed`，禁用或回放时自动恢复 `1.0x`，尊重原版 `L` 慢动作，联机按房主权限同步。
 6. **悬停路线状态预览（`path_hover`）**：从 `currentWpIndex` 起沿干员剩余路线推演所有原生与队列动作，按屏幕投影点精确插值距离与预计耗时，以无焦点透明 Tooltip 展示隐蔽/蹲伏/奔跑/静音/速度同步/ROE/朝向/队列与同步状态。
 
 ### 联机同步双层架构
-- **第一层（原生协议优先）**：路线读取、编队生成的各成员路径与原生动作通过游戏原生 `Human_Client::NotifyServerOfPathModification` / `Human_Server::OnPlayerRequestedWaypointCreation` 提交，严格校验 `Human_Client::Net_CanLocalClientControl`，确保联机原生可见且不越权操作队友干员。
+- **第一层（原生协议优先）**：路线读取、编队生成的各成员路径与原生动作通过 `Path::ReplacePoints`（同步更新客户端渲染脏标记与包围盒 `m_renderObjectDirtyIndex` / `m_pathBounds`）及游戏原生 `Human_Client::NotifyServerOfPathModification(wps, startIdx, numPoints, numActions, actionsArray, resetPath)` 一次性原子提交，严格校验 `Human_Client::Net_CanLocalClientControl`，确保单人/联机（含非 Host 客户端）在规划界面立即显示路线且不越权操作队友干员。
+- **多顺序动作执行状态机（实机验证）**：干员抵达锚点后由 Host 通过 `Human_Server::OnPlayerRequestedWaypointCreation` 挂载当前队首动作并显式调用 `ActionWP_Server::Trigger` 触发执行（因 `UpdateWaypointsMove` 在保持期间被跳过）；瞬时切换类动作（蹲伏/冲刺/静音等）同步完成后在同帧无缝顺延下一项，持续动画类动作（换弹/投掷/破门等）等待 `ActionWP_Server::Update` 结束或实体生命周期回收后自动触发下一项并最终释放移动。
+- **坐标系与屏幕投影规范（实机反汇编验证）**：
+  - 引擎采用 **Y 轴朝上、X-Z 地面平面**（`Vector3(x, y_up, z)`，其中 `y ≈ 0`）；`Waypoints::GetRemainingDistanceToPoint`、`Path::DeletePathFromIndexOnward`、`Pathfinder` 二维查询（`Vector2(x, z)`）以及 `multi_action` / `sync_points` / `squad_formation` 均在 `(x, z)` 平面计算并保持 `y`。
+  - 3D 到 2D 投影直接调用引擎原生行主序函数 `Math::ProjectToScreen(&out, &world, &m_matProjection, &m_matView, m_viewport)`，并将 OpenGL 自底向上视口坐标转换为 ImGui 自顶向下 `DisplaySize` 坐标，确保 2D 叠加层、路线悬停命中测试与 `Ctrl+Click` 干员拾取在任意分辨率和缩放下像素对齐。
+  - ImGui 同行互斥模式/语言切换控件统一采用高亮 `Button`，避免 `SameLine` + 默认全宽 `Selectable` 的点击区重叠。
 - **第二层（扩展协议总线 `NetBus`）**：
   - 使用不可见魔术头 `\x01TPS\x02` 封装带版本号与 IEEE CRC32 校验的紧凑控制帧，超长负载自动分片并按 `(sender, msgId)` 乱序重组。
   - 发送端直接调用 `GameClient::Net_AddNetworkCommand(true, CCMD_CHAT_MSG, NET_ALL, ...)` + `BitPacker::WriteBytes`，彻底绕过 `Net_SendChatMessage` 的 63 字节截断限制。
@@ -52,14 +57,19 @@ door-kickers-mod/
 
 ### Feature Scope
 1. **Plan Staging & Recall (`plan_staging`)**: Save and load full tactical plans per map (5 quick slots + named slots) under `GetConfigDir()/plans/`, covering local player's troopers, waypoints, all native actions, queued multi-actions, custom sync points, and squad groups, with trooper-name fallback across mission restarts.
-2. **Multi-Action Waypoint Queue (`multi_action`)**: Attach an ordered sequence of actions to a single waypoint (e.g. Crouch -> Reload -> Throw Flash -> Kick Door). Once the trooper physically arrives at the anchor point on the X-Y ground plane, the host mounts the front action and advances subsequent actions seamlessly upon completion.
-3. **Squad & Formation Movement (`squad_formation`)**: `Ctrl + Click` troopers to form squads; supports 5 tactical formations (Column, Double Column, Line, Wedge, Staggered), pathfinder collision-safe offset routing (`COL_WORLD | COL_SOLID | COL_MOVEMENT_BLOCK | COL_INACCESSIBLE`), split-segment preservation, merge auto-barriers, and automatic (equipment/distance/health scored) or manual operator assignment for single-operator interactions.
-4. **Advanced Custom Sync Points (`sync_points`)**: Unlimited custom sync rules (`S1..Sn`) supporting one-way Wait-For-Target (rejecting self-deadlocks), multi-trooper All-Reach Barriers, and optional 0-10s post-arrival delay, evaluated using `Waypoints::m_iCurrentIndex` + X-Y ground-plane arrival radius.
+2. **Multi-Action Waypoint Queue (`multi_action`)**: Attach an ordered sequence of actions to a single waypoint (e.g. Crouch -> Reload -> Throw Flash -> Kick Door). Once the trooper physically arrives at the anchor point on the engine's X-Z ground plane (`Y` is elevation), the host mounts the front action and advances subsequent actions seamlessly upon completion.
+3. **Squad & Formation Movement (`squad_formation`)**: `Ctrl + Click` troopers to form squads; supports 5 tactical formations (Column, Double Column, Line, Wedge, Staggered), pathfinder collision-safe offset routing on the X-Z ground plane (`COL_WORLD | COL_SOLID | COL_MOVEMENT_BLOCK | COL_INACCESSIBLE`), split-segment preservation, merge auto-barriers, and automatic (equipment/distance/health scored) or manual operator assignment for single-operator interactions.
+4. **Advanced Custom Sync Points (`sync_points`)**: Unlimited custom sync rules (`S1..Sn`) supporting one-way Wait-For-Target (rejecting self-deadlocks), multi-trooper All-Reach Barriers, and optional 0-10s post-arrival delay, evaluated using `Waypoints::m_iCurrentIndex` + X-Z ground-plane arrival radius.
 5. **Game Speed Multiplier (`speed_control`)**: Multi-step simulation speed (`0.25x` to `4.0x`) via safe-hooking `GameServer::Update` and adjusting `GameServer::m_gameSpeed` with clean restoration to `1.0x`, respecting vanilla slow-motion and replay playback, synchronized in co-op with host permission enforcement.
 6. **Path Hover State Tooltip (`path_hover`)**: Hovering over any active path segment from `currentWpIndex` onward simulates the trooper's state and displays concealment/stealth, stance, sprint, silent mode, speed sync, ROE, look mode, queued actions, sync point status, and interpolated ETA.
 
-### Co-op Multiplayer Architecture
-- **Layer 1 — Native Protocol First**: Restored paths, formation-generated member paths, and native actions are committed through `Human_Client::NotifyServerOfPathModification` / `Human_Server::OnPlayerRequestedWaypointCreation`, gated by `Human_Client::Net_CanLocalClientControl`.
+### Co-op Multiplayer & Engine Coordinate Architecture
+- **Layer 1 — Native Protocol First**: Restored paths, formation-generated member paths, and all native actions update client rendering immediately via `Path::ReplacePoints` (refreshing `m_renderObjectDirtyIndex` and `m_pathBounds`) and commit atomically via `Human_Client::NotifyServerOfPathModification(wps, startIdx, numPoints, numActions, actionsArray, resetPath)`, gated by `Human_Client::Net_CanLocalClientControl`.
+- **Multi-Action Execution State Machine (Live Verified)**: Upon waypoint arrival, the host mounts the active queued action via `Human_Server::OnPlayerRequestedWaypointCreation` and explicitly invokes `ActionWP_Server::Trigger` (since `UpdateWaypointsMove` is held during execution). Instant toggle actions advance synchronously within the same tick, while multi-tick actions hold movement until `ActionWP_Server::Update` finishes or the action entity completes, preventing any deadlock.
+- **Coordinate Space & Projection (Verified on Live Binary)**:
+  - The engine operates on a **Y-up, X-Z ground plane** (`Vector3(x, y_up, z)`). All 2D navigation, arrival checks, and `Pathfinder` (`Vector2(x, z)`) queries operate on `(x, z)` while preserving `y`.
+  - World-to-screen projection calls native `Math::ProjectToScreen(&out, &world, &m_matProjection, &m_matView, m_viewport)` directly and maps OpenGL bottom-up viewport coordinates into ImGui top-down `DisplaySize` coordinates for pixel-accurate 2D overlays, path hover hit-testing, and `Ctrl+Click` picking.
+  - Inline exclusive mode/language selectors use highlighted `Button` widgets instead of `SameLine` + full-width `Selectable` to prevent click-rect overlap.
 - **Layer 2 — Mod Extension Bus (`NetBus`)**: Extended metadata is serialized into compact versioned, CRC32-checked frames (`\x01TPS\x02`) with automatic chunking and out-of-order reassembly. Clients send frames via `GameClient::Net_AddNetworkCommand` (`CCMD_CHAT_MSG`, `reliable=true`) + `BitPacker::WriteBytes` (bypassing the 63-byte cap in `Net_SendChatMessage`). Safe hooks on `GameServer::Net_OnClientCommand` and `GameClient::Net_ProcessCommand` inspect `BitPacker` non-destructively via PDB-resolved fields, relay selectively to known modded peers via `GameServer::Net_AddNetworkCommand` (`SCMD_CHAT_MSG`, preserving the 8-bit sender prefix), and return `DK2ML_SKIP_ORIGINAL` to keep player chat clean.
 
 ### Compliance with `dk2ml` Safety Rules

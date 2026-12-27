@@ -13,11 +13,11 @@ const DK2ML_API* g_api = nullptr;
 constexpr int kMaxEntityListWalk = 2048;
 constexpr int kInventorySlotCount = 27;
 
-void MulMat4Vec4(const Mat4& mat, float x, float y, float z, float w, float out[4]) {
-    out[0] = mat.m[0] * x + mat.m[4] * y + mat.m[8] * z + mat.m[12] * w;
-    out[1] = mat.m[1] * x + mat.m[5] * y + mat.m[9] * z + mat.m[13] * w;
-    out[2] = mat.m[2] * x + mat.m[6] * y + mat.m[10] * z + mat.m[14] * w;
-    out[3] = mat.m[3] * x + mat.m[7] * y + mat.m[11] * z + mat.m[15] * w;
+void MulMat4Vec4RowMajor(const Mat4& mat, float x, float y, float z, float w, float out[4]) {
+    out[0] = mat.m[0] * x + mat.m[1] * y + mat.m[2] * z + mat.m[3] * w;
+    out[1] = mat.m[4] * x + mat.m[5] * y + mat.m[6] * z + mat.m[7] * w;
+    out[2] = mat.m[8] * x + mat.m[9] * y + mat.m[10] * z + mat.m[11] * w;
+    out[3] = mat.m[12] * x + mat.m[13] * y + mat.m[14] * z + mat.m[15] * w;
 }
 
 std::string ReadCStringSafe(const char* p, size_t maxLen) {
@@ -267,15 +267,32 @@ bool WorldToScreen(const Vec3& world, ImVec2& outScreen) {
     const int32_t* vp = &dk2ml::At<int32_t>(client, sym::GameClient_m_viewport.Offset());
     if (vp[2] <= 0 || vp[3] <= 0) return false;
 
-    float vEye[4], vClip[4];
-    MulMat4Vec4(view, world.x, world.y, world.z, 1.0f, vEye);
-    MulMat4Vec4(proj, vEye[0], vEye[1], vEye[2], vEye[3], vClip);
-    if (std::fabs(vClip[3]) < 1e-6f || vClip[3] < 0.0f) return false;
+    Vec2 proj2D{};
+    if (sym::Math_ProjectToScreen.Resolved()) {
+        // Verified native engine call: Math::ProjectToScreen(&out, &world, &m_matProjection, &m_matView, m_viewport)
+        // Outputs OpenGL bottom-up viewport coordinates.
+        sym::Math_ProjectToScreen(&proj2D, &world, &proj, &view, vp);
+        if (!std::isfinite(proj2D.x) || !std::isfinite(proj2D.y)) return false;
+    } else {
+        float vEye[4], vClip[4];
+        MulMat4Vec4RowMajor(view, world.x, world.y, world.z, 1.0f, vEye);
+        MulMat4Vec4RowMajor(proj, vEye[0], vEye[1], vEye[2], vEye[3], vClip);
+        if (std::fabs(vClip[3]) < 1e-6f || vClip[3] < 0.0f) return false;
+        float ndcX = vClip[0] / vClip[3];
+        float ndcY = vClip[1] / vClip[3];
+        proj2D.x = (ndcX + 1.0f) * 0.5f * static_cast<float>(vp[0] + vp[2]);
+        proj2D.y = (ndcY + 1.0f) * 0.5f * static_cast<float>(vp[1] + vp[3]);
+    }
 
-    float ndcX = vClip[0] / vClip[3];
-    float ndcY = vClip[1] / vClip[3];
-    outScreen.x = static_cast<float>(vp[0]) + (ndcX * 0.5f + 0.5f) * static_cast<float>(vp[2]);
-    outScreen.y = static_cast<float>(vp[1]) + (1.0f - (ndcY * 0.5f + 0.5f)) * static_cast<float>(vp[3]);
+    // Convert OpenGL bottom-up viewport coords to ImGui top-down DisplaySize coords
+    ImVec2 mousePos{}, disp{};
+    if (sym::GetImGuiMousePos(mousePos, disp) && disp.x > 0.0f && disp.y > 0.0f) {
+        outScreen.x = ((proj2D.x - static_cast<float>(vp[0])) / static_cast<float>(vp[2])) * disp.x;
+        outScreen.y = (1.0f - (proj2D.y - static_cast<float>(vp[1])) / static_cast<float>(vp[3])) * disp.y;
+    } else {
+        outScreen.x = proj2D.x;
+        outScreen.y = static_cast<float>(vp[1] + vp[3]) - proj2D.y;
+    }
     return std::isfinite(outScreen.x) && std::isfinite(outScreen.y);
 }
 
@@ -323,11 +340,12 @@ bool ClearTrooperPath(uint32_t trooperId) {
         return false;
     }
     Vec3 origin = sym::Entity_Common_m_origin(h);
-    sym::Human_Client_DeletePathFromIndexOnward(h, 0, origin.x, origin.y, true);
+    // Door Kickers 2 ground plane is (X, Z) with Y as elevation.
+    sym::Human_Client_DeletePathFromIndexOnward(h, 0, origin.x, origin.z, true);
     return true;
 }
 
-bool SubmitTrooperPath(uint32_t trooperId, const std::vector<Vec3>& points, const RawActionWP* firstAction) {
+bool SubmitTrooperPlanWithActions(uint32_t trooperId, const std::vector<Vec3>& points, const std::vector<RawActionWP>& actions) {
     void* h = FindClientTrooperPtr(trooperId);
     if (!h || !sym::Human_Client_NotifyServerOfPathModification.Resolved() ||
         !sym::Waypoints_Resize.Resolved() || !sym::Waypoints_Add.Resolved()) {
@@ -337,48 +355,89 @@ bool SubmitTrooperPath(uint32_t trooperId, const std::vector<Vec3>& points, cons
         return false;
     }
 
-    // Clear existing server & client path first to avoid stale segments/index mismatch
     ClearTrooperPath(trooperId);
     if (points.empty()) {
         return true;
     }
 
-    void* wps = static_cast<uint8_t*>(h) + sym::Human_Client_m_path.Offset() + sym::Path_m_waypoints.Offset();
-    sym::Waypoints_Resize(wps, 0);
-    dk2ml::At<int32_t>(wps, sym::Waypoints_m_iCurrentIndex.Offset()) = 0;
-    for (const auto& pt : points) {
-        sym::Waypoints_Add(wps, &pt);
+    uint8_t* pathPtr = static_cast<uint8_t*>(h) + sym::Human_Client_m_path.Offset();
+    void* wps = pathPtr + sym::Path_m_waypoints.Offset();
+    const int numPoints = static_cast<int>(points.size());
+    if (sym::Path_ReplacePoints.Resolved()) {
+        // Native Path::ReplacePoints copies waypoints AND refreshes m_pathEndPoint,
+        // m_coarseWaypoints, m_renderObjectDirtyIndex, and m_pathBounds for instant visual redraw.
+        sym::Waypoints_Resize(wps, 0);
+        dk2ml::At<int32_t>(wps, sym::Waypoints_m_iCurrentIndex.Offset()) = 0;
+        sym::Path_ReplacePoints(pathPtr, 0, 0, numPoints, points.data());
+        if (sym::Path_m_bPathRedrawUnconfirmed.Resolved()) {
+            sym::Path_m_bPathRedrawUnconfirmed(pathPtr) = false;
+        }
+    } else {
+        sym::Waypoints_Resize(wps, 0);
+        dk2ml::At<int32_t>(wps, sym::Waypoints_m_iCurrentIndex.Offset()) = 0;
+        for (const auto& pt : points) {
+            sym::Waypoints_Add(wps, &pt);
+        }
     }
-    sym::Human_Client_NotifyServerOfPathModification(h, wps, 0, 0, static_cast<int>(points.size()) - 1, firstAction, true);
+
+    // Verified native ABI: (wps, startIdx=0, numPoints, numActions, actionsArray, insertMid=false)
+    std::vector<RawActionWP> ownedActions;
+    ownedActions.reserve(actions.size());
+    for (const auto& a : actions) {
+        RawActionWP copy = a;
+        copy.ownerId = trooperId;
+        ownedActions.push_back(copy);
+    }
+    const int numActions = static_cast<int>(ownedActions.size());
+    const RawActionWP* actionsPtr = ownedActions.empty() ? nullptr : ownedActions.data();
+    sym::Human_Client_NotifyServerOfPathModification(h, wps, 0, numPoints, numActions, actionsPtr, false);
     return true;
 }
 
-bool SubmitTrooperPlanWithActions(uint32_t trooperId, const std::vector<Vec3>& points, const std::vector<RawActionWP>& actions) {
-    const RawActionWP* first = actions.empty() ? nullptr : &actions[0];
-    if (!SubmitTrooperPath(trooperId, points, first)) {
-        return false;
+bool SubmitTrooperPath(uint32_t trooperId, const std::vector<Vec3>& points, const RawActionWP* firstAction) {
+    std::vector<RawActionWP> actions;
+    if (firstAction) {
+        actions.push_back(*firstAction);
     }
-    // Mount remaining native actions when running as host (or queued on server)
-    if (IsLocalHost() && actions.size() > 1) {
-        for (size_t i = 1; i < actions.size(); ++i) {
-            RawActionWP copy = actions[i];
-            copy.ownerId = trooperId;
-            MountServerActionAtWaypoint(trooperId, copy);
-        }
-    }
-    return true;
+    return SubmitTrooperPlanWithActions(trooperId, points, actions);
 }
 
 bool MountServerActionAtWaypoint(uint32_t trooperId, const RawActionWP& action) {
-    if (!IsLocalHost()) return false;
+    bool completedImmediately = false;
+    return MountAndTriggerServerAction(trooperId, action, completedImmediately) != nullptr;
+}
+
+void* MountAndTriggerServerAction(uint32_t trooperId, const RawActionWP& action, bool& outCompletedImmediately) {
+    outCompletedImmediately = false;
+    if (!IsLocalHost()) return nullptr;
     void* hs = FindServerTrooperPtr(trooperId);
-    if (!hs || !sym::Human_Server_OnPlayerRequestedWaypointCreation.Resolved()) return false;
+    if (!hs || !sym::Human_Server_OnPlayerRequestedWaypointCreation.Resolved()) return nullptr;
     int mask = static_cast<int>(sym::Human_Server_m_ownerMask(hs));
     // x64 MSVC ABI: pass local copy via pointer (84-byte struct passed by value uses caller-owned copy)
     RawActionWP localCopy = action;
     localCopy.ownerId = trooperId;
     void* created = sym::Human_Server_OnPlayerRequestedWaypointCreation(hs, mask, &localCopy, true, false);
-    return created != nullptr;
+    if (!created) return nullptr;
+
+    // Explicitly trigger the mounted action since Human_Server::UpdateWaypointsMove is held
+    // while multi-action queue owns the trooper at this waypoint.
+    if (sym::ActionWP_Server_Trigger.Resolved()) {
+        sym::ActionWP_Server_Trigger(created);
+    }
+
+    if (!IsServerActionAlive(created)) {
+        outCompletedImmediately = true;
+    } else {
+        bool started = sym::ActionWP_Server_m_actionStarted(created);
+        bool triggered = sym::ActionWP_Server_m_alreadyTriggered(created);
+        const auto& raw = sym::ActionWP_Server_m_action(created);
+        // Instant toggle/flag actions complete synchronously inside Trigger() without entering actionStarted
+        bool flagDoneOrFailed = (raw.flags & 0x3u) != 0;
+        if (!started && (triggered || flagDoneOrFailed)) {
+            outCompletedImmediately = true;
+        }
+    }
+    return created;
 }
 
 bool TriggerGoCode(int32_t goCode) {

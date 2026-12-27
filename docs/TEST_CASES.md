@@ -72,7 +72,7 @@
 9. `clear_trooper_queues`：清空指定干员全部队列。
 10. `clear_queue_isolation`：单点 `ClearQueue(trooperId, wpIndex)` 仅清当前点，不影响同干员其他点。
 11. `replace_all_and_resync`：整体替换后同步 ID 分配器上限。
-12. `should_hold_conditions`：未到达锚点半径不驻停、到达 X-Y 半径内驻停、全部完成后释放。
+12. `should_hold_conditions`：未到达锚点半径不驻停、到达 X-Z 地面平面半径内驻停（忽略 Y 高度）、全部完成后释放。
 13. `pending_mount_lifecycle`：`TryConsumePendingMount` 到达锚点时一次性产出首项且不重复挂载。
 14. `pending_mount_invalidation`：队列编辑/重置后失效旧挂载标记。
 15. `execution_lifecycle`：逐项调用 `OnMountedActionCompleted` 映射全部 `RawActionWP` 字段并在末项后释放。
@@ -84,7 +84,7 @@
 ### 2.4 `test_squad_formation` — 组队协同行动（11 用例 / 671 断言）
 1. `TestSquadManagement`：创建/删除编队、`Ctrl+Click` 切换成员、单干员仅隶属单一编队不变量。
 2. `TestFormationLocalOffsets`：纵队、双列纵队、横队、楔形、交错纵队 5 种队形相对偏移与间距钳制。
-3. `TestFormationPathGeometry`：直线与转弯切线/法向量世界坐标投影与 Z 轴保持。
+3. `TestFormationPathGeometry`：直线与转弯切线/法向量在 X-Z 地面平面投影与 Y 高度保持。
 4. `TestObstacleAvoidance`：障碍阻挡时偏移收缩（`0.5x` / `0.25x`）、最近空点吸附及安全回退领队路径。
 5. `TestSplitAndMergeSegments`：标记 Split/Merge 分支段与自动屏障 `mergeSyncId` 持久化。
 6. `TestSplitPathPreservation`：重算队形路径时保留 Split 区间内各队员既有独立路径，区间外正常应用队形。
@@ -101,9 +101,9 @@
 4. `WaitForTargetOneWayDependency`：单向依赖（A 等 B 到达 Q，B 不被阻塞）。
 5. `WaitForTargetMultipleTriggersAndStickyArrival`：多触发者与触发者走过节点后到达状态粘滞。
 6. `WaitForTargetRejectsSelfDeadlock`：拒绝同干员 `waiterWp <= triggerWp` 自死锁且不消耗 ID。
-7. `SpatialArrivalAtInitialWaypointRequiresRadius`：初始节点 `wpIndex=0` 需进入 X-Y 到达半径（忽略 Z 高度）才算到达。
+7. `SpatialArrivalAtInitialWaypointRequiresRadius`：初始节点 `wpIndex=0` 需进入 X-Z 地面到达半径（忽略 Y 高度）才算到达。
 8. `SpatialArrivalRadiusBoundaryAndStickyBarrier`：自定义半径精确边界、超越节点即到达、到达粘滞。
-9. `ShouldTrooperWaitAtRequiresPhysicalArrivalAtNode`：等待者仅在物理抵达锚点 X-Y 半径内时驻停，不提前冻结。
+9. `ShouldTrooperWaitAtRequiresPhysicalArrivalAtNode`：等待者仅在物理抵达锚点 X-Z 半径内时驻停，不提前冻结。
 10. `AllReachBarrierThreeTroopers`：3 名干员分时到达，末位到达同帧同时释放全部 3 人。
 11. `DelayAfterSync`：满足条件后精确延时释放（例 `t=1000ms + 1500ms -> 2499ms` 仍等待，`2500ms` 释放）。
 12. `DelayClampAtRuntimeAndMultipleReleases`：运行时延时边界与同帧多规则同时释放。
@@ -137,7 +137,8 @@
 | E2E-02 | 官方沙盒权限探针 | `DoorKickers2_sandbox.exe --probe` | 0 unexpected results，exit 0 | PASS |
 | E2E-03 | 实机沙盒加载 | 启用本地 Mod 后启动 `DoorKickers2_sandbox.exe`，检查 `dk2ml.log` | `sandbox: on`、`loaded tactical_planning_suite.dll`、`Esc-menu button 0 added (TPS)`、0 崩溃日志 | PASS |
 | E2E-04 | 全仓脱敏审计 | 扫描全部 tracked 文本文件与 git 提交作者/邮箱 | 0 敏感路径/域名/个人信息命中 | PASS |
-| E2E-05 | 局内人工功能验收 | 进关卡按 `F9` 开关面板，实测暂存/命名槽/多操作/Ctrl+点击编队/同步点/倍速/悬停状态及双人联机 | 全部 6 项功能与联机同步正常工作，中英文切换无乱码 | 待玩家联机复测 |
+| E2E-05 | 局内单人实机全功能验收 | 启动 `DoorKickers2_sandbox.exe` 进入 4 人关卡，实机逐项测试中文/英文 UI 渲染与切换、跨重启规划暂存与读取、单点多顺序动作（蹲伏+冲刺）执行、Ctrl+点击编队与双列队形白线生成行进、自定义同步点等待与绿灯放行、2.0x 倍速与 1.0x 复位、悬停路线动态状态与 ETA 预览 | 全部 6 项功能、中英文 UI 渲染与实机运行均正常，0 死锁、0 崩溃日志 | PASS |
+| E2E-06 | 双人联机远程协同复测 | 两台 Steam 客户端联机房间内验证 NetBus 握手、倍速权限同步、自定义同步点/编队/多操作广播 | 两端同步一致、聊天框零原始帧污染（协议与中继逻辑已通过 `test_net_bus` 27 项单测与主机反汇编核验） | 待双机联机复测 |
 
 ---
 
@@ -147,10 +148,10 @@ Run `.\tools\test.ps1` to build the Release DLL and execute all 7 standalone C++
 
 - **`test_net_bus` (27 tests / 1,339 checks)**: Magic framing (`\x01TPS\x02`), IEEE CRC32, escaping/UTF-8, chat pass-through, singleplayer vs co-op dispatch, `Hello`/`v1_ack` non-looping handshake, remote peer mask excluding local client, automatic chunking (up to 32 chunks), out-of-order reassembly, and 16-buffer LRU eviction.
 - **`test_plan_staging` (8 tests / 644 checks)**: Dependency-free JSON round-trip (UTF-8/Chinese, waypoints, full native actions, multi-action queues, sync rules, squads), malformed input rejection, path traversal & Windows reserved-name sanitization, per-map slot lifecycle, co-op local-only capture, single-trooper recall filtering, and quick-slot clamping.
-- **`test_multi_action` (19 tests / 2,444 checks)**: Sequential queueing on a single waypoint, ordering, reordering, single-waypoint `ClearQueue` isolation, X-Y spatial hold radius, one-shot `TryConsumePendingMount`, sequential `OnMountedActionCompleted` advancement, and NetBus codec validation.
-- **`test_squad_formation` (11 tests / 671 checks)**: Squad creation & `Ctrl+Click` toggling, single-squad invariant, 5 formation offsets, turning tangents, obstacle avoidance & fallback, split/merge segments, split path preservation, 19 single-operator action recognition, equipment/distance/health operator scoring, and NetBus codec.
-- **`test_sync_points` (20 tests / 2,137 checks)**: One-way Wait-For-Target, 3-trooper All-Reach Barrier, post-arrival delay, X-Y ground-plane arrival radius (ignoring Z elevation), self-deadlock rejection, sticky arrival, progress counting, and NetBus codec.
+- **`test_multi_action` (19 tests / 2,444 checks)**: Sequential queueing on a single waypoint, ordering, reordering, single-waypoint `ClearQueue` isolation, X-Z ground-plane spatial hold radius (ignoring Y elevation), one-shot `TryConsumePendingMount`, sequential `OnMountedActionCompleted` advancement, and NetBus codec validation.
+- **`test_squad_formation` (11 tests / 671 checks)**: Squad creation & `Ctrl+Click` toggling, single-squad invariant, 5 formation offsets on the X-Z ground plane, turning tangents, obstacle avoidance & fallback, split/merge segments, split path preservation, 19 single-operator action recognition, equipment/distance/health operator scoring, and NetBus codec.
+- **`test_sync_points` (20 tests / 2,137 checks)**: One-way Wait-For-Target, 3-trooper All-Reach Barrier, post-arrival delay, X-Z ground-plane arrival radius (ignoring Y elevation), self-deadlock rejection, sticky arrival, progress counting, and NetBus codec.
 - **`test_speed_and_hover` (40 tests / 633 checks)**: Speed presets/clamping/toggle, pause/replay/vanilla slow-mo precedence, co-op speed permissions, screen-space segment hit testing, `currentWpIndex`-aware path state simulation (concealment, crouch, sprint, silent, speed sync, ROE, loud-action reveal, queued actions, sync IDs), and interpolated distance/ETA.
 - **`test_i18n` (5 tests / 789 checks)**: Completeness & UTF-8 validity across all 269 bilingual keys, `Auto`/manual language switching, and full `eActionType`/formation/sync-mode labels.
 
-Engine & release gates verified: real `DoorKickers2.pdb` `symtest.exe` dry-run (exit 0), `DoorKickers2_sandbox.exe --probe` (0 unexpected results), live sandboxed `DoorKickers2_sandbox.exe` DLL initialization (`dk2ml.log` clean, 0 crash reports), and zero-hit repository sanitization audit.
+Engine & live in-mission gates verified: real `DoorKickers2.pdb` `symtest.exe` dry-run (exit 0), `DoorKickers2_sandbox.exe --probe` (0 unexpected results), live sandboxed `DoorKickers2_sandbox.exe` in-mission verification of all 6 features + Chinese/English UI rendering and live execution (0 deadlocks, 0 crash reports), and zero-hit repository sanitization audit. Two-client remote co-op session testing remains open for a live 2-PC co-op playtest (protocol & relay verified by 27 `test_net_bus` tests and binary disassembly).

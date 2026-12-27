@@ -15,8 +15,9 @@ extern dk2ml::Global<GameLinkedList<void>> ActionWP_Client_typeList;
 extern dk2ml::Global<GameLinkedList<void>> Human_Server_typeList;
 extern dk2ml::Global<GameLinkedList<void>> ActionWP_Server_typeList;
 
-// GameClient functions
+// GameClient / Math functions
 extern dk2ml::Fn<Vec3*(const void* client, Vec3* out, float x, float y)> GameClient_ConvertScreenToMapCoords;
+extern dk2ml::Fn<Vec2*(Vec2* out, const Vec3* world, const Mat4* proj, const Mat4* view, const int32_t* viewport)> Math_ProjectToScreen;
 extern dk2ml::Fn<bool(const void* client)> GameClient_Net_IsCoopGame;
 extern dk2ml::Fn<void*(void* client, bool reliable, int cmd, int mask, uint8_t* data, int size)> GameClient_Net_AddNetworkCommand;
 extern dk2ml::Fn<void(void* client, int cmd, uint32_t id, const void* packer, char arg4)> GameClient_Net_ProcessCommand;
@@ -37,11 +38,13 @@ extern dk2ml::Fn<void(void* human, int idx, float x, float y, bool flag)> Human_
 extern dk2ml::Fn<void(void* human, int dt)> Human_Server_UpdateWaypointsMove;
 extern dk2ml::Fn<void*(void* human, int mask, const RawActionWP* action, bool flag1, bool flag2)> Human_Server_OnPlayerRequestedWaypointCreation;
 extern dk2ml::Fn<void(void* awp, int dt)> ActionWP_Server_Update;
+extern dk2ml::Fn<void(void* awp)> ActionWP_Server_Trigger;
 
-// Pathfinder (verified PDB mangling: Vec2 is 8 bytes passed by value), Waypoints, BitPacker
+// Pathfinder (verified PDB mangling: Vec2 is 8 bytes passed by value), Path, Waypoints, BitPacker
 extern dk2ml::Fn<bool(const void* pf, Vec2 pos, uint32_t mask)> Pathfinder_IsPointClear;
 extern dk2ml::Fn<bool(const void* pf, Vec2* outPos, Vec2 pos, uint32_t mask)> Pathfinder_ClosestEmptyCell;
 extern dk2ml::Fn<bool(const void* pf, Vec2 a, Vec2 b, uint32_t mask)> Pathfinder_LineHitsAny;
+extern dk2ml::Fn<void(void* path, int startIdx, int endIdx, int numNewPoints, const Vec3* newPoints)> Path_ReplacePoints;
 extern dk2ml::Fn<void(void* wps, const Vec3* pt)> Waypoints_Add;
 extern dk2ml::Fn<void(void* wps, int count)> Waypoints_Resize;
 extern dk2ml::Fn<void(void* packer, int value, int numBits)> BitPacker_WriteBits;
@@ -116,6 +119,7 @@ extern dk2ml::Field<bool> Human_Client_m_currentCommandIsRevealing;
 extern dk2ml::Field<uint8_t> Human_Client_m_inventory;
 extern dk2ml::Field<uint8_t> Human_Client_m_path;
 extern dk2ml::Field<uint8_t> Path_m_waypoints;
+extern dk2ml::Field<bool> Path_m_bPathRedrawUnconfirmed;
 extern dk2ml::Field<int32_t> Waypoints_m_iCurrentIndex;
 extern dk2ml::Field<GameList<Vec3>> Waypoints_m_vPoints;
 extern dk2ml::Field<uint8_t> sHumanId_name;

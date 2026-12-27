@@ -30,10 +30,10 @@ int32_t ClampDelay(int32_t delayMs) {
 }
 
 float Dist2D(const Vec3& a, const Vec3& b) {
-    // Door Kickers 2 ground plane is X-Y (Z is elevation).
+    // Door Kickers 2 ground plane is X-Z (Y is vertical elevation).
     const float dx = a.x - b.x;
-    const float dy = a.y - b.y;
-    return std::sqrt(dx * dx + dy * dy);
+    const float dz = a.z - b.z;
+    return std::sqrt(dx * dx + dz * dz);
 }
 
 SyncPointRule* FindMutableRule(uint32_t syncId) {

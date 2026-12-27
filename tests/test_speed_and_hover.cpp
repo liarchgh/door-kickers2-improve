@@ -444,8 +444,8 @@ TPS_TEST(HoverHitsFirstSegmentAtInterpolatedPoint) {
     TPS_CHECK_NEAR(info.worldPos.z, 0.0, 1e-4);
     TPS_CHECK_NEAR(info.screenPos.x, 140.0, 1e-3);
     TPS_CHECK_NEAR(info.screenPos.y, 300.0, 1e-3);
-    TPS_CHECK_NEAR(info.distanceFromTrooperM, 10.0, 1e-4);
-    TPS_CHECK_NEAR(info.estimatedEtaSec, 10.0 / 2.4, 1e-4);
+    TPS_CHECK_NEAR(info.distanceFromTrooperM, 4.0, 1e-4);
+    TPS_CHECK_NEAR(info.estimatedEtaSec, 4.0 / 2.4, 1e-4);
     TPS_CHECK(info.queuedActionTypes.empty());
     TPS_CHECK(info.activeSyncIds.empty());
 }
@@ -495,8 +495,8 @@ TPS_TEST(HoverUsesExactPerpendicularDistanceOnDiagonal) {
     TPS_CHECK_NEAR(hit.worldPos.y, 25.6, 1e-3);
     TPS_CHECK_NEAR(hit.screenPos.x, 19.2, 1e-3);
     TPS_CHECK_NEAR(hit.screenPos.y, 25.6, 1e-3);
-    TPS_CHECK_NEAR(hit.distanceFromTrooperM, 50.0, 1e-4);
-    TPS_CHECK_NEAR(hit.estimatedEtaSec, 50.0 / 2.4, 1e-4);
+    TPS_CHECK_NEAR(hit.distanceFromTrooperM, 32.0, 1e-4);
+    TPS_CHECK_NEAR(hit.estimatedEtaSec, 32.0 / 2.4, 1e-4);
 
     const HoverPathInfo miss = Hover(ImVec2{0.0f, 40.0f}, 23.0f, {trooper}, identity);
     TPS_CHECK(!miss.valid);
@@ -524,7 +524,8 @@ TPS_TEST(HoverClampsProjectionToSegmentEndpoints) {
     TPS_CHECK_NEAR(beforeStart.worldPos.x, 0.0, 1e-4);
     TPS_CHECK_NEAR(beforeStart.worldPos.y, 0.0, 1e-4);
     TPS_CHECK_NEAR(beforeStart.screenPos.x, 100.0, 1e-3);
-    TPS_CHECK_NEAR(beforeStart.distanceFromTrooperM, 10.0, 1e-4);
+    TPS_CHECK_NEAR(beforeStart.distanceFromTrooperM, 0.0, 1e-6);
+    TPS_CHECK_NEAR(beforeStart.estimatedEtaSec, 0.0, 1e-6);
 }
 
 TPS_TEST(HoverMissesOutsideRadiusAndOnZeroRadius) {
@@ -1024,9 +1025,9 @@ TPS_TEST(HoverIntegrationSimulatesStateQueueSyncAndEta) {
     const std::vector<uint32_t> expectedSync = {55};
     TPS_CHECK(info.activeSyncIds == expectedSync);
 
-    // ETA: 2.4 m standing (1.0 s) + 2.1 m crouched (1.4 s).
-    TPS_CHECK_NEAR(info.distanceFromTrooperM, 4.5, 1e-4);
-    TPS_CHECK_NEAR(info.estimatedEtaSec, 1.0 + 1.4, 1e-4);
+    // Hovered point is 3.4 m along the route: all 2.4 m standing (1.0 s) + 1.0 m crouched.
+    TPS_CHECK_NEAR(info.distanceFromTrooperM, 3.4, 1e-4);
+    TPS_CHECK_NEAR(info.estimatedEtaSec, 1.0 + 1.0 / 1.5, 1e-4);
 
     // Hovering the first segment only predicts up to waypoint 0.
     const HoverPathInfo first = Hover(ImVec2{112.0f, 300.0f}, 10.0f, troopers, project, queues, rules, squads);
@@ -1040,8 +1041,263 @@ TPS_TEST(HoverIntegrationSimulatesStateQueueSyncAndEta) {
     TPS_CHECK(!first.isSilent);
     TPS_CHECK(first.queuedActionTypes.empty());
     TPS_CHECK(first.activeSyncIds.empty());
-    TPS_CHECK_NEAR(first.distanceFromTrooperM, 2.4, 1e-4);
-    TPS_CHECK_NEAR(first.estimatedEtaSec, 1.0, 1e-4);
+    // Halfway along the first leg: 1.2 m at standing pace.
+    TPS_CHECK_NEAR(first.distanceFromTrooperM, 1.2, 1e-4);
+    TPS_CHECK_NEAR(first.estimatedEtaSec, 0.5, 1e-4);
+}
+
+TPS_TEST(SimulateRespectsCurrentWaypointIndex) {
+    TrooperSnapshot trooper =
+        MakeTrooper(61, "Progress", V3(0.0f, 0.0f, 0.0f),
+                    {V3(100.0f, 0.0f, 0.0f), V3(2.4f, 0.0f, 0.0f), V3(4.5f, 0.0f, 0.0f)});
+    trooper.currentWpIndex = 1;
+    trooper.silent = true; // Executed at passed waypoint 0.
+    trooper.actions.push_back(NativeAction(ACTION_GO_SILENT_TOGGLE, 0));
+    trooper.actions.push_back(NativeAction(ACTION_CROUCH_TOGGLE, 1));
+    trooper.actions.push_back(NativeAction(ACTION_HIDE, 2));
+    const std::vector<WaypointActionQueue> queues = {
+        MakeQueue(61, 0, {QueueAction(ACTION_ALWAYS_WAIT_TOGGLE), QueueAction(ACTION_SPRINT_TOGGLE)}),
+    };
+    const std::vector<SyncPointRule> rules = {
+        MakeRule(71, false, {MakeParticipant(61, 1)}),
+        MakeRule(72, false, {MakeParticipant(61, 2)}),
+    };
+
+    // Active route: origin -> wp1 -> wp2. Passed wp0 distance, toggles and queue are ignored.
+    HoverPathInfo info = Simulate(trooper, 2, queues, rules);
+    TPS_CHECK(info.isSilent);
+    TPS_CHECK(!info.isAlwaysWait);
+    TPS_CHECK(!info.isSprinting);
+    TPS_CHECK(info.isCrouched);
+    TPS_CHECK(info.isConcealed);
+    TPS_CHECK_NEAR(info.distanceFromTrooperM, 4.5, 1e-4);
+    TPS_CHECK_NEAR(info.estimatedEtaSec, 2.4, 1e-4);
+    TPS_CHECK(info.queuedActionTypes.empty());
+    const std::vector<uint32_t> expectedSync2 = {72};
+    TPS_CHECK(info.activeSyncIds == expectedSync2);
+
+    info = Simulate(trooper, 1, queues, rules);
+    TPS_CHECK(info.isSilent);
+    TPS_CHECK(!info.isAlwaysWait);
+    TPS_CHECK(!info.isSprinting);
+    TPS_CHECK(info.isCrouched);
+    TPS_CHECK(!info.isConcealed);
+    TPS_CHECK_NEAR(info.distanceFromTrooperM, 2.4, 1e-4);
+    TPS_CHECK_NEAR(info.estimatedEtaSec, 1.0, 1e-4);
+    TPS_CHECK(info.queuedActionTypes.empty());
+    const std::vector<uint32_t> expectedSync1 = {71};
+    TPS_CHECK(info.activeSyncIds == expectedSync1);
+
+    // A target before currentWpIndex is already passed: only the live snapshot remains.
+    info = Simulate(trooper, 0, queues, rules);
+    TPS_CHECK(info.isSilent);
+    TPS_CHECK(!info.isAlwaysWait);
+    TPS_CHECK(!info.isSprinting);
+    TPS_CHECK(!info.isCrouched);
+    TPS_CHECK(!info.isConcealed);
+    TPS_CHECK_NEAR(info.distanceFromTrooperM, 0.0, 1e-6);
+    TPS_CHECK_NEAR(info.estimatedEtaSec, 0.0, 1e-6);
+    TPS_CHECK(info.queuedActionTypes.empty());
+    TPS_CHECK(info.activeSyncIds.empty());
+
+    // Negative currentWpIndex clamps to 0 and plays the whole route from origin.
+    TrooperSnapshot rewound = trooper;
+    rewound.currentWpIndex = -7;
+    info = Simulate(rewound, 0, queues, rules);
+    TPS_CHECK(!info.isSilent);
+    TPS_CHECK(info.isAlwaysWait);
+    TPS_CHECK(info.isSprinting);
+    TPS_CHECK(!info.isCrouched);
+    TPS_CHECK(!info.isConcealed);
+    TPS_CHECK_NEAR(info.distanceFromTrooperM, 100.0, 1e-4);
+    TPS_CHECK_NEAR(info.estimatedEtaSec, 100.0 / 2.4, 1e-4);
+    const std::vector<int32_t> expectedRewoundTypes = {ACTION_ALWAYS_WAIT_TOGGLE,
+                                                       ACTION_SPRINT_TOGGLE};
+    TPS_CHECK(info.queuedActionTypes == expectedRewoundTypes);
+    TPS_CHECK(info.activeSyncIds.empty());
+
+    // currentWpIndex 2 skips wp1 entirely: origin goes straight to the active wp2.
+    TrooperSnapshot midway = trooper;
+    midway.currentWpIndex = 2;
+    info = Simulate(midway, 99, queues, rules);
+    TPS_CHECK(info.isSilent);
+    TPS_CHECK(!info.isAlwaysWait);
+    TPS_CHECK(!info.isSprinting);
+    TPS_CHECK(!info.isCrouched);
+    TPS_CHECK(info.isConcealed);
+    TPS_CHECK_NEAR(info.distanceFromTrooperM, 4.5, 1e-4);
+    TPS_CHECK_NEAR(info.estimatedEtaSec, 4.5 / 2.4, 1e-4);
+    TPS_CHECK(info.queuedActionTypes.empty());
+    TPS_CHECK(info.activeSyncIds == expectedSync2);
+
+    // currentWpIndex at or beyond pathPoints.size() means no active waypoints remain.
+    TrooperSnapshot finished = trooper;
+    finished.currentWpIndex = 3;
+    info = Simulate(finished, 2, queues, rules);
+    TPS_CHECK(info.isSilent);
+    TPS_CHECK(!info.isAlwaysWait);
+    TPS_CHECK(!info.isSprinting);
+    TPS_CHECK(!info.isCrouched);
+    TPS_CHECK(!info.isConcealed);
+    TPS_CHECK_NEAR(info.distanceFromTrooperM, 0.0, 1e-6);
+    TPS_CHECK_NEAR(info.estimatedEtaSec, 0.0, 1e-6);
+    TPS_CHECK(info.queuedActionTypes.empty());
+    TPS_CHECK(info.activeSyncIds.empty());
+
+    TrooperSnapshot beyond = trooper;
+    beyond.currentWpIndex = 999;
+    info = Simulate(beyond, 999, queues, rules);
+    TPS_CHECK(info.isSilent);
+    TPS_CHECK(!info.isCrouched);
+    TPS_CHECK(!info.isConcealed);
+    TPS_CHECK_NEAR(info.distanceFromTrooperM, 0.0, 1e-6);
+    TPS_CHECK_NEAR(info.estimatedEtaSec, 0.0, 1e-6);
+    TPS_CHECK(info.activeSyncIds.empty());
+}
+
+TPS_TEST(EvaluateHoverRespectsCurrentWpIndexAndInterpolatesEta) {
+    // Bent path: passed legs origin->P0->P1, active legs origin->P1->P2->P3.
+    TrooperSnapshot trooper =
+        MakeTrooper(81, "ProgressHover", V3(0.0f, 0.0f, 0.0f),
+                    {V3(0.0f, 10.0f, 0.0f), V3(10.0f, 10.0f, 0.0f), V3(10.0f, 0.0f, 0.0f),
+                     V3(20.0f, 0.0f, 0.0f)});
+    trooper.currentWpIndex = 1;
+    trooper.silent = true; // Executed at passed waypoint 0.
+    trooper.crouched = false;
+    trooper.sprinting = false;
+    trooper.concealed = false;
+    trooper.actions.push_back(NativeAction(ACTION_GO_SILENT_TOGGLE, 0));
+    trooper.actions.push_back(NativeAction(ACTION_CROUCH_TOGGLE, 1));
+    trooper.actions.push_back(NativeAction(ACTION_HIDE, 2));
+    trooper.actions.push_back(NativeAction(ACTION_SPRINT_TOGGLE, 3));
+    const std::vector<WaypointActionQueue> queues = {
+        MakeQueue(81, 0, {QueueAction(ACTION_SPRINT_TOGGLE)}),
+        MakeQueue(81, 1, {QueueAction(ACTION_ALWAYS_WAIT_TOGGLE)}),
+        MakeQueue(81, 2, {QueueAction(ACTION_HIDE)}),
+        MakeQueue(81, 3, {QueueAction(ACTION_HIDE)}),
+    };
+    const std::vector<SyncPointRule> rules = {
+        MakeRule(91, false, {MakeParticipant(81, 1)}),
+        MakeRule(92, false, {MakeParticipant(81, 2)}),
+        MakeRule(93, false, {MakeParticipant(81, 3)}),
+    };
+    const std::vector<TrooperSnapshot> troopers = {trooper};
+    const auto project = OrthoProjection();
+
+    // Screen coordinates of the passed route: origin(100,300) P0(100,200) P1(200,200).
+    TPS_CHECK(!Hover(ImVec2{100.0f, 200.0f}, 5.0f, troopers, project, queues, rules).valid);
+    TPS_CHECK(!Hover(ImVec2{150.0f, 200.0f}, 5.0f, troopers, project, queues, rules).valid);
+
+    // First active leg origin->P1 (screen diagonal), midpoint world (5,5) at t=0.5.
+    int projectedCount = 0;
+    const tps::path_hover::WorldToScreenFn countingProject =
+        [&projectedCount](const Vec3& world, ImVec2& out) {
+            ++projectedCount;
+            out.x = 100.0f + world.x * 10.0f;
+            out.y = 300.0f - world.y * 10.0f;
+            return true;
+        };
+    const HoverPathInfo first =
+        Hover(ImVec2{150.0f, 250.0f}, 5.0f, troopers, countingProject, queues, rules);
+    TPS_CHECK(projectedCount == 4); // origin plus P1..P3; passed P0 is never projected.
+    TPS_CHECK(first.valid);
+    TPS_CHECK(first.trooperId == 81);
+    TPS_CHECK(first.segmentIndex == 1);
+    TPS_CHECK(first.nearestWpIndex == 1);
+    TPS_CHECK_NEAR(first.worldPos.x, 5.0, 1e-4);
+    TPS_CHECK_NEAR(first.worldPos.y, 5.0, 1e-4);
+    TPS_CHECK_NEAR(first.worldPos.z, 0.0, 1e-4);
+    TPS_CHECK_NEAR(first.screenPos.x, 150.0, 1e-3);
+    TPS_CHECK_NEAR(first.screenPos.y, 250.0, 1e-3);
+    // Half of sqrt(200) m at seeded standing pace; target crouch does not affect this leg.
+    TPS_CHECK_NEAR(first.distanceFromTrooperM, std::sqrt(200.0) * 0.5, 1e-4);
+    TPS_CHECK_NEAR(first.estimatedEtaSec, (std::sqrt(200.0) * 0.5) / 2.4, 1e-4);
+    TPS_CHECK(first.isSilent);
+    TPS_CHECK(first.isAlwaysWait);
+    TPS_CHECK(!first.isSprinting);
+    TPS_CHECK(first.isCrouched);
+    TPS_CHECK(!first.isConcealed);
+    TPS_CHECK(!first.isSpotted);
+    TPS_CHECK(!first.isSpeedSync);
+    TPS_CHECK(first.lookMode == 0);
+    TPS_CHECK(first.pendingGoCode == 0);
+    const std::vector<int32_t> expectedFirstTypes = {ACTION_ALWAYS_WAIT_TOGGLE};
+    TPS_CHECK(first.queuedActionTypes == expectedFirstTypes);
+    const std::vector<uint32_t> expectedSync1 = {91};
+    TPS_CHECK(first.activeSyncIds == expectedSync1);
+
+    // Second active leg P1->P2 at t=0.5: crouched partial leg after the full standing first leg.
+    const HoverPathInfo second = Hover(ImVec2{200.0f, 250.0f}, 5.0f, troopers, project, queues, rules);
+    TPS_CHECK(second.valid);
+    TPS_CHECK(second.segmentIndex == 2);
+    TPS_CHECK(second.nearestWpIndex == 2);
+    TPS_CHECK_NEAR(second.worldPos.x, 10.0, 1e-4);
+    TPS_CHECK_NEAR(second.worldPos.y, 5.0, 1e-4);
+    TPS_CHECK_NEAR(second.screenPos.x, 200.0, 1e-3);
+    TPS_CHECK_NEAR(second.screenPos.y, 250.0, 1e-3);
+    TPS_CHECK_NEAR(second.distanceFromTrooperM, std::sqrt(200.0) + 5.0, 1e-4);
+    TPS_CHECK_NEAR(second.estimatedEtaSec, std::sqrt(200.0) / 2.4 + 5.0 / 1.5, 1e-4);
+    TPS_CHECK(second.isSilent);
+    TPS_CHECK(second.isAlwaysWait);
+    TPS_CHECK(!second.isSprinting);
+    TPS_CHECK(second.isCrouched);
+    TPS_CHECK(second.isConcealed);
+    const std::vector<int32_t> expectedHide = {ACTION_HIDE};
+    TPS_CHECK(second.queuedActionTypes == expectedHide);
+    const std::vector<uint32_t> expectedSync2 = {92};
+    TPS_CHECK(second.activeSyncIds == expectedSync2);
+
+    // Third active leg P2->P3 at t=0.5: target sprint toggle comes after the crouched partial leg.
+    const HoverPathInfo third = Hover(ImVec2{250.0f, 300.0f}, 5.0f, troopers, project, queues, rules);
+    TPS_CHECK(third.valid);
+    TPS_CHECK(third.segmentIndex == 3);
+    TPS_CHECK(third.nearestWpIndex == 3);
+    TPS_CHECK_NEAR(third.worldPos.x, 15.0, 1e-4);
+    TPS_CHECK_NEAR(third.worldPos.y, 0.0, 1e-4);
+    TPS_CHECK_NEAR(third.screenPos.x, 250.0, 1e-3);
+    TPS_CHECK_NEAR(third.screenPos.y, 300.0, 1e-3);
+    TPS_CHECK_NEAR(third.distanceFromTrooperM, std::sqrt(200.0) + 15.0, 1e-4);
+    TPS_CHECK_NEAR(third.estimatedEtaSec, std::sqrt(200.0) / 2.4 + 10.0 / 1.5 + 5.0 / 1.5,
+                   1e-4);
+    TPS_CHECK(third.isSilent);
+    TPS_CHECK(third.isAlwaysWait);
+    TPS_CHECK(third.isSprinting);
+    TPS_CHECK(!third.isCrouched);
+    TPS_CHECK(third.isConcealed);
+    TPS_CHECK(third.queuedActionTypes == expectedHide);
+    const std::vector<uint32_t> expectedSync3 = {93};
+    TPS_CHECK(third.activeSyncIds == expectedSync3);
+
+    // Negative currentWpIndex clamps to 0, so the passed first leg is active again.
+    TrooperSnapshot rewound = trooper;
+    rewound.currentWpIndex = -4;
+    const HoverPathInfo replay =
+        Hover(ImVec2{100.0f, 250.0f}, 5.0f, {rewound}, project, queues, rules);
+    TPS_CHECK(replay.valid);
+    TPS_CHECK(replay.segmentIndex == 0);
+    TPS_CHECK(replay.nearestWpIndex == 0);
+    TPS_CHECK_NEAR(replay.worldPos.x, 0.0, 1e-4);
+    TPS_CHECK_NEAR(replay.worldPos.y, 5.0, 1e-4);
+    TPS_CHECK_NEAR(replay.screenPos.x, 100.0, 1e-3);
+    TPS_CHECK_NEAR(replay.screenPos.y, 250.0, 1e-3);
+    TPS_CHECK_NEAR(replay.distanceFromTrooperM, 5.0, 1e-4);
+    TPS_CHECK_NEAR(replay.estimatedEtaSec, 5.0 / 2.4, 1e-4);
+    TPS_CHECK(!replay.isSilent);
+    TPS_CHECK(!replay.isCrouched);
+    TPS_CHECK(replay.isSprinting);
+    TPS_CHECK(!replay.isAlwaysWait);
+    TPS_CHECK(!replay.isConcealed);
+    const std::vector<int32_t> expectedReplayTypes = {ACTION_SPRINT_TOGGLE};
+    TPS_CHECK(replay.queuedActionTypes == expectedReplayTypes);
+    TPS_CHECK(replay.activeSyncIds.empty());
+
+    // A trooper whose currentWpIndex is at or past the path end has no active hover segments.
+    TrooperSnapshot finished = trooper;
+    finished.currentWpIndex = 4;
+    TPS_CHECK(!Hover(ImVec2{150.0f, 250.0f}, 60.0f, {finished}, project, queues, rules).valid);
+    TrooperSnapshot beyond = trooper;
+    beyond.currentWpIndex = 999;
+    TPS_CHECK(!Hover(ImVec2{150.0f, 250.0f}, 60.0f, {beyond}, project, queues, rules).valid);
 }
 
 } // namespace

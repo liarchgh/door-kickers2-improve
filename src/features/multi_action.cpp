@@ -1,6 +1,7 @@
 #include "features/multi_action.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -16,7 +17,12 @@ namespace {
 
 using QueueKey = std::pair<uint32_t, int32_t>;
 
-std::map<QueueKey, WaypointActionQueue> g_queues;
+struct QueueEntry {
+    WaypointActionQueue queue;
+    int32_t mountedActiveIndex = -1; // Active item already handed to the game's ActionWP.
+};
+
+std::map<QueueKey, QueueEntry> g_queues;
 uint32_t g_nextQueueItemId = 1;
 
 QueueKey MakeKey(uint32_t trooperId, int32_t wpIndex) {
@@ -39,10 +45,41 @@ uint32_t AllocateQueueItemId() {
     return id;
 }
 
+RawActionWP BuildRawAction(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos,
+                           const QueuedAction& item) {
+    RawActionWP raw{};
+    raw.type = item.actionType;
+    raw.targetId = item.targetEntityId;
+    raw.direction = item.direction;
+    raw.v1 = item.targetPos;
+    raw.v2 = item.extraVec;
+    raw.inventoryItem = item.inventoryItem;
+    raw.ownerId = trooperId;
+    raw.flags = 0;
+    raw.gocode = item.goCode;
+    raw.origin = anchorPos;
+    raw.wpIndex = wpIndex;
+    raw.state = 0;
+    raw.waitForClearTime = item.waitForClearTime;
+    return raw;
+}
+
+double Distance2D(const Vec3& a, const Vec3& b) {
+    const double dx = static_cast<double>(a.x) - static_cast<double>(b.x);
+    const double dy = static_cast<double>(a.y) - static_cast<double>(b.y);
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+bool HasActiveItem(const WaypointActionQueue& queue) {
+    return !queue.completed && queue.activeIndex >= 0 &&
+           static_cast<size_t>(queue.activeIndex) < queue.items.size();
+}
+
 bool MoveQueuedAction(uint32_t trooperId, int32_t wpIndex, uint32_t queueItemId, int delta) {
     auto it = g_queues.find(MakeKey(trooperId, wpIndex));
     if (it == g_queues.end()) return false;
-    auto& items = it->second.items;
+    auto& entry = it->second;
+    auto& items = entry.queue.items;
     size_t index = items.size();
     for (size_t i = 0; i < items.size(); ++i) {
         if (items[i].queueItemId == queueItemId) {
@@ -58,6 +95,7 @@ bool MoveQueuedAction(uint32_t trooperId, int32_t wpIndex, uint32_t queueItemId,
         if (index + 1 >= items.size()) return false;
         std::swap(items[index], items[index + 1]);
     }
+    entry.mountedActiveIndex = -1;
     return true;
 }
 
@@ -297,11 +335,13 @@ void Reset() {
 
 uint32_t AppendAction(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos,
                       const QueuedAction& action) {
-    auto& queue = g_queues[MakeKey(trooperId, wpIndex)];
+    auto& entry = g_queues[MakeKey(trooperId, wpIndex)];
+    auto& queue = entry.queue;
     queue.trooperId = trooperId;
     queue.wpIndex = wpIndex;
     queue.anchorPos = anchorPos;
     queue.completed = false;
+    entry.mountedActiveIndex = -1;
     QueuedAction item = action;
     if (item.queueItemId == 0) {
         item.queueItemId = AllocateQueueItemId();
@@ -315,7 +355,8 @@ uint32_t AppendAction(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos
 bool RemoveAction(uint32_t trooperId, int32_t wpIndex, uint32_t queueItemId) {
     auto it = g_queues.find(MakeKey(trooperId, wpIndex));
     if (it == g_queues.end()) return false;
-    auto& queue = it->second;
+    auto& entry = it->second;
+    auto& queue = entry.queue;
     size_t index = queue.items.size();
     for (size_t i = 0; i < queue.items.size(); ++i) {
         if (queue.items[i].queueItemId == queueItemId) {
@@ -336,6 +377,7 @@ bool RemoveAction(uint32_t trooperId, int32_t wpIndex, uint32_t queueItemId) {
     const int32_t itemCount = static_cast<int32_t>(queue.items.size());
     if (queue.activeIndex < 0) queue.activeIndex = 0;
     if (queue.activeIndex > itemCount) queue.activeIndex = itemCount;
+    entry.mountedActiveIndex = -1;
     return true;
 }
 
@@ -357,26 +399,33 @@ void ClearTrooperQueues(uint32_t trooperId) {
     }
 }
 
+bool ClearQueue(uint32_t trooperId, int32_t wpIndex) {
+    return g_queues.erase(MakeKey(trooperId, wpIndex)) > 0;
+}
+
 const WaypointActionQueue* FindQueue(uint32_t trooperId, int32_t wpIndex) {
     auto it = g_queues.find(MakeKey(trooperId, wpIndex));
-    return it == g_queues.end() ? nullptr : &it->second;
+    return it == g_queues.end() ? nullptr : &it->second.queue;
 }
 
 std::vector<WaypointActionQueue> GetAllQueues() {
     std::vector<WaypointActionQueue> result;
     result.reserve(g_queues.size());
-    for (const auto& entry : g_queues) result.push_back(entry.second);
+    for (const auto& entry : g_queues) result.push_back(entry.second.queue);
     return result;
 }
 
 void ReplaceAllQueues(const std::vector<WaypointActionQueue>& queues) {
-    std::map<QueueKey, WaypointActionQueue> replacement;
+    std::map<QueueKey, QueueEntry> replacement;
     for (const auto& queue : queues) {
-        replacement[MakeKey(queue.trooperId, queue.wpIndex)] = queue;
+        QueueEntry entry;
+        entry.queue = queue;
+        entry.mountedActiveIndex = -1;
+        replacement[MakeKey(queue.trooperId, queue.wpIndex)] = std::move(entry);
     }
     uint32_t maxItemId = 0;
     for (const auto& entry : replacement) {
-        for (const auto& item : entry.second.items) {
+        for (const auto& item : entry.second.queue.items) {
             if (item.queueItemId > maxItemId) maxItemId = item.queueItemId;
         }
     }
@@ -384,45 +433,54 @@ void ReplaceAllQueues(const std::vector<WaypointActionQueue>& queues) {
     BumpNextQueueItemId(maxItemId);
 }
 
-bool ShouldHoldTrooperAtWaypoint(uint32_t trooperId, int32_t currentWpIndex) {
+bool ShouldHoldTrooperAtWaypoint(uint32_t trooperId, int32_t currentWpIndex,
+                                 const Vec3& trooperOrigin, float arrivalRadiusM) {
     auto it = g_queues.find(MakeKey(trooperId, currentWpIndex));
     if (it == g_queues.end()) return false;
-    const auto& queue = it->second;
-    return !queue.completed && queue.activeIndex < static_cast<int32_t>(queue.items.size());
+    const auto& queue = it->second.queue;
+    if (!HasActiveItem(queue)) return false;
+    return Distance2D(trooperOrigin, queue.anchorPos) <= static_cast<double>(arrivalRadiusM);
+}
+
+bool TryConsumePendingMount(uint32_t trooperId, int32_t currentWpIndex, const Vec3& trooperOrigin,
+                            RawActionWP& outAction, float arrivalRadiusM) {
+    auto it = g_queues.find(MakeKey(trooperId, currentWpIndex));
+    if (it == g_queues.end()) return false;
+    auto& entry = it->second;
+    const auto& queue = entry.queue;
+    if (!HasActiveItem(queue)) return false;
+    if (entry.mountedActiveIndex == queue.activeIndex) return false;
+    if (!(Distance2D(trooperOrigin, queue.anchorPos) <= static_cast<double>(arrivalRadiusM))) {
+        return false;
+    }
+    outAction = BuildRawAction(trooperId, currentWpIndex, queue.anchorPos,
+                               queue.items[static_cast<size_t>(queue.activeIndex)]);
+    entry.mountedActiveIndex = queue.activeIndex;
+    return true;
 }
 
 bool OnMountedActionCompleted(uint32_t trooperId, int32_t wpIndex, RawActionWP& outNextAction) {
     auto it = g_queues.find(MakeKey(trooperId, wpIndex));
     if (it == g_queues.end()) return false;
-    auto& queue = it->second;
+    auto& entry = it->second;
+    auto& queue = entry.queue;
     if (queue.completed) return false;
     if (queue.activeIndex < 0) queue.activeIndex = 0;
     if (queue.activeIndex == std::numeric_limits<int32_t>::max()) {
         queue.completed = true;
+        entry.mountedActiveIndex = -1;
         return false;
     }
     ++queue.activeIndex;
     if (queue.activeIndex >= static_cast<int32_t>(queue.items.size())) {
         queue.completed = true;
         queue.activeIndex = static_cast<int32_t>(queue.items.size());
+        entry.mountedActiveIndex = -1;
         return false;
     }
     const QueuedAction& item = queue.items[static_cast<size_t>(queue.activeIndex)];
-    RawActionWP next{};
-    next.type = item.actionType;
-    next.targetId = item.targetEntityId;
-    next.direction = item.direction;
-    next.v1 = item.targetPos;
-    next.v2 = item.extraVec;
-    next.inventoryItem = item.inventoryItem;
-    next.ownerId = trooperId;
-    next.flags = 0;
-    next.gocode = item.goCode;
-    next.origin = queue.anchorPos;
-    next.wpIndex = wpIndex;
-    next.state = 0;
-    next.waitForClearTime = item.waitForClearTime;
-    outNextAction = next;
+    outNextAction = BuildRawAction(trooperId, wpIndex, queue.anchorPos, item);
+    entry.mountedActiveIndex = queue.activeIndex;
     return true;
 }
 
@@ -432,7 +490,7 @@ std::string EncodeAllQueues() {
     payload += kCodecMagic;
     payload.push_back(',');
     payload += std::to_string(g_queues.size());
-    for (const auto& entry : g_queues) EncodeQueue(payload, entry.second);
+    for (const auto& entry : g_queues) EncodeQueue(payload, entry.second.queue);
     payload.push_back(',');
     payload += kCodecTerminator;
     return payload;

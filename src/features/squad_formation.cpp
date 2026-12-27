@@ -456,7 +456,7 @@ bool MarkSplitPoint(uint32_t squadId, int32_t leaderWpIndex) {
     return true;
 }
 
-bool MarkMergePoint(uint32_t squadId, int32_t leaderWpIndex, bool autoSync) {
+bool MarkMergePoint(uint32_t squadId, int32_t leaderWpIndex, bool autoSync, uint32_t mergeSyncId) {
     if (leaderWpIndex < 0) return false;
     SquadGroup* squad = FindMutableIn(GetState(), squadId);
     if (!squad) return false;
@@ -464,6 +464,7 @@ bool MarkMergePoint(uint32_t squadId, int32_t leaderWpIndex, bool autoSync) {
         if (it->mergeWpIndex < 0 && leaderWpIndex > it->splitWpIndex) {
             it->mergeWpIndex = leaderWpIndex;
             it->autoSyncAtMerge = autoSync;
+            it->mergeSyncId = mergeSyncId;
             return true;
         }
     }
@@ -593,7 +594,8 @@ std::vector<MemberGeneratedPath> GenerateFormationPaths(
     const SquadGroup& squad,
     const std::vector<Vec3>& leaderPath,
     const ObstacleQueryFn& isClearFn,
-    const ClosestClearFn& closestClearFn) {
+    const ClosestClearFn& closestClearFn,
+    const std::unordered_map<uint32_t, std::vector<Vec3>>* existingMemberPaths) {
     std::vector<MemberGeneratedPath> generated;
     generated.reserve(squad.memberIds.size());
     if (squad.memberIds.empty()) return generated;
@@ -613,12 +615,21 @@ std::vector<MemberGeneratedPath> GenerateFormationPaths(
 
         const Vec2 offset = ComputeFormationLocalOffset(squad.formation, slot, squad.memberIds.size(),
                                                         squad.spacing);
+        const std::vector<Vec3>* existingPath = nullptr;
+        if (existingMemberPaths) {
+            const auto existing = existingMemberPaths->find(member.trooperId);
+            if (existing != existingMemberPaths->end()) existingPath = &existing->second;
+        }
         member.points.reserve(leaderPath.size());
         for (size_t i = 0; i < leaderPath.size(); ++i) {
             const Vec3& leader = leaderPath[i];
-            // Split routes keep the leader's point; split/merge boundaries retain formation slots.
+            // Inside splits keep independent member waypoints; boundaries keep formation slots.
             if (IsInsideSplit(squad, i)) {
-                member.points.push_back(leader);
+                if (existingPath && i < existingPath->size()) {
+                    member.points.push_back((*existingPath)[i]);
+                } else {
+                    member.points.push_back(leader);
+                }
                 continue;
             }
 

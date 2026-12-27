@@ -6,6 +6,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace tps;
@@ -669,14 +670,17 @@ void TestSplitAndMergeSegments() {
     CHECK_EQ(squad->splits[0].mergeWpIndex, -1);
     CHECK(squad->splits[0].autoSyncAtMerge);
 
-    CHECK(sf::MarkMergePoint(squadId, 3, false));
+    CHECK(sf::MarkMergePoint(squadId, 3, false, 314u));
     squad = sf::FindSquad(squadId);
     REQUIRE(squad != nullptr);
     REQUIRE(squad->splits.size() == 1);
     CHECK_EQ(squad->splits[0].mergeWpIndex, 3);
     CHECK(!squad->splits[0].autoSyncAtMerge);
-    CHECK_EQ(squad->splits[0].mergeSyncId, 0u);
+    CHECK_EQ(squad->splits[0].mergeSyncId, 314u);
     CHECK(!sf::MarkMergePoint(squadId, 4, true));
+    squad = sf::FindSquad(squadId);
+    REQUIRE(squad != nullptr);
+    CHECK_EQ(squad->splits[0].mergeSyncId, 314u);
 
     CHECK(sf::MarkSplitPoint(squadId, 5));
     CHECK(!sf::MarkSplitPoint(squadId, 6));
@@ -736,6 +740,167 @@ void TestSplitAndMergeSegments() {
     CHECK_POINT(openPaths[1].points[1], 0.0f, 0.0f, 0.0f);
     CHECK_POINT(openPaths[1].points[2], 0.0f, 2.0f, 0.0f);
     CHECK_POINT(openPaths[1].points[3], 0.0f, 3.0f, 0.0f);
+}
+
+void TestSplitPathPreservation() {
+    sf::Reset();
+    const uint32_t genId = sf::CreateSquad("Preserve Split", {10, 20, 30}, FormationType::Column, 2.0f);
+    CHECK(sf::MarkSplitPoint(genId, 1));
+    CHECK(sf::MarkMergePoint(genId, 4, true, 501u));
+    const SquadGroup* squad = sf::FindSquad(genId);
+    REQUIRE(squad != nullptr);
+    REQUIRE(squad->splits.size() == 1);
+    CHECK_EQ(squad->splits[0].mergeSyncId, 501u);
+    CHECK(squad->splits[0].autoSyncAtMerge);
+
+    std::vector<Vec3> leaderPath;
+    for (int i = 0; i < 8; ++i) {
+        leaderPath.push_back(Vec3{10.0f, static_cast<float>(i), static_cast<float>(i) + 1.0f});
+    }
+    std::vector<Vec3> existing20;
+    for (int i = 0; i < 8; ++i) {
+        existing20.push_back(
+            Vec3{100.0f + static_cast<float>(i), 200.0f + static_cast<float>(i) * 0.5f,
+                 300.0f + static_cast<float>(i)});
+    }
+    std::unordered_map<uint32_t, std::vector<Vec3>> existing;
+    existing[20] = existing20;
+    auto paths = sf::GenerateFormationPaths(*squad, leaderPath, nullptr, nullptr, &existing);
+    REQUIRE(paths.size() == 3);
+    CHECK_EQ(paths[0].trooperId, 10u);
+    CHECK_EQ(paths[1].trooperId, 20u);
+    CHECK_EQ(paths[2].trooperId, 30u);
+    for (const auto& path : paths) REQUIRE(path.points.size() == leaderPath.size());
+
+    for (size_t i = 0; i < leaderPath.size(); ++i) {
+        const float f = static_cast<float>(i);
+        CHECK_POINT(paths[0].points[i], 10.0f, f, f + 1.0f);
+        // Strictly inside closed split (1, 4): indices 2 and 3 keep member 20's own waypoints.
+        if (i == 2 || i == 3) {
+            CHECK_POINT(paths[1].points[i], existing20[i].x, existing20[i].y, existing20[i].z);
+        } else {
+            CHECK_POINT(paths[1].points[i], 10.0f, f - 2.0f, f + 1.0f);
+        }
+        // Member 30 has no existing path, so it keeps the old fallback of the leader's point.
+        if (i == 2 || i == 3) {
+            CHECK_POINT(paths[2].points[i], 10.0f, f, f + 1.0f);
+        } else {
+            CHECK_POINT(paths[2].points[i], 10.0f, f - 4.0f, f + 1.0f);
+        }
+    }
+
+    // An existing path shorter than the leader path falls back per missing index.
+    existing.clear();
+    existing[20] = {existing20[0], existing20[1], existing20[2]};
+    paths = sf::GenerateFormationPaths(*squad, leaderPath, nullptr, nullptr, &existing);
+    REQUIRE(paths.size() == 3);
+    REQUIRE(paths[1].points.size() == leaderPath.size());
+    CHECK_POINT(paths[1].points[0], 10.0f, -2.0f, 1.0f);
+    CHECK_POINT(paths[1].points[1], 10.0f, -1.0f, 2.0f);
+    CHECK_POINT(paths[1].points[2], existing20[2].x, existing20[2].y, existing20[2].z);
+    CHECK_POINT(paths[1].points[3], 10.0f, 3.0f, 4.0f);
+    CHECK_POINT(paths[1].points[4], 10.0f, 2.0f, 5.0f);
+    CHECK_POINT(paths[1].points[5], 10.0f, 3.0f, 6.0f);
+
+    // Open split: every index after splitWpIndex is preserved; the split anchor is not.
+    sf::Reset();
+    const uint32_t openId = sf::CreateSquad("Open Preserve", {40, 50}, FormationType::Column, 1.0f);
+    CHECK(sf::MarkSplitPoint(openId, 2));
+    const SquadGroup* openSquad = sf::FindSquad(openId);
+    REQUIRE(openSquad != nullptr);
+    const std::vector<Vec3> openLeader = {
+        {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 2.0f}, {0.0f, 2.0f, 3.0f},
+        {0.0f, 3.0f, 4.0f}, {0.0f, 4.0f, 5.0f},
+    };
+    std::vector<Vec3> existing50;
+    for (int i = 0; i < 5; ++i) {
+        existing50.push_back(
+            Vec3{50.0f + static_cast<float>(i), 60.0f + static_cast<float>(i),
+                 70.0f + static_cast<float>(i)});
+    }
+    existing.clear();
+    existing[50] = existing50;
+    auto openPaths = sf::GenerateFormationPaths(*openSquad, openLeader, nullptr, nullptr, &existing);
+    REQUIRE(openPaths.size() == 2);
+    REQUIRE(openPaths[1].points.size() == openLeader.size());
+    for (size_t i = 0; i < openLeader.size(); ++i) {
+        if (i > 2) {
+            CHECK_POINT(openPaths[1].points[i], existing50[i].x, existing50[i].y, existing50[i].z);
+        } else {
+            CHECK_POINT(openPaths[1].points[i], 0.0f, static_cast<float>(i) - 1.0f,
+                        static_cast<float>(i) + 1.0f);
+        }
+    }
+
+    // Multiple closed splits preserve only indices strictly inside each segment.
+    sf::Reset();
+    const uint32_t multiId = sf::CreateSquad("Multi Preserve", {60, 70}, FormationType::Column, 2.0f);
+    CHECK(sf::MarkSplitPoint(multiId, 1));
+    CHECK(sf::MarkMergePoint(multiId, 3, true, 11u));
+    CHECK(sf::MarkSplitPoint(multiId, 5));
+    CHECK(sf::MarkMergePoint(multiId, 7, false, 12u));
+    const SquadGroup* multiSquad = sf::FindSquad(multiId);
+    REQUIRE(multiSquad != nullptr);
+    REQUIRE(multiSquad->splits.size() == 2);
+    CHECK_EQ(multiSquad->splits[0].mergeSyncId, 11u);
+    CHECK_EQ(multiSquad->splits[1].mergeSyncId, 12u);
+    std::vector<Vec3> multiLeader;
+    std::vector<Vec3> existing70;
+    for (int i = 0; i < 9; ++i) {
+        const float f = static_cast<float>(i);
+        multiLeader.push_back(Vec3{0.0f, f, f + 1.0f});
+        existing70.push_back(Vec3{200.0f + f, 300.0f + f, 400.0f + f});
+    }
+    existing.clear();
+    existing[70] = existing70;
+    auto multiPaths = sf::GenerateFormationPaths(*multiSquad, multiLeader, nullptr, nullptr, &existing);
+    REQUIRE(multiPaths.size() == 2);
+    REQUIRE(multiPaths[1].points.size() == multiLeader.size());
+    for (size_t i = 0; i < multiLeader.size(); ++i) {
+        const float f = static_cast<float>(i);
+        if (i == 2 || i == 6) {
+            CHECK_POINT(multiPaths[1].points[i], existing70[i].x, existing70[i].y, existing70[i].z);
+        } else {
+            CHECK_POINT(multiPaths[1].points[i], 0.0f, f - 2.0f, f + 1.0f);
+        }
+    }
+
+    // With existing paths supplied, obstacle resolution still runs outside splits and at anchors only.
+    SquadGroup obstacleSquad;
+    obstacleSquad.squadId = 1;
+    obstacleSquad.memberIds = {1, 2};
+    obstacleSquad.formation = FormationType::Column;
+    obstacleSquad.spacing = 2.0f;
+    obstacleSquad.splits.push_back(SquadSplitSegment{1, 4, true, 77u});
+    const std::vector<Vec3> obstacleLeader = {
+        {10.0f, 0.0f, 1.0f}, {10.0f, 1.0f, 2.0f}, {10.0f, 2.0f, 3.0f},
+        {10.0f, 3.0f, 4.0f}, {10.0f, 4.0f, 5.0f}, {10.0f, 5.0f, 6.0f},
+    };
+    std::vector<Vec3> existing2;
+    for (int i = 0; i < 6; ++i) {
+        const float f = static_cast<float>(i);
+        existing2.push_back(Vec3{500.0f + f, 600.0f + f, 700.0f + f});
+    }
+    existing.clear();
+    existing[2] = existing2;
+    int clearCalls = 0;
+    const auto isClear = [&clearCalls](const Vec2&) {
+        ++clearCalls;
+        return true;
+    };
+    auto obstaclePaths =
+        sf::GenerateFormationPaths(obstacleSquad, obstacleLeader, isClear, nullptr, &existing);
+    REQUIRE(obstaclePaths.size() == 2);
+    REQUIRE(obstaclePaths[1].points.size() == obstacleLeader.size());
+    for (size_t i = 0; i < obstacleLeader.size(); ++i) {
+        const float f = static_cast<float>(i);
+        if (i == 2 || i == 3) {
+            CHECK_POINT(obstaclePaths[1].points[i], existing2[i].x, existing2[i].y, existing2[i].z);
+        } else {
+            CHECK_POINT(obstaclePaths[1].points[i], 10.0f, f - 2.0f, f + 1.0f);
+        }
+    }
+    CHECK_EQ(clearCalls, 4);
 }
 
 void TestSingleOperatorRecognition() {
@@ -1107,6 +1272,7 @@ int main() {
     RunTest("formation path geometry", TestFormationPathGeometry);
     RunTest("obstacle avoidance and closest-clear fallback", TestObstacleAvoidance);
     RunTest("split and merge segments", TestSplitAndMergeSegments);
+    RunTest("split path preservation for existing member paths", TestSplitPathPreservation);
     RunTest("single-operator action recognition", TestSingleOperatorRecognition);
     RunTest("single-operator selection scoring", TestOperatorSelection);
     RunTest("single-operator assignment records", TestSingleOpAssignments);

@@ -163,76 +163,12 @@ double ClosestParamOnSegment(const ImVec2& point,
     return t;
 }
 
-} // namespace
-
-HoverPathInfo EvaluateHover(const ImVec2& mouseScreenPos,
-                            float hitRadiusPx,
-                            const std::vector<TrooperSnapshot>& troopers,
+void SimulatePathToFraction(const TrooperSnapshot& trooper,
+                            int32_t targetWpIndex,
+                            double targetFraction,
                             const std::vector<WaypointActionQueue>& multiQueues,
                             const std::vector<SyncPointRule>& syncRules,
-                            const std::vector<SquadGroup>& squads,
-                            const WorldToScreenFn& projectFn) {
-    HoverPathInfo bestInfo;
-    if (!projectFn) return bestInfo;
-
-    const TrooperSnapshot* bestTrooper = nullptr;
-    double bestDistance = std::numeric_limits<double>::infinity();
-
-    for (const auto& trooper : troopers) {
-        const int32_t pointCount = static_cast<int32_t>(trooper.pathPoints.size());
-        if (pointCount < 1) continue;
-
-        // Point 0 is the origin; point i+1 is pathPoints[i].
-        std::vector<ImVec2> screenPoints(static_cast<size_t>(pointCount) + 1);
-        std::vector<bool> projected(static_cast<size_t>(pointCount) + 1, false);
-        projected[0] = projectFn(trooper.origin, screenPoints[0]);
-        for (int32_t i = 0; i < pointCount; ++i) {
-            const size_t slot = static_cast<size_t>(i) + 1;
-            projected[slot] =
-                projectFn(trooper.pathPoints[static_cast<size_t>(i)], screenPoints[slot]);
-        }
-
-        for (int32_t i = 0; i < pointCount; ++i) {
-            const size_t aSlot = static_cast<size_t>(i);
-            const size_t bSlot = aSlot + 1;
-            if (!projected[aSlot] || !projected[bSlot]) continue;
-
-            const Vec3& worldA =
-                (i == 0) ? trooper.origin : trooper.pathPoints[static_cast<size_t>(i - 1)];
-            const Vec3& worldB = trooper.pathPoints[static_cast<size_t>(i)];
-            double distance = 0.0;
-            const double t = ClosestParamOnSegment(mouseScreenPos, screenPoints[aSlot],
-                                                   screenPoints[bSlot], distance);
-            if (!(distance <= static_cast<double>(hitRadiusPx)) || !(distance < bestDistance)) continue;
-
-            bestDistance = distance;
-            bestTrooper = &trooper;
-            bestInfo = HoverPathInfo{};
-            bestInfo.valid = true;
-            bestInfo.trooperId = trooper.entityId;
-            bestInfo.trooperName = trooper.name;
-            bestInfo.squadId = FindSquadId(squads, trooper.entityId);
-            bestInfo.segmentIndex = i;
-            bestInfo.nearestWpIndex = i;
-            bestInfo.worldPos.x = LerpComponent(worldA.x, worldB.x, t);
-            bestInfo.worldPos.y = LerpComponent(worldA.y, worldB.y, t);
-            bestInfo.worldPos.z = LerpComponent(worldA.z, worldB.z, t);
-            bestInfo.screenPos.x = LerpComponent(screenPoints[aSlot].x, screenPoints[bSlot].x, t);
-            bestInfo.screenPos.y = LerpComponent(screenPoints[aSlot].y, screenPoints[bSlot].y, t);
-        }
-    }
-
-    if (bestTrooper) {
-        SimulateStateUpToWaypoint(*bestTrooper, bestInfo.nearestWpIndex, multiQueues, syncRules, bestInfo);
-    }
-    return bestInfo;
-}
-
-void SimulateStateUpToWaypoint(const TrooperSnapshot& trooper,
-                               int32_t targetWpIndex,
-                               const std::vector<WaypointActionQueue>& multiQueues,
-                               const std::vector<SyncPointRule>& syncRules,
-                               HoverPathInfo& outInfo) {
+                            HoverPathInfo& outInfo) {
     outInfo.trooperId = trooper.entityId;
     outInfo.trooperName = trooper.name;
 
@@ -252,17 +188,28 @@ void SimulateStateUpToWaypoint(const TrooperSnapshot& trooper,
     outInfo.activeSyncIds.clear();
 
     const int32_t pointCount = static_cast<int32_t>(trooper.pathPoints.size());
+    int32_t startIdx = trooper.currentWpIndex;
+    if (startIdx < 0) startIdx = 0;
+    if (startIdx > pointCount) startIdx = pointCount;
+
     int32_t effectiveTarget = targetWpIndex;
     if (effectiveTarget > pointCount - 1) effectiveTarget = pointCount - 1;
+    if (effectiveTarget < startIdx) return;
+
+    double fraction = targetFraction;
+    if (!(fraction >= 0.0)) fraction = 0.0;
+    if (fraction > 1.0) fraction = 1.0;
 
     Vec3 cursor = trooper.origin;
     double totalDistance = 0.0;
     double totalEta = 0.0;
-    for (int32_t i = 0; i <= effectiveTarget; ++i) {
+    for (int32_t i = startIdx; i <= effectiveTarget; ++i) {
         const Vec3& waypoint = trooper.pathPoints[static_cast<size_t>(i)];
         const double segmentLength = Distance3D(cursor, waypoint);
-        totalDistance += segmentLength;
-        totalEta += segmentLength / static_cast<double>(EstimateMoveSpeed(outInfo));
+        const double segmentFraction = (i == effectiveTarget) ? fraction : 1.0;
+        const double traveled = segmentLength * segmentFraction;
+        totalDistance += traveled;
+        totalEta += traveled / static_cast<double>(EstimateMoveSpeed(outInfo));
         cursor = waypoint;
 
         // Actions on waypoint i affect posture and speed from this waypoint onward.
@@ -272,7 +219,6 @@ void SimulateStateUpToWaypoint(const TrooperSnapshot& trooper,
     outInfo.distanceFromTrooperM = static_cast<float>(totalDistance);
     outInfo.estimatedEtaSec = static_cast<float>(totalEta);
 
-    if (effectiveTarget < 0) return;
     for (const auto& rule : syncRules) {
         if (rule.released) continue;
         bool referencesPoint = false;
@@ -284,6 +230,88 @@ void SimulateStateUpToWaypoint(const TrooperSnapshot& trooper,
         }
         if (referencesPoint) outInfo.activeSyncIds.push_back(rule.syncId);
     }
+}
+
+} // namespace
+
+HoverPathInfo EvaluateHover(const ImVec2& mouseScreenPos,
+                            float hitRadiusPx,
+                            const std::vector<TrooperSnapshot>& troopers,
+                            const std::vector<WaypointActionQueue>& multiQueues,
+                            const std::vector<SyncPointRule>& syncRules,
+                            const std::vector<SquadGroup>& squads,
+                            const WorldToScreenFn& projectFn) {
+    HoverPathInfo bestInfo;
+    if (!projectFn) return bestInfo;
+
+    const TrooperSnapshot* bestTrooper = nullptr;
+    double bestDistance = std::numeric_limits<double>::infinity();
+    double bestFraction = 0.0;
+
+    for (const auto& trooper : troopers) {
+        const int32_t pointCount = static_cast<int32_t>(trooper.pathPoints.size());
+        if (pointCount < 1) continue;
+
+        int32_t startIdx = trooper.currentWpIndex;
+        if (startIdx < 0) startIdx = 0;
+        if (startIdx > pointCount) startIdx = pointCount;
+        if (startIdx >= pointCount) continue;
+
+        // Active route: origin -> pathPoints[startIdx], then pathPoints[i] -> pathPoints[i + 1].
+        const int32_t activeCount = pointCount - startIdx;
+        std::vector<ImVec2> screenPoints(static_cast<size_t>(activeCount) + 1);
+        std::vector<bool> projected(static_cast<size_t>(activeCount) + 1, false);
+        projected[0] = projectFn(trooper.origin, screenPoints[0]);
+        for (int32_t i = startIdx; i < pointCount; ++i) {
+            const size_t slot = static_cast<size_t>(i - startIdx) + 1;
+            projected[slot] =
+                projectFn(trooper.pathPoints[static_cast<size_t>(i)], screenPoints[slot]);
+        }
+
+        for (int32_t i = startIdx; i < pointCount; ++i) {
+            const size_t aSlot = static_cast<size_t>(i - startIdx);
+            const size_t bSlot = aSlot + 1;
+            if (!projected[aSlot] || !projected[bSlot]) continue;
+
+            const Vec3& worldA =
+                (i == startIdx) ? trooper.origin : trooper.pathPoints[static_cast<size_t>(i - 1)];
+            const Vec3& worldB = trooper.pathPoints[static_cast<size_t>(i)];
+            double distance = 0.0;
+            const double t = ClosestParamOnSegment(mouseScreenPos, screenPoints[aSlot],
+                                                   screenPoints[bSlot], distance);
+            if (!(distance <= static_cast<double>(hitRadiusPx)) || !(distance < bestDistance)) continue;
+
+            bestDistance = distance;
+            bestTrooper = &trooper;
+            bestFraction = t;
+            bestInfo = HoverPathInfo{};
+            bestInfo.valid = true;
+            bestInfo.trooperId = trooper.entityId;
+            bestInfo.trooperName = trooper.name;
+            bestInfo.squadId = FindSquadId(squads, trooper.entityId);
+            bestInfo.segmentIndex = i;
+            bestInfo.nearestWpIndex = i;
+            bestInfo.worldPos.x = LerpComponent(worldA.x, worldB.x, t);
+            bestInfo.worldPos.y = LerpComponent(worldA.y, worldB.y, t);
+            bestInfo.worldPos.z = LerpComponent(worldA.z, worldB.z, t);
+            bestInfo.screenPos.x = LerpComponent(screenPoints[aSlot].x, screenPoints[bSlot].x, t);
+            bestInfo.screenPos.y = LerpComponent(screenPoints[aSlot].y, screenPoints[bSlot].y, t);
+        }
+    }
+
+    if (bestTrooper) {
+        SimulatePathToFraction(*bestTrooper, bestInfo.nearestWpIndex, bestFraction, multiQueues, syncRules,
+                               bestInfo);
+    }
+    return bestInfo;
+}
+
+void SimulateStateUpToWaypoint(const TrooperSnapshot& trooper,
+                               int32_t targetWpIndex,
+                               const std::vector<WaypointActionQueue>& multiQueues,
+                               const std::vector<SyncPointRule>& syncRules,
+                               HoverPathInfo& outInfo) {
+    SimulatePathToFraction(trooper, targetWpIndex, 1.0, multiQueues, syncRules, outInfo);
 }
 
 } // namespace tps::path_hover

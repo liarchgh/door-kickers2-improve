@@ -5,8 +5,8 @@
 	tags="UI,Other,Native DLL code"
 	ugcId="3864232066"
 	languageMod=""
-	changeNotes="v1.2.1（测试版）：1) 新增场内「顺序动作簇浮动交互条」与「左键就地编辑弹窗」：彻底解决微偏移多个原生动作重叠难以辨识和点击的问题，任意缩放倍率下均清晰展示 #1/#2/#3 原生图标、悬停高亮对应节点与投掷连线、右上角红叉一键删除、末尾 + 一键追加，左键点击任意图标即可就地修改动作（自动列出干员背包装备的各类手雷/闪光弹并直接呼出原生影响范围圈）或前移/后移调序；2) 修复单点连续追加超过 2 个动作时的顺序保序问题；3) 原版圆环菜单支持按住 Shift 就地修改动作，悬停路线提示同步显示簇内全部顺序动作。&#10;v1.2.1 (Beta): 1) Added in-world Sequential Action Cluster Strip &amp; zero-overlap Inline Action Editor Popup: solves overlapping micro-offset native action icons at any zoom level with crisp #1/#2/#3 native icons, hover node/aim highlight, 1-click red-X delete, + append button, and left-click in-place Modify (listing equipped throwables with native blast rings) &amp; Earlier/Later reorder; 2) Fixed strict chronological ordering when appending 3+ actions to a node; 3) Hold Shift in the native radial menu to modify in-place, and hover tooltips now list clustered sequential actions."
-	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.1 测试版 / Beta)[/h1]
+	changeNotes="v1.2.2（测试版）：1) 新增「超放大动作节点等比缩放」：滚轮突破原版最小缩放高度深入放大时，每个原生行为点的视觉图标与可点击碰撞范围均随相机高度等比缩小（保持与原版默认最小高度一致的屏幕像素大小），放大后多操作彻底拉开互不遮挡、可直接在地图上逐个精准点选；2) 单点多操作最小间隔随最大放大倍数联动缩小（默认 3x 放大下缩至约 0.05m，并在稀疏路径段自动精确插点），令单点多操作紧凑贴合；3) 全仓深度审计修复：局中暂停编辑路径防折返出生点、就地编辑保留门/场景 targetId、交互条防 ImGui 窗口穿透与点空白关闭弹窗、F11/F9 读档严格单步撤销、联机 Hello 零聊天污染定向中继与服务端真发件人校验、榴弹发射器识别优先级、回放豁免及多处本地化细节。&#10;v1.2.2 (Beta): 1) Added zoom-proportional ActionWP scaling: when zooming past vanilla min height, each native action node's visual sprite AND clickable collision hitbox scale proportionally with camera height (keeping constant vanilla screen size) so adjacent actions separate cleanly and can be clicked directly on the map; 2) Reduced sequential multi-action min spacing proportionally to max zoom (~0.05m at 3x zoom) with automatic mid-segment point subdivision; 3) Full audit fixes: mid-game safe path slicing, door/scene targetId preservation, Cluster Strip click-through prevention &amp; outside-click close, single-step undo on plan load, zero-pollution co-op Hello relay &amp; sender verification, grenade-launcher detection priority, replay guard, and i18n polish."
+	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.2 测试版 / Beta)[/h1]
 [b]⚠️【测试版声明】本 Mod 目前为测试版，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。[/b]
 
 面向《破门而入2》（Door Kickers 2）的全方位战术规划与操作优化 Mod，全面支持联机同步与中英双语界面。
@@ -43,7 +43,7 @@ https://github.com/gabrweu/doorkickers-modloader
 
 [hr][/hr]
 
-[h1]Tactical Planning Suite (English, v1.2.1 Beta)[/h1]
+[h1]Tactical Planning Suite (English, v1.2.2 Beta)[/h1]
 [b]⚠️ [BETA / WIP NOTICE] This mod is currently a beta build under active development and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Feedback and bug reports are welcome.[/b]
 
 Comprehensive tactical planning and control enhancements for Door Kickers 2: Task Force North (v1.16+), with full Co-op Multiplayer synchronization and Bilingual UI (Simplified Chinese / English).

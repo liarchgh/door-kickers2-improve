@@ -9,6 +9,7 @@
 #include <cstring>
 #include <unordered_map>
 #include <unordered_set>
+#include "core/i18n.h"
 #include "core/symbols.h"
 
 namespace tps::bridge {
@@ -199,8 +200,9 @@ std::vector<TrooperSnapshot> CollectClientTroopers() {
             const char* namePtr = reinterpret_cast<const char*>(static_cast<const uint8_t*>(h) + nameOff);
             snap.name = ReadCStringSafe(namePtr, 48);
             if (snap.name.empty()) {
-                char buf[32];
-                std::snprintf(buf, sizeof(buf), "Trooper #%u", snap.entityId);
+                char buf[64];
+                const char* fmt = i18n::Tr("label_trooper_id_fmt");
+                std::snprintf(buf, sizeof(buf), (fmt && fmt[0]) ? fmt : "Trooper #%u", snap.entityId);
                 snap.name = buf;
             }
 
@@ -580,7 +582,26 @@ void CollectClientActionsForTrooper(uint32_t trooperId,
               [](const RawActionWP& a, const RawActionWP& b) { return a.wpIndex < b.wpIndex; });
 }
 
-Vec3 ComputeClearMicroExtension(const std::vector<Vec3>& path, const Vec3& aimDir) {
+bool IsTargetInteractionActionLocal(int32_t actionType) {
+    switch (actionType) {
+        case 20: // DoorKick
+        case 21: // DoorOpen
+        case 22: // DoorClose
+        case 24: // PlantExplosives
+        case 26: // SpyCamera
+        case 27: // Crowbar
+        case 29: // DynamicHammer
+        case 30: // PickLock
+        case 33: // TimebombDefuse
+        case 35: // BoltCutter
+        case 39: // Interact
+            return true;
+        default:
+            return false;
+    }
+}
+
+Vec3 ComputeClearMicroExtension(const std::vector<Vec3>& path, const Vec3& aimDir, float desiredStep) {
     const Vec3 last = path.back();
     float dirX = 1.0f;
     float dirZ = 0.0f;
@@ -604,10 +625,12 @@ Vec3 ComputeClearMicroExtension(const std::vector<Vec3>& path, const Vec3& aimDi
     static constexpr float kAnglesRad[] = {
         0.0f, 0.785398f, -0.785398f, 1.570796f, -1.570796f, 2.356194f, -2.356194f, 3.141593f
     };
-    static constexpr float kStepDists[] = {0.22f, 0.14f};
+    const float primaryStep = std::clamp(desiredStep, 0.04f, 0.22f);
+    const float secondaryStep = std::max(0.04f, primaryStep * 0.8f);
+    const float stepDists[2] = {primaryStep, secondaryStep};
     const Vec2 last2{last.x, last.z};
 
-    for (float step : kStepDists) {
+    for (float step : stepDists) {
         for (float ang : kAnglesRad) {
             float ca = std::cos(ang);
             float sa = std::sin(ang);
@@ -620,13 +643,13 @@ Vec3 ComputeClearMicroExtension(const std::vector<Vec3>& path, const Vec3& aimDi
         }
     }
 
-    Vec2 fallback{last.x + dirX * 0.18f, last.z + dirZ * 0.18f};
+    Vec2 fallback{last.x + dirX * primaryStep, last.z + dirZ * primaryStep};
     Vec2 snapped = fallback;
     if (FindClosestClearPoint(fallback, snapped) &&
         !LineHitsObstacle(last2, snapped)) {
         return Vec3{snapped.x, last.y, snapped.y};
     }
-    return Vec3{last.x + dirX * 0.15f, last.y, last.z + dirZ * 0.15f};
+    return Vec3{last.x + dirX * secondaryStep, last.y, last.z + dirZ * secondaryStep};
 }
 
 struct CameraZoomBaseline {
@@ -636,7 +659,152 @@ struct CameraZoomBaseline {
     float origNearPlane = 0.0f;
 };
 CameraZoomBaseline g_camZoomBaseline{};
+bool g_activeExtendedZoomEnabled = true;
+float g_activeMaxZoomFactor = 3.0f;
+float g_lastActionNodeZoomScale = 1.0f;
+
+// Mid-game safe path/action submission: when gameTimeMs > 0 && currentWpIndex > 0,
+// slices the path from [origin, fullPath[curIdx..end]] and shifts surviving actions' wpIndex
+// so troopers never rubber-band back to spawn!
+bool SubmitTrooperPlanSafeMidGame(uint32_t trooperId,
+                                  const std::vector<Vec3>& fullPath,
+                                  const std::vector<RawActionWP>& fullActions,
+                                  int32_t* inOutTargetWpIdx = nullptr) {
+    if (GetGameTimeMs() <= 0) {
+        return SubmitTrooperPlanWithActions(trooperId, fullPath, fullActions);
+    }
+    void* h = FindClientTrooperPtr(trooperId);
+    if (!h) return false;
+    const int wpOff = sym::Human_Client_m_path.Offset() + sym::Path_m_waypoints.Offset();
+    const int32_t curIdx = dk2ml::At<int32_t>(h, wpOff + sym::Waypoints_m_iCurrentIndex.Offset());
+    if (curIdx <= 0 || curIdx >= static_cast<int32_t>(fullPath.size())) {
+        return SubmitTrooperPlanWithActions(trooperId, fullPath, fullActions);
+    }
+    if (inOutTargetWpIdx && *inOutTargetWpIdx >= 0 && *inOutTargetWpIdx < curIdx) {
+        return false;
+    }
+
+    std::vector<Vec3> slicedPath;
+    slicedPath.reserve(fullPath.size() - static_cast<size_t>(curIdx) + 1);
+    slicedPath.push_back(sym::Entity_Common_m_origin(h));
+    for (size_t i = static_cast<size_t>(curIdx); i < fullPath.size(); ++i) {
+        slicedPath.push_back(fullPath[i]);
+    }
+    std::vector<RawActionWP> slicedActions;
+    slicedActions.reserve(fullActions.size());
+    for (auto a : fullActions) {
+        if (a.wpIndex < curIdx) continue;
+        a.wpIndex = a.wpIndex - curIdx + 1;
+        slicedActions.push_back(a);
+    }
+    if (!SubmitTrooperPlanWithActions(trooperId, slicedPath, slicedActions)) {
+        return false;
+    }
+    if (inOutTargetWpIdx && *inOutTargetWpIdx >= curIdx) {
+        *inOutTargetWpIdx = *inOutTargetWpIdx - curIdx + 1;
+    }
+    return true;
+}
+
+int32_t ComputeClusterTailWp(const std::vector<RawActionWP>& allActions,
+                             const Vec3* pts, int32_t count, int32_t startWp) {
+    int32_t tailWp = std::clamp(startWp, -1, count - 1);
+    if (tailWp < 0 || !pts || count <= 0) return tailWp;
+    for (const auto& a : allActions) {
+        if (!IsRealActionTypeLocal(a.type) || a.wpIndex <= tailWp) continue;
+        const int32_t clampedIdx = std::min(a.wpIndex, count - 1);
+        const int32_t wpDiff = a.wpIndex - tailWp;
+        const float d = DistXZ(pts[clampedIdx], pts[tailWp]);
+        if (wpDiff <= 6 || (d <= 0.65f && wpDiff <= 20)) {
+            tailWp = clampedIdx;
+        } else {
+            break;
+        }
+    }
+    return tailWp;
+}
+
+void UpdateActionNodeZoomScaling(float targetScale) {
+    g_lastActionNodeZoomScale = targetScale;
+    if (!sym::ActionWP_Client_typeList.Resolved() ||
+        !sym::Entity_Common_m_scale.Resolved()) {
+        return;
+    }
+    const bool canRebuildCollision =
+        sym::Entity_Common_SetTransform.Resolved() &&
+        sym::Entity_Common_m_left.Resolved() &&
+        sym::Entity_Common_m_up.Resolved() &&
+        sym::Entity_Common_m_forward.Resolved();
+    const bool canScaleVisual =
+        sym::Entity_Client_m_pRenderObject2D.Resolved() &&
+        sym::RenderObject2D_scale.Resolved() &&
+        sym::RenderObject2D_bNeedsUpdate.Resolved();
+    if (!canRebuildCollision && !canScaleVisual) return;
+
+    void* potentialPtr = sym::ActionWP_Client_s_potential.Resolved() ? *sym::ActionWP_Client_s_potential : nullptr;
+    auto* head = &(*sym::ActionWP_Client_typeList);
+    auto* node = head->next;
+    int guard = 0;
+    while (node && node != head && ++guard < kMaxEntityListWalk) {
+        void* awp = node->owner;
+        if (awp && awp != potentialPtr) {
+            const auto& raw = sym::ActionWP_Client_m_action(awp);
+            if (raw.ownerId != 0 && (raw.flags & 0x1u) == 0 && raw.type > 0) {
+                if (canRebuildCollision) {
+                    const float curScale = sym::Entity_Common_m_scale(awp);
+                    const float eps = (targetScale >= 0.999f) ? 0.002f : 0.015f;
+                    if (std::fabs(curScale - targetScale) > eps) {
+                        const Vec3 origin = sym::Entity_Common_m_origin(awp);
+                        const Vec3 left = sym::Entity_Common_m_left(awp);
+                        const Vec3 up = sym::Entity_Common_m_up(awp);
+                        const Vec3 fwd = sym::Entity_Common_m_forward(awp);
+                        const float lLen = left.x * left.x + left.y * left.y + left.z * left.z;
+                        const float uLen = up.x * up.x + up.y * up.y + up.z * up.z;
+                        const float fLen = fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z;
+                        float rot[9] = {
+                            1.0f, 0.0f, 0.0f,
+                            0.0f, 1.0f, 0.0f,
+                            0.0f, 0.0f, 1.0f
+                        };
+                        if (lLen > 0.25f && uLen > 0.25f && fLen > 0.25f) {
+                            rot[0] = left.x; rot[1] = up.x; rot[2] = fwd.x;
+                            rot[3] = left.y; rot[4] = up.y; rot[5] = fwd.y;
+                            rot[6] = left.z; rot[7] = up.z; rot[8] = fwd.z;
+                        }
+                        sym::Entity_Common_SetTransform(awp, &origin, rot, targetScale);
+                    }
+                }
+                if (canScaleVisual) {
+                    void* ro2d = sym::Entity_Client_m_pRenderObject2D(awp);
+                    if (ro2d) {
+                        Vec2& roScale = sym::RenderObject2D_scale(ro2d);
+                        if (std::fabs(roScale.x - targetScale) > 0.002f ||
+                            std::fabs(roScale.y - targetScale) > 0.002f) {
+                            roScale = Vec2{targetScale, targetScale};
+                            sym::RenderObject2D_bNeedsUpdate(ro2d) = true;
+                        }
+                    }
+                }
+            }
+        }
+        node = node->next;
+    }
+}
 } // namespace
+
+float GetSequentialActionMinSpacing() {
+    constexpr float kVanillaMinSpacing = 0.16f;
+    if (!g_activeExtendedZoomEnabled || g_activeMaxZoomFactor <= 1.01f) {
+        return kVanillaMinSpacing;
+    }
+    // Match zoom-scaled ActionWP icon diameter (~0.40m / maxZoom) so nodes stay ultra-tight at 1x
+    // (~0.107m at 3x, ~0.065m at 5x) and cleanly separate into independently clickable icons at max zoom!
+    return std::clamp(0.32f / g_activeMaxZoomFactor, 0.065f, kVanillaMinSpacing);
+}
+
+float GetCurrentActionNodeZoomScale() {
+    return g_lastActionNodeZoomScale;
+}
 
 bool FindNextFreeSequentialWaypoint(uint32_t trooperId, int32_t afterWpIndex,
                                     int32_t& outWpIndex, Vec3& outPos) {
@@ -654,38 +822,31 @@ bool FindNextFreeSequentialWaypoint(uint32_t trooperId, int32_t afterWpIndex,
     CollectClientActionsForTrooper(trooperId, allActions, occupied);
 
     const int32_t count = pts.m_elements;
-    const int32_t clampedAfter = std::clamp(afterWpIndex, -1, count - 1);
-
-    // Advance tailWp past any existing real actions already clustered right after clampedAfter
-    // so appending to a cluster ALWAYS lands strictly after the last item in chronological order.
-    int32_t tailWp = clampedAfter;
-    if (tailWp >= 0) {
-        for (const auto& a : allActions) {
-            if (!IsRealActionTypeLocal(a.type) || a.wpIndex <= tailWp) continue;
-            const int32_t clampedIdx = std::min(a.wpIndex, count - 1);
-            const float d = DistXZ(pts.m_list[clampedIdx], pts.m_list[tailWp]);
-            if ((a.wpIndex - tailWp) <= 6 || d <= 0.65f) {
-                tailWp = clampedIdx;
-            } else {
-                break;
-            }
-        }
-    }
-
+    const int32_t tailWp = ComputeClusterTailWp(allActions, pts.m_list, count, afterWpIndex);
     const Vec3 refPos = (tailWp >= 0) ? pts.m_list[tailWp] : sym::Entity_Common_m_origin(h);
+    const float minSp = GetSequentialActionMinSpacing();
+    const float maxTightSp = std::max(minSp * 1.55f, minSp + 0.04f);
 
+    // If the immediate next waypoint is unoccupied and already within our tight spacing band,
+    // use it directly without rebuilding the path; if the segment is wider than maxTightSp,
+    // return false so CreateNativeSequentialAction inserts an exact minSp waypoint along it!
     int32_t firstFree = -1;
     for (int32_t idx = tailWp + 1; idx < count; ++idx) {
         if (occupied.count(idx) != 0) continue;
         if (firstFree < 0) firstFree = idx;
-        if (DistXZ(pts.m_list[idx], refPos) >= 0.16f) {
-            outWpIndex = idx;
-            outPos = pts.m_list[idx];
-            return true;
+        const float d = DistXZ(pts.m_list[idx], refPos);
+        if (d >= minSp * 0.75f) {
+            if (d <= maxTightSp) {
+                outWpIndex = idx;
+                outPos = pts.m_list[idx];
+                return true;
+            }
+            // Existing path points are too sparse here -> let CreateNativeSequentialAction subdivide at minSp!
+            return false;
         }
         if (idx >= firstFree + 4) break;
     }
-    if (firstFree >= 0) {
+    if (firstFree >= 0 && DistXZ(pts.m_list[firstFree], refPos) <= maxTightSp) {
         outWpIndex = firstFree;
         outPos = pts.m_list[firstFree];
         return true;
@@ -695,7 +856,8 @@ bool FindNextFreeSequentialWaypoint(uint32_t trooperId, int32_t afterWpIndex,
 
 bool CreateNativeSequentialAction(uint32_t trooperId, int32_t afterWpIndex,
                                   int32_t actionType, int32_t invItem, uint32_t targetId,
-                                  int32_t* outAssignedWpIndex) {
+                                  int32_t* outAssignedWpIndex,
+                                  int32_t goCode) {
     if (outAssignedWpIndex) *outAssignedWpIndex = -1;
     if (trooperId == 0 || actionType <= 0) return false;
     if (!sym::ActionWP_Client_s_potential.Resolved() ||
@@ -731,12 +893,41 @@ bool CreateNativeSequentialAction(uint32_t trooperId, int32_t afterWpIndex,
         targetWpIdx = afterWpIndex;
         targetPos = path[static_cast<size_t>(afterWpIndex)];
     } else if (!FindNextFreeSequentialWaypoint(trooperId, afterWpIndex, targetWpIdx, targetPos)) {
-        // At/near the path end -> append one clear 0.22m micro-step and preserve all existing actions
-        Vec3 extPt = ComputeClearMicroExtension(path, sym::Human_Client_m_aimDirection(h));
-        path.push_back(extPt);
-        targetWpIdx = static_cast<int32_t>(path.size()) - 1;
-        targetPos = extPt;
-        if (!SubmitTrooperPlanWithActions(trooperId, path, allActions)) {
+        const float minSp = GetSequentialActionMinSpacing();
+        const int32_t tailWp = ComputeClusterTailWp(
+            allActions, path.data(), static_cast<int32_t>(path.size()), afterWpIndex);
+
+        bool insertedMidPath = false;
+        if (tailWp >= 0 && tailWp + 1 < static_cast<int32_t>(path.size()) && path.size() < 4090) {
+            // Subdivide segment [tailWp -> tailWp + 1] at exact zoom-proportional minSp
+            // so sequential actions stay tightly clustered right on the same spot!
+            const Vec3 p0 = path[static_cast<size_t>(tailWp)];
+            const Vec3 p1 = path[static_cast<size_t>(tailWp + 1)];
+            const float segLen = DistXZ(p0, p1);
+            if (segLen > minSp * 1.1f) {
+                const float t = std::clamp(minSp / segLen, 0.05f, 0.90f);
+                const Vec3 insPt{
+                    p0.x + (p1.x - p0.x) * t,
+                    p0.y + (p1.y - p0.y) * t,
+                    p0.z + (p1.z - p0.z) * t
+                };
+                path.insert(path.begin() + tailWp + 1, insPt);
+                for (auto& a : allActions) {
+                    if (a.wpIndex > tailWp) ++a.wpIndex;
+                }
+                targetWpIdx = tailWp + 1;
+                targetPos = insPt;
+                insertedMidPath = true;
+            }
+        }
+        if (!insertedMidPath) {
+            // At path end (or tightly packed segment) -> append one clear minSp micro-step
+            Vec3 extPt = ComputeClearMicroExtension(path, sym::Human_Client_m_aimDirection(h), minSp);
+            path.push_back(extPt);
+            targetWpIdx = static_cast<int32_t>(path.size()) - 1;
+            targetPos = extPt;
+        }
+        if (!SubmitTrooperPlanSafeMidGame(trooperId, path, allActions, &targetWpIdx)) {
             return false;
         }
     }
@@ -751,25 +942,29 @@ bool CreateNativeSequentialAction(uint32_t trooperId, int32_t afterWpIndex,
     sym::Entity_Common_m_origin(pot) = targetPos;
 
     sym::ActionWP_Client_OnChangeAction(pot, actionType, invItem, targetId);
-    if (actionType == 7 /* ACTION_WAIT_FOR_GOCODE */ && potAct.gocode == 0) {
-        potAct.gocode = 1; // GoCode A
+    if (actionType == 7 /* ACTION_WAIT_FOR_GOCODE */) {
+        if (goCode > 0) potAct.gocode = goCode;
+        else if (potAct.gocode == 0) potAct.gocode = 1; // GoCode A
     }
     sym::ActionWP_Client_RequestActionWaypointCreation(pot);
 
     if (outAssignedWpIndex) *outAssignedWpIndex = targetWpIdx;
     if (g_api) {
-        char buf[192];
+        char buf[224];
         std::snprintf(buf, sizeof(buf),
-                      "[TPS] Created native sequential ActionWP: trooper=%u afterWp=%d -> wp=%d type=%d inv=%d",
-                      trooperId, afterWpIndex, targetWpIdx, actionType, invItem);
+                      "[TPS] Created native sequential ActionWP: trooper=%u afterWp=%d -> wp=%d type=%d inv=%d tgt=%u minSp=%.3f",
+                      trooperId, afterWpIndex, targetWpIdx, actionType, invItem, targetId,
+                      GetSequentialActionMinSpacing());
         g_api->Log(buf);
     }
     return true;
 }
 
 bool ModifyNativeActionInPlace(uint32_t trooperId, int32_t wpIndex, int32_t oldActionType,
-                               int32_t newActionType, int32_t invItem) {
+                               int32_t newActionType, int32_t invItem,
+                               uint32_t overrideTargetId) {
     if (trooperId == 0 || newActionType <= 0 ||
+        !IsTrooperLocalControlled(trooperId) ||
         !sym::ActionWP_Client_typeList.Resolved() ||
         !sym::ActionWP_Client_OnChangeAction.Resolved()) {
         return false;
@@ -781,17 +976,21 @@ bool ModifyNativeActionInPlace(uint32_t trooperId, int32_t wpIndex, int32_t oldA
     while (node && node != head && ++guard < kMaxEntityListWalk) {
         if (node->owner && node->owner != potentialPtr) {
             auto& raw = sym::ActionWP_Client_m_action(node->owner);
-            if (raw.ownerId == trooperId && raw.wpIndex == wpIndex &&
+            if (raw.ownerId == trooperId && (raw.flags & 0x1u) == 0 && raw.wpIndex == wpIndex &&
                 (oldActionType <= 0 || raw.type == oldActionType)) {
-                sym::ActionWP_Client_OnChangeAction(node->owner, newActionType, invItem, 0);
+                uint32_t targetId = overrideTargetId;
+                if (targetId == 0 && raw.targetId != 0 && IsTargetInteractionActionLocal(newActionType)) {
+                    targetId = raw.targetId;
+                }
+                sym::ActionWP_Client_OnChangeAction(node->owner, newActionType, invItem, targetId);
                 if (newActionType == 7 /* ACTION_WAIT_FOR_GOCODE */ && raw.gocode == 0) {
                     raw.gocode = 1;
                 }
                 if (g_api) {
-                    char buf[192];
+                    char buf[208];
                     std::snprintf(buf, sizeof(buf),
-                                  "[TPS] Modified native ActionWP in-place: trooper=%u wp=%d %d->%d inv=%d",
-                                  trooperId, wpIndex, oldActionType, newActionType, invItem);
+                                  "[TPS] Modified native ActionWP in-place: trooper=%u wp=%d %d->%d inv=%d tgt=%u",
+                                  trooperId, wpIndex, oldActionType, newActionType, invItem, targetId);
                     g_api->Log(buf);
                 }
                 return true;
@@ -813,6 +1012,10 @@ bool SwapNativeActionOrder(uint32_t trooperId, int32_t wpA, int32_t typeA,
     }
 
     const int wpOff = sym::Human_Client_m_path.Offset() + sym::Path_m_waypoints.Offset();
+    const int32_t curIdx = dk2ml::At<int32_t>(h, wpOff + sym::Waypoints_m_iCurrentIndex.Offset());
+    if (GetGameTimeMs() > 0 && curIdx > 0 && (wpA < curIdx || wpB < curIdx)) {
+        return false;
+    }
     const auto& pts = dk2ml::At<GameList<Vec3>>(h, wpOff + sym::Waypoints_m_vPoints.Offset());
     if (!pts.m_list || pts.m_elements <= 0 || pts.m_elements >= 4096) return false;
     std::vector<Vec3> path(pts.m_list, pts.m_list + pts.m_elements);
@@ -846,11 +1049,12 @@ bool SwapNativeActionOrder(uint32_t trooperId, int32_t wpA, int32_t typeA,
     }
     std::sort(allActions.begin(), allActions.end(),
               [](const RawActionWP& x, const RawActionWP& y) { return x.wpIndex < y.wpIndex; });
-    return SubmitTrooperPlanWithActions(trooperId, path, allActions);
+    return SubmitTrooperPlanSafeMidGame(trooperId, path, allActions);
 }
 
 bool DeleteNativeAction(uint32_t trooperId, int32_t wpIndex, int32_t actionType) {
-    if (trooperId == 0 || !sym::ActionWP_Client_typeList.Resolved() ||
+    if (trooperId == 0 || !IsTrooperLocalControlled(trooperId) ||
+        !sym::ActionWP_Client_typeList.Resolved() ||
         !sym::ActionWP_Client_OnDelete.Resolved()) {
         return false;
     }
@@ -861,7 +1065,7 @@ bool DeleteNativeAction(uint32_t trooperId, int32_t wpIndex, int32_t actionType)
     while (node && node != head && ++guard < kMaxEntityListWalk) {
         if (node->owner && node->owner != potentialPtr) {
             const auto& raw = sym::ActionWP_Client_m_action(node->owner);
-            if (raw.ownerId == trooperId && raw.wpIndex == wpIndex &&
+            if (raw.ownerId == trooperId && (raw.flags & 0x1u) == 0 && raw.wpIndex == wpIndex &&
                 (actionType <= 0 || raw.type == actionType)) {
                 sym::ActionWP_Client_OnDelete(node->owner);
                 return true;
@@ -892,18 +1096,19 @@ std::vector<TrooperEquipmentSlot> GetTrooperThrowableSlots(uint32_t trooperId) {
             if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
         }
         int32_t actType = 0;
-        if (lower.find("flash") != std::string::npos || lower.find("bang") != std::string::npos ||
-            lower.find("grenade") != std::string::npos || lower.find("frag") != std::string::npos ||
-            lower.find("smoke") != std::string::npos || lower.find("stinger") != std::string::npos ||
-            lower.find("molotov") != std::string::npos || lower.find("m67") != std::string::npos ||
-            lower.find("m84") != std::string::npos) {
-            actType = 23;
+        // Check launchers / rockets BEFORE generic "grenade" so "GrenadeLauncher" maps to 15, not 23!
+        if (lower.find("at4") != std::string::npos || lower.find("rpg") != std::string::npos ||
+            lower.find("law") != std::string::npos || lower.find("rocket") != std::string::npos) {
+            actType = 16;
         } else if (lower.find("m320") != std::string::npos || lower.find("m203") != std::string::npos ||
                    lower.find("gl_") != std::string::npos || lower.find("launcher") != std::string::npos) {
             actType = 15;
-        } else if (lower.find("at4") != std::string::npos || lower.find("rpg") != std::string::npos ||
-                   lower.find("law") != std::string::npos) {
-            actType = 16;
+        } else if (lower.find("flash") != std::string::npos || lower.find("bang") != std::string::npos ||
+                   lower.find("grenade") != std::string::npos || lower.find("frag") != std::string::npos ||
+                   lower.find("smoke") != std::string::npos || lower.find("stinger") != std::string::npos ||
+                   lower.find("molotov") != std::string::npos || lower.find("m67") != std::string::npos ||
+                   lower.find("m84") != std::string::npos) {
+            actType = 23;
         }
         if (actType != 0) {
             out.push_back(TrooperEquipmentSlot{slot, actType, rawName});
@@ -915,8 +1120,13 @@ std::vector<TrooperEquipmentSlot> GetTrooperThrowableSlots(uint32_t trooperId) {
 void ApplyExtendedCameraZoom(bool enabled, float maxZoomInFactor, bool resetBaseline) {
     if (resetBaseline) {
         g_camZoomBaseline = CameraZoomBaseline{};
+        g_lastActionNodeZoomScale = 1.0f;
         return;
     }
+    const float factor = std::clamp(maxZoomInFactor, 1.0f, 5.0f);
+    g_activeExtendedZoomEnabled = enabled;
+    g_activeMaxZoomFactor = factor;
+
     if (!sym::g_pGameClient.Resolved() || !*sym::g_pGameClient ||
         !sym::Camera_m_bounds.Resolved() || !sym::Camera_m_minHeight.Resolved() ||
         !sym::Camera_m_nearPlane.Resolved() || !sym::Camera_m_farPlane.Resolved() ||
@@ -944,7 +1154,6 @@ void ApplyExtendedCameraZoom(bool enabled, float maxZoomInFactor, bool resetBase
         }
     }
 
-    const float factor = std::clamp(maxZoomInFactor, 1.0f, 5.0f);
     float targetMinY = g_camZoomBaseline.origMinY;
     float targetMinHeight = g_camZoomBaseline.origMinHeight;
     float targetNear = g_camZoomBaseline.origNearPlane;
@@ -965,6 +1174,19 @@ void ApplyExtendedCameraZoom(bool enabled, float maxZoomInFactor, bool resetBase
         curAspect > 0.1f && curFov > 1.0f && curFar > targetNear + 1.0f) {
         sym::Camera_SetProjectionPerspective(cam, curAspect, 1.0f, curFov, targetNear, curFar);
     }
+
+    // v1.2.2: When camera zooms below vanilla origMinY, scale every ActionWP_Client's visual icon
+    // AND clickable PhysX collision hitbox proportionally to (curCamY / origMinY) so its screen-space
+    // size stays identical to vanilla minimum zoom instead of blowing up and overlapping!
+    float nodeScale = 1.0f;
+    if (enabled && factor > 1.01f && sym::Camera_m_actualPos.Resolved() && g_camZoomBaseline.origMinY > 1.0f) {
+        const float curCamY = sym::Camera_m_actualPos(cam).y;
+        if (curCamY > 0.5f && curCamY < g_camZoomBaseline.origMinY) {
+            const float minScale = std::max(0.18f, 1.0f / factor);
+            nodeScale = std::clamp(curCamY / g_camZoomBaseline.origMinY, minScale, 1.0f);
+        }
+    }
+    UpdateActionNodeZoomScaling(nodeScale);
 }
 
 bool SendClientModFrame(const std::string& frame) {
@@ -1247,18 +1469,30 @@ int32_t FindTrooperInventorySlotForAction(uint32_t trooperId, int32_t actionType
         const char* eqName = dk2ml::At<const char*>(tmpl, strOff);
         std::string lower = ToLowerAscii(ReadCStringSafe(eqName, 64));
         if (actionType == 23) {
-            if (lower.find("flash") != std::string::npos || lower.find("bang") != std::string::npos ||
-                lower.find("grenade") != std::string::npos || lower.find("frag") != std::string::npos ||
-                lower.find("smoke") != std::string::npos || lower.find("stinger") != std::string::npos ||
-                lower.find("molotov") != std::string::npos || lower.find("m67") != std::string::npos ||
-                lower.find("m84") != std::string::npos) {
+            const bool isLauncher = (lower.find("launcher") != std::string::npos ||
+                                     lower.find("m320") != std::string::npos ||
+                                     lower.find("m203") != std::string::npos ||
+                                     lower.find("gl_") != std::string::npos ||
+                                     lower.find("at4") != std::string::npos ||
+                                     lower.find("rpg") != std::string::npos ||
+                                     lower.find("law") != std::string::npos);
+            if (!isLauncher &&
+                (lower.find("flash") != std::string::npos || lower.find("bang") != std::string::npos ||
+                 lower.find("grenade") != std::string::npos || lower.find("frag") != std::string::npos ||
+                 lower.find("smoke") != std::string::npos || lower.find("stinger") != std::string::npos ||
+                 lower.find("molotov") != std::string::npos || lower.find("m67") != std::string::npos ||
+                 lower.find("m84") != std::string::npos)) {
                 return slot;
             }
             if (slot >= 6 && slot <= 15 && fallbackUtility == 0) fallbackUtility = slot;
-        } else if (actionType == 15 || actionType == 16) {
+        } else if (actionType == 15) {
             if (lower.find("launcher") != std::string::npos || lower.find("m320") != std::string::npos ||
-                lower.find("m203") != std::string::npos || lower.find("at4") != std::string::npos ||
-                lower.find("rpg") != std::string::npos || lower.find("law") != std::string::npos) {
+                lower.find("m203") != std::string::npos || lower.find("gl_") != std::string::npos) {
+                return slot;
+            }
+        } else if (actionType == 16) {
+            if (lower.find("at4") != std::string::npos || lower.find("rpg") != std::string::npos ||
+                lower.find("law") != std::string::npos || lower.find("rocket") != std::string::npos) {
                 return slot;
             }
         }

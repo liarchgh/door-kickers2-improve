@@ -524,10 +524,12 @@ bool HandleIncomingServerChat(const char* rawChatText, int32_t senderClientIndex
     if (!IsModFrame(rawChatText)) return false;
     Envelope env;
     if (!DecodeFrame(rawChatText, env)) return true;
-    // Prefer a valid non-host sender observed by the server; fall back to the envelope index.
+    // Prefer a valid non-host sender observed by the server so remote clients cannot spoof host (0);
+    // fall back to the envelope index when senderClientIndex is 0/placeholder.
     const int32_t peer = (senderClientIndex > 0 && senderClientIndex < static_cast<int32_t>(kPeerSlots))
                              ? senderClientIndex
                              : env.senderClientIndex;
+    env.senderClientIndex = peer;
     ProcessIncomingEnvelope(env, peer);
     return true;
 }

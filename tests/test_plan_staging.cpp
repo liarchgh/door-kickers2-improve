@@ -1046,7 +1046,18 @@ void TestFileStorageLifecycle() {
                 CHECK(listed[i].displayName == spec->displayName);
                 CHECK(listed[i].savedAtIso == spec->saved.savedAtIso);
                 CHECK(listed[i].trooperCount == spec->saved.troopers.size());
-                CHECK(listed[i].multiActionCount == spec->saved.multiActions.size());
+                size_t expectedActionCount = spec->saved.multiActions.size();
+                if (expectedActionCount == 0) {
+                    for (const auto& tp : spec->saved.troopers) {
+                        for (const auto& a : tp.nativeActions) {
+                            if (a.type > 0 && a.type != 4 && a.type != 5 && a.type != 6 &&
+                                a.type != 19 && a.type != 50 && a.type != 51 && (a.flags & 0x1u) == 0) {
+                                ++expectedActionCount;
+                            }
+                        }
+                    }
+                }
+                CHECK(listed[i].multiActionCount == expectedActionCount);
                 CHECK(listed[i].syncRuleCount == spec->saved.syncRules.size());
                 CHECK(listed[i].squadCount == spec->saved.squads.size());
             }

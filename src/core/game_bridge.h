@@ -57,16 +57,20 @@ bool FindNextFreeSequentialWaypoint(uint32_t trooperId, int32_t afterWpIndex,
                                     int32_t& outWpIndex, Vec3& outPos);
 bool CreateNativeSequentialAction(uint32_t trooperId, int32_t afterWpIndex,
                                   int32_t actionType, int32_t invItem, uint32_t targetId,
-                                  int32_t* outAssignedWpIndex = nullptr);
+                                  int32_t* outAssignedWpIndex = nullptr,
+                                  int32_t goCode = 0);
 bool ModifyNativeActionInPlace(uint32_t trooperId, int32_t wpIndex, int32_t oldActionType,
-                               int32_t newActionType, int32_t invItem);
+                               int32_t newActionType, int32_t invItem,
+                               uint32_t overrideTargetId = 0);
 bool SwapNativeActionOrder(uint32_t trooperId, int32_t wpA, int32_t typeA,
                            int32_t wpB, int32_t typeB);
 bool DeleteNativeAction(uint32_t trooperId, int32_t wpIndex, int32_t actionType);
 std::vector<TrooperEquipmentSlot> GetTrooperThrowableSlots(uint32_t trooperId);
 
-// v1.2.0 Camera max zoom-in limit extension (lowers m_bounds.minY / m_minHeight + safe m_nearPlane)
+// v1.2.0 / v1.2.2 Camera max zoom-in extension + zoom-proportional ActionWP visual/hitbox scaling
 void ApplyExtendedCameraZoom(bool enabled, float maxZoomInFactor, bool resetBaseline = false);
+float GetSequentialActionMinSpacing();
+float GetCurrentActionNodeZoomScale();
 
 // Reliable co-op NetBus frame transport (bypasses 63-byte Net_SendChatMessage cap)
 bool SendClientModFrame(const std::string& frame);

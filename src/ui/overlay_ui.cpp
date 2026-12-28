@@ -1068,6 +1068,8 @@ struct ClusterPopupState {
     uint32_t trooperId = 0;
     int32_t wpIndex = -1;
     int32_t actionType = 0;
+    uint32_t targetId = 0;
+    uint32_t clusterTargetId = 0;
     int32_t orderNum = 1;
     int32_t clusterSize = 1;
     int32_t prevWpIndex = -1;
@@ -1322,13 +1324,12 @@ void BroadcastSpeed() {
     net::Broadcast(net::MsgType::SpeedSync, speed_control::EncodeSpeedSync(mult));
 }
 
-// Ordered list of eActionType ordinals offered by the action picker.
+// Ordered list of eActionType ordinals offered by the action picker (queueable real actions only).
 std::vector<int32_t> BuildActionChoices() {
     static constexpr int32_t kOrder[] = {
         kActionCrouchToggle,    kActionSprintToggle,    kActionGoSilentToggle,
         kActionAlwaysWaitToggle, kActionSpeedSyncToggle, kActionHide,
         kActionReloadWeapon,    kActionSwitchWeapon,    kActionWaitForGoCode,
-        kActionLookAtDir,       kActionLookAtDirLocked, kActionLookAtPoint,
         kActionDoorOpen,        kActionDoorKick,        kActionDoorClose,
         kActionThrowGrenade,    kActionPlantExplosives, kActionSpyCamera,
         kActionPickLock,        kActionBoltCutter,      kActionDynamicHammer,
@@ -1528,7 +1529,8 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
                             int32_t invSlot = item.inventoryItem != 0
                                 ? item.inventoryItem
                                 : bridge::FindTrooperInventorySlotForAction(q.trooperId, item.actionType);
-                            g_callbacks.onAddNativeSequentialAction(q.trooperId, q.wpIndex, item.actionType, invSlot);
+                            g_callbacks.onAddNativeSequentialAction(q.trooperId, q.wpIndex, item.actionType,
+                                                                    invSlot, item.targetEntityId);
                         }
                     }
                 }
@@ -1570,7 +1572,8 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
                                     int32_t invSlot = item.inventoryItem != 0
                                         ? item.inventoryItem
                                         : bridge::FindTrooperInventorySlotForAction(onlyId, item.actionType);
-                                    g_callbacks.onAddNativeSequentialAction(onlyId, q.wpIndex, item.actionType, invSlot);
+                                    g_callbacks.onAddNativeSequentialAction(onlyId, q.wpIndex, item.actionType,
+                                                                            invSlot, item.targetEntityId);
                                 }
                             }
                         }
@@ -1631,7 +1634,10 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers, float wi
     }
     EnsureSelectedTrooper(troopers);
     UiText(St("ma_section_trooper"));
+    bool anyLocal = false;
     for (const auto& t : troopers) {
+        if (!t.localControlled) continue;
+        anyLocal = true;
         std::string name = TrooperName(t);
         std::string id = "ma_trooper_" + std::to_string(t.entityId);
         if (UiSelectable(name, id, t.entityId == g_ui.selectedTrooperId)) {
@@ -1641,8 +1647,21 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers, float wi
             }
         }
     }
+    if (!anyLocal) {
+        UiTextColored(kColWarn, St("ma_no_troopers"));
+        return;
+    }
 
     const TrooperSnapshot* trooper = FindTrooper(troopers, g_ui.selectedTrooperId);
+    if (!trooper || !trooper->localControlled) {
+        for (const auto& t : troopers) {
+            if (t.localControlled) {
+                g_ui.selectedTrooperId = t.entityId;
+                trooper = &t;
+                break;
+            }
+        }
+    }
     if (!trooper) return;
     int wpCount = static_cast<int>(trooper->pathPoints.size());
     UiSeparator();
@@ -1693,8 +1712,16 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers, float wi
             int32_t invSlot = multi_action::IsAimedActionType(chosenType)
                 ? bridge::FindTrooperInventorySlotForAction(trooper->entityId, chosenType)
                 : 0;
+            uint32_t reuseTargetId = 0;
+            for (const auto& a : trooper->actions) {
+                if ((a.flags & 0x1u) == 0 && a.targetId != 0 && std::abs(a.wpIndex - g_ui.selectedWpIndex) <= 6) {
+                    reuseTargetId = a.targetId;
+                    break;
+                }
+            }
             bool ok = g_callbacks.onAddNativeSequentialAction &&
-                      g_callbacks.onAddNativeSequentialAction(trooper->entityId, g_ui.selectedWpIndex, chosenType, invSlot);
+                      g_callbacks.onAddNativeSequentialAction(trooper->entityId, g_ui.selectedWpIndex, chosenType,
+                                                              invSlot, reuseTargetId);
             if (ok) {
                 if (multi_action::IsAimedActionType(chosenType)) {
                     // Close F9 panel so the player immediately sees & drags DK2's native grenade radius ring!
@@ -2268,40 +2295,42 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
                 SetStatusToast(St("toast_singleop_failed"));
             } else {
                 // Anchor the queued interaction to the assigned operator's closest waypoint to interactionPos.
-                Vec3 anchorPos = interactionPos;
-                int32_t assignedWpIdx = assign.leaderWpIndex;
-                if (const TrooperSnapshot* assigned = FindTrooper(troopers, assign.assignedTrooperId)) {
-                    if (!assigned->pathPoints.empty()) {
-                        const bool isLeader = !active.memberIds.empty() && assign.assignedTrooperId == active.memberIds[0];
-                        if (isLeader && assign.leaderWpIndex >= 0 &&
-                            assign.leaderWpIndex < static_cast<int32_t>(assigned->pathPoints.size())) {
-                            assignedWpIdx = assign.leaderWpIndex;
-                        } else {
-                            assignedWpIdx = FindClosestWaypointIndexXZ(assigned->pathPoints, interactionPos);
-                        }
-                        if (assignedWpIdx < 0) assignedWpIdx = 0;
-                        anchorPos = assigned->pathPoints[static_cast<size_t>(assignedWpIdx)];
-                    } else {
-                        assignedWpIdx = 0;
-                        anchorPos = assigned->origin;
-                    }
-                }
-                int32_t invSlot = multi_action::IsAimedActionType(assign.actionType)
-                    ? bridge::FindTrooperInventorySlotForAction(assign.assignedTrooperId, assign.actionType)
-                    : 0;
-                const bool applied = MutatePlan("ui_squad_singleop_apply", [&]() -> bool {
-                    if (!squad_formation::SetSingleOpAssignment(activeId, assign)) return false;
-                    if (g_callbacks.onAddNativeSequentialAction) {
-                        g_callbacks.onAddNativeSequentialAction(assign.assignedTrooperId, assignedWpIdx,
-                                                                assign.actionType, invSlot);
-                    }
-                    return true;
-                });
-                if (!applied) {
+                const TrooperSnapshot* assigned = FindTrooper(troopers, assign.assignedTrooperId);
+                if (!assigned || !assigned->localControlled || assigned->pathPoints.empty()) {
                     SetStatusToast(St("toast_singleop_failed"));
                 } else {
-                    BroadcastSquads();
-                    SetStatusToast(St("toast_singleop_applied"));
+                    int32_t assignedWpIdx = assign.leaderWpIndex;
+                    const bool isLeader = !active.memberIds.empty() && assign.assignedTrooperId == active.memberIds[0];
+                    if (!(isLeader && assign.leaderWpIndex >= 0 &&
+                          assign.leaderWpIndex < static_cast<int32_t>(assigned->pathPoints.size()))) {
+                        assignedWpIdx = FindClosestWaypointIndexXZ(assigned->pathPoints, interactionPos);
+                    }
+                    if (assignedWpIdx < 0) assignedWpIdx = 0;
+                    uint32_t reusedTargetId = 0;
+                    for (const auto& a : assigned->actions) {
+                        if ((a.flags & 0x1u) == 0 && a.targetId != 0 && std::abs(a.wpIndex - assignedWpIdx) <= 8) {
+                            reusedTargetId = a.targetId;
+                            break;
+                        }
+                    }
+                    assign.targetEntityId = reusedTargetId;
+                    int32_t invSlot = multi_action::IsAimedActionType(assign.actionType)
+                        ? bridge::FindTrooperInventorySlotForAction(assign.assignedTrooperId, assign.actionType)
+                        : 0;
+                    const bool applied = MutatePlan("ui_squad_singleop_apply", [&]() -> bool {
+                        if (!squad_formation::SetSingleOpAssignment(activeId, assign)) return false;
+                        if (g_callbacks.onAddNativeSequentialAction) {
+                            g_callbacks.onAddNativeSequentialAction(assign.assignedTrooperId, assignedWpIdx,
+                                                                    assign.actionType, invSlot, reusedTargetId);
+                        }
+                        return true;
+                    });
+                    if (!applied) {
+                        SetStatusToast(St("toast_singleop_failed"));
+                    } else {
+                        BroadcastSquads();
+                        SetStatusToast(St("toast_singleop_applied"));
+                    }
                 }
             }
         }
@@ -2862,7 +2891,8 @@ bool IsRealNativeActionType(int32_t actionType) {
            actionType != 6 && actionType != 19 && actionType != 50 && actionType != 51;
 }
 
-void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnapshot>& troopers, const ImVec2& display) {
+void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnapshot>& troopers,
+                                 const ImVec2& display, bool lmbEdge) {
     const ModConfig& cfg = config::Get();
     if (!cfg.enableMultiAction) {
         g_ui.worldOverlayHovered = false;
@@ -2870,13 +2900,12 @@ void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnaps
     }
 
     const int32_t gameTimeMs = bridge::GetGameTimeMs();
+    const bool imguiWantsMouse = sym::WantImGuiMouseCapture();
     const bool editable = (gameTimeMs == 0 || bridge::IsGamePaused()) && !g_ui.mainOpen;
+    const bool allowHit = editable && !imguiWantsMouse;
     ImVec2 mousePos{}, disp{};
     const bool hasMouse = sym::GetImGuiMousePos(mousePos, disp);
-    const bool focused = bridge::Api() && bridge::Api()->IsGameFocused();
-    const bool lmbDown = focused && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
-    const bool lmbEdge = editable && lmbDown && !g_ui.overlayLmbWasDown;
-    g_ui.overlayLmbWasDown = lmbDown;
+    const bool clickTriggered = allowHit && lmbEdge;
 
     bool anyHovered = false;
     std::string hoverHint;
@@ -2899,13 +2928,13 @@ void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnaps
     const float xHitR2 = xHitR * xHitR;
 
     auto hitCircle = [&](const ImVec2& c) -> bool {
-        if (!editable || !hasMouse) return false;
+        if (!allowHit || !hasMouse) return false;
         float dx = mousePos.x - c.x;
         float dy = mousePos.y - c.y;
         return (dx * dx + dy * dy) <= xHitR2;
     };
     auto hitBox = [&](float minX, float minY, float maxX, float maxY) -> bool {
-        if (!editable || !hasMouse) return false;
+        if (!allowHit || !hasMouse) return false;
         return mousePos.x >= minX && mousePos.x <= maxX && mousePos.y >= minY && mousePos.y <= maxY;
     };
 
@@ -2927,14 +2956,22 @@ void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnaps
             while (j < reals.size()) {
                 float dx = reals[j].origin.x - reals[j - 1].origin.x;
                 float dz = reals[j].origin.z - reals[j - 1].origin.z;
-                bool closePos = (dx * dx + dz * dz) <= (0.65f * 0.65f);
-                bool closeWp = (reals[j].wpIndex - reals[j - 1].wpIndex) <= 6;
+                const int32_t wpDiff = reals[j].wpIndex - reals[j - 1].wpIndex;
+                bool closePos = (dx * dx + dz * dz) <= (0.65f * 0.65f) && wpDiff <= 20;
+                bool closeWp = wpDiff <= 6;
                 if (closePos || closeWp) ++j;
                 else break;
             }
             const size_t count = j - i;
             if (count >= 2) {
                 const int32_t lastWp = reals[j - 1].wpIndex;
+                uint32_t clusterTargetId = 0;
+                for (size_t k = i; k < j; ++k) {
+                    if (reals[k].targetId != 0) {
+                        clusterTargetId = reals[k].targetId;
+                        break;
+                    }
+                }
                 // Hide strip once trooper has already passed the entire cluster during execution
                 if (!(gameTimeMs > 0 && lastWp >= 0 && t.currentWpIndex > lastWp + 1)) {
                     Vec3 centroid{};
@@ -3014,7 +3051,7 @@ void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnaps
                                 if (hitX) {
                                     hoverHint = St("ma_tip_remove_item");
                                     hoverHintPos = ImVec2{xc.x, stripMinY - 14.0f * uiScale};
-                                    if (lmbEdge && !pendingDelete && !openPopup) {
+                                    if (clickTriggered && !pendingDelete && !openPopup) {
                                         pendingDelete = true;
                                         delTrooperId = t.entityId;
                                         delWpIndex = act.wpIndex;
@@ -3024,7 +3061,7 @@ void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnaps
                                     std::string tipFmt = St("cluster_tip_edit_fmt");
                                     hoverHint = Fmt(tipFmt.c_str(), static_cast<int>(k + 1), i18n::ActionTypeLabel(act.type));
                                     hoverHintPos = ImVec2{bx, stripMinY - 14.0f * uiScale};
-                                    if (lmbEdge && !pendingDelete && !openPopup) {
+                                    if (clickTriggered && !pendingDelete && !openPopup) {
                                         openPopup = true;
                                         pendingPopup = ClusterPopupState{};
                                         pendingPopup.open = true;
@@ -3032,6 +3069,8 @@ void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnaps
                                         pendingPopup.trooperId = t.entityId;
                                         pendingPopup.wpIndex = act.wpIndex;
                                         pendingPopup.actionType = act.type;
+                                        pendingPopup.targetId = act.targetId;
+                                        pendingPopup.clusterTargetId = act.targetId != 0 ? act.targetId : clusterTargetId;
                                         pendingPopup.orderNum = static_cast<int32_t>(k + 1);
                                         pendingPopup.clusterSize = static_cast<int32_t>(count);
                                         if (k > 0) {
@@ -3106,13 +3145,14 @@ void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnaps
                                 anyHovered = true;
                                 hoverHint = St("cluster_tip_add");
                                 hoverHintPos = ImVec2{addCx, stripMinY - 14.0f * uiScale};
-                                if (lmbEdge && !pendingDelete && !openPopup) {
+                                if (clickTriggered && !pendingDelete && !openPopup) {
                                     openPopup = true;
                                     pendingPopup = ClusterPopupState{};
                                     pendingPopup.open = true;
                                     pendingPopup.addMode = true;
                                     pendingPopup.trooperId = t.entityId;
                                     pendingPopup.wpIndex = lastWp;
+                                    pendingPopup.clusterTargetId = clusterTargetId;
                                     pendingPopup.anchorScreen = ImVec2{addCx, placeBelow ? stripMaxY + 8.0f : stripMinY - 8.0f};
                                     pendingPopup.stripMinX = stripMinX;
                                     pendingPopup.stripMinY = stripMinY;
@@ -3148,6 +3188,9 @@ void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnaps
         }
     } else if (openPopup) {
         g_ui.clusterPopup = pendingPopup;
+    } else if (g_ui.clusterPopup.open && clickTriggered && !anyHovered) {
+        // Clicking empty map space outside both popup (WantCaptureMouse == false) and strips closes popup
+        g_ui.clusterPopup.open = false;
     }
 }
 
@@ -3232,15 +3275,24 @@ void RenderClusterEditorPopup(const std::vector<TrooperSnapshot>& troopers, cons
 
         if (!g_ui.clusterPopup.open) return;
 
+        auto isDoorSceneAction = [](int32_t at) -> bool {
+            return at == kActionDoorOpen || at == kActionDoorKick || at == kActionDoorClose ||
+                   at == kActionPlantExplosives || at == kActionPickLock || at == kActionSpyCamera ||
+                   at == kActionInteract;
+        };
+
         auto applyActionChoice = [&](int32_t newType, int32_t invItem) {
             bool ok = false;
+            const uint32_t tgt = isDoorSceneAction(newType)
+                ? (pop.targetId != 0 ? pop.targetId : pop.clusterTargetId)
+                : 0u;
             if (pop.addMode) {
                 ok = g_callbacks.onAddNativeSequentialAction &&
-                     g_callbacks.onAddNativeSequentialAction(pop.trooperId, pop.wpIndex, newType, invItem);
+                     g_callbacks.onAddNativeSequentialAction(pop.trooperId, pop.wpIndex, newType, invItem, tgt);
                 if (ok) SetStatusToast(St("toast_action_queued"));
             } else {
                 ok = g_callbacks.onModifyNativeAction &&
-                     g_callbacks.onModifyNativeAction(pop.trooperId, pop.wpIndex, pop.actionType, newType, invItem);
+                     g_callbacks.onModifyNativeAction(pop.trooperId, pop.wpIndex, pop.actionType, newType, invItem, tgt);
                 if (ok) SetStatusToast(St("toast_action_modified"));
             }
             g_ui.clusterPopup.open = false;
@@ -3261,7 +3313,7 @@ void RenderClusterEditorPopup(const std::vector<TrooperSnapshot>& troopers, cons
             }
         }
 
-        // Common Tactical Actions
+        // Common Tactical Actions (show door/scene interactions only when cluster has a valid target entity)
         UiSeparator();
         UiText(St(pop.addMode ? "cluster_section_add_action" : "cluster_section_modify_to"));
         static constexpr int32_t kQuickActions[] = {
@@ -3272,6 +3324,7 @@ void RenderClusterEditorPopup(const std::vector<TrooperSnapshot>& troopers, cons
         };
         FlowRow actRow(kPopupW - 24.0f, 5.0f);
         for (int32_t at : kQuickActions) {
+            if (isDoorSceneAction(at) && pop.clusterTargetId == 0 && pop.targetId == 0) continue;
             std::string label = i18n::ActionTypeLabel(at);
             if (!pop.addMode && at == pop.actionType) label = "[" + label + "]";
             if (actRow.Button(label, "cl_act_" + std::to_string(at))) {
@@ -3283,14 +3336,14 @@ void RenderClusterEditorPopup(const std::vector<TrooperSnapshot>& troopers, cons
     if (!keepOpen) g_ui.clusterPopup.open = false;
 }
 
-void RenderWorldOverlays(const std::vector<TrooperSnapshot>& troopers, const ImVec2& display) {
+void RenderWorldOverlays(const std::vector<TrooperSnapshot>& troopers, const ImVec2& display, bool lmbEdge) {
     Draw2D d = AcquireDraw2D();
     if (!d || !d.HasAny()) {
         g_ui.worldOverlayHovered = false;
         return;
     }
     DrawSquadOverlays(d, troopers, display);
-    DrawSequentialClusterStrips(d, troopers, display);
+    DrawSequentialClusterStrips(d, troopers, display, lmbEdge);
     DrawSyncOverlays(d, troopers, display);
 }
 
@@ -3691,6 +3744,17 @@ void Init() {
     g_ui.selectedSlotId = QuickSlotId(0);
 }
 
+void OnMapLoaded() {
+    g_ui.worldOverlayHovered = false;
+    g_ui.clusterPopup = ClusterPopupState{};
+    g_ui.barrierDraft.clear();
+    g_ui.spacingRegenPending = false;
+    g_ui.spacingUndoOpen = false;
+    g_ui.activeSquadSeen = 0xFFFFFFFFu;
+    g_ui.slotsCache.clear();
+    g_ui.slotsNextRefresh = Clock::time_point{};
+}
+
 void SetCallbacks(UiCallbacks callbacks) {
     g_callbacks = std::move(callbacks);
 }
@@ -3735,6 +3799,13 @@ void RenderFrame(const std::vector<TrooperSnapshot>& troopers, const HoverPathIn
     EnsureSelectedTrooper(troopers);
     const ImVec2 display = DisplaySize();
 
+    // Always synchronize LMB edge tracker every frame (including while Esc menu is open)
+    // so returning from the Esc menu never triggers a phantom click edge on the first frame.
+    const bool focused = bridge::Api() && bridge::Api()->IsGameFocused();
+    const bool lmbDown = focused && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+    const bool lmbEdge = !gameMenuOpen && lmbDown && !g_ui.overlayLmbWasDown;
+    g_ui.overlayLmbWasDown = lmbDown;
+
     if (gameMenuOpen) {
         g_ui.worldOverlayHovered = false;
         g_ui.clusterPopup.open = false;
@@ -3742,7 +3813,7 @@ void RenderFrame(const std::vector<TrooperSnapshot>& troopers, const HoverPathIn
 
     // Hide all world overlays, HUD speed bar, hover tooltip, and toasts whenever Esc / game menu is open.
     if (!gameMenuOpen) {
-        if (cfg.showOverlayBadges) RenderWorldOverlays(troopers, display);
+        if (cfg.showOverlayBadges) RenderWorldOverlays(troopers, display, lmbEdge);
         if (cfg.showHudSpeedBar) RenderHudSpeedBar(currentSpeed, isCoop, isHost, display);
         if (g_ui.clusterPopup.open) RenderClusterEditorPopup(troopers, display);
     }

@@ -27,7 +27,7 @@
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION,
                       "Tactical Planning Suite",
-                      "1.2.1",
+                      "1.2.2",
                       "TacticalOps",
                       "https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066",
                       116);
@@ -52,6 +52,7 @@ struct PendingNativeActionReq {
     int32_t invItem = 0;
     uint32_t targetId = 0;
     bool showToast = true;
+    int32_t goCode = 0;
 };
 std::vector<PendingNativeActionReq> g_pendingNativeActions;
 
@@ -425,6 +426,10 @@ bool PeekBitPackerString(const void* packer, int skipBytes, std::string& outStr)
     uint8_t* pData = tps::sym::BitPacker_m_pData(packer);
     int32_t dataSize = tps::sym::BitPacker_m_dataSize(packer);
     int32_t cursor = tps::sym::BitPacker_m_cursor(packer);
+    // Match BitPacker::ReadString byte-alignment when bitCursor != 0
+    if (tps::sym::BitPacker_m_bitCursor.Resolved() && tps::sym::BitPacker_m_bitCursor(packer) != 0) {
+        ++cursor;
+    }
     if (!pData || dataSize <= 0 || cursor < 0 || cursor + skipBytes >= dataSize) {
         return false;
     }
@@ -488,7 +493,7 @@ void ProcessPendingNativeActions(const std::vector<tps::TrooperSnapshot>& troope
         for (const auto& req : batch) {
             int32_t assignedWp = -1;
             if (tps::bridge::CreateNativeSequentialAction(
-                    req.trooperId, req.afterWpIndex, req.actionType, req.invItem, req.targetId, &assignedWp)) {
+                    req.trooperId, req.afterWpIndex, req.actionType, req.invItem, req.targetId, &assignedWp, req.goCode)) {
                 createdAny = true;
                 lastCreatedType = req.actionType;
                 if (req.showToast) showToast = true;
@@ -545,7 +550,7 @@ int Pre_ActionWPClientOnChangeAction(DK2ML_Regs* regs, void*) {
     }
 
     g_pendingNativeActions.push_back(PendingNativeActionReq{
-        existing.ownerId, existing.wpIndex, newType, invItem, targetId, true
+        existing.ownerId, existing.wpIndex, newType, invItem, targetId, true, 0
     });
     return DK2ML_SKIP_ORIGINAL;
 }
@@ -605,9 +610,10 @@ int Pre_ActionWPClientRequestCreation(DK2ML_Regs* regs, void*) {
         return DK2ML_CALL_ORIGINAL;
     }
 
-    // At path end: defer to OnFrame so we can safely append one clear 0.22m micro-step and create natively
+    // Defer to OnFrame so CreateNativeSequentialAction can subdivide sparse segments at zoom-scaled
+    // minSpacing or append a tight micro-step at the path end cleanly!
     g_pendingNativeActions.push_back(PendingNativeActionReq{
-        incoming.ownerId, existingWpIdx, incoming.type, incoming.inventoryItem, incoming.targetId, true
+        incoming.ownerId, existingWpIdx, incoming.type, incoming.inventoryItem, incoming.targetId, true, incoming.gocode
     });
     return DK2ML_SKIP_ORIGINAL;
 }
@@ -664,7 +670,7 @@ int Pre_GameServerUpdate(DK2ML_Regs* regs, void*) {
 
 int Pre_HumanServerUpdateWaypointsMove(DK2ML_Regs* regs, void*) {
     void* hs = dk2ml::Arg<void*>(regs, 0);
-    if (!hs) return DK2ML_CALL_ORIGINAL;
+    if (!hs || dk2ml::IsReplaying(g_api)) return DK2ML_CALL_ORIGINAL;
 
     const auto& cfg = tps::config::Get();
     if (!cfg.enableSyncPoints) return DK2ML_CALL_ORIGINAL;
@@ -702,11 +708,10 @@ int Pre_GameServerNetOnClientCommand(DK2ML_Regs* regs, void*) {
         return DK2ML_SKIP_ORIGINAL;
     }
 
-    uint32_t allMask = static_cast<uint32_t>(tps::sym::NetMaskAll.Get());
+    // Never relay control frames (including Hello) with allMask: unmodded peers would see raw frames in chat!
+    // HandleIncomingServerChat already registered senderIdx in GetModdedPeerMask(); relay strictly to known modded peers.
     uint32_t senderBit = (senderIdx < 4u) ? (1u << senderIdx) : 0u;
-    uint32_t targetMask = (decoded && env.type == tps::net::MsgType::Hello)
-        ? (allMask & ~senderBit)
-        : (tps::net::GetModdedPeerMask() & ~senderBit);
+    uint32_t targetMask = tps::net::GetModdedPeerMask() & ~senderBit;
 
     if (targetMask != 0) {
         tps::bridge::RelayServerModFrame(server, senderIdx, targetMask, frame);
@@ -726,6 +731,19 @@ int Pre_GameClientNetProcessCommand(DK2ML_Regs* regs, void*) {
 
     tps::net::HandleIncomingClientChat(frame.c_str());
     return DK2ML_SKIP_ORIGINAL;
+}
+
+// v1.2.2: Scale engine Path/ActionWP visual icons AND clickable hitbox radii proportionally
+// when zoomed closer than vanilla minimum camera height, preserving constant vanilla screen-space size.
+void Post_GameRendererGetPathUIScale(DK2ML_Regs* regs, void*) {
+    if (!tps::config::Get().enableExtendedZoom) return;
+    const float zoomScale = tps::bridge::GetCurrentActionNodeZoomScale();
+    if (zoomScale < 0.999f) {
+        const float cur = DK2ML_ResultFloat(regs);
+        if (std::isfinite(cur) && cur > 0.0f) {
+            DK2ML_SetResultFloat(regs, std::max(0.015f, cur * zoomScale));
+        }
+    }
 }
 
 // ============================================================================
@@ -792,12 +810,14 @@ void OnMapLoaded(const DK2ML_Event*, void*) {
     g_pendingNativeActions.clear();
     g_squadLiveTrack.clear();
     g_pendingRestoreSync = false;
+    g_planMutateDepth = 0;
     tps::sync_points::Reset();
     tps::squad_formation::Reset();
     // Preserve the player's chosen speed multiplier across mission restarts and map switches!
     tps::plan_history::Reset(50);
     tps::bridge::ResetIconCache();
     tps::bridge::ApplyExtendedCameraZoom(false, 1.0f, /*resetBaseline=*/true);
+    tps::ui::OnMapLoaded();
     g_speedOverridden = false;
 
     std::string mapKey = tps::bridge::GetCurrentMapKey();
@@ -867,8 +887,11 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
     int slot = tps::plan_staging::GetActiveQuickSlot();
     std::string slotId = "quick_" + std::to_string(slot + 1);
     if (g_keyQuickSave.CheckPlain(g_api, cfg.vkQuickSavePlan, cfg.enablePlanStaging && allowPlain)) {
+        char slotDisp[64];
+        const char* slotFmt = tps::i18n::Tr("plan_slot_display_fmt");
+        std::snprintf(slotDisp, sizeof(slotDisp), (slotFmt && slotFmt[0]) ? slotFmt : "Slot %d", slot + 1);
         if (tps::plan_staging::CaptureAndSaveCurrentPlan(
-                slotId, "Slot " + std::to_string(slot + 1), troopers,
+                slotId, slotDisp, troopers,
                 tps::multi_action::GetAllQueues(),
                 tps::sync_points::GetAllRules(),
                 tps::squad_formation::GetAllSquads())) {
@@ -924,6 +947,7 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
             auto refreshed = tps::bridge::CollectClientTroopers();
             RefreshAllSquadLeaderHashes(refreshed);
             CommitCurrentState("quick_load");
+            g_pendingRestoreSync = true;
             BeginPlanningSettleWindow(350);
             tps::net::Broadcast(tps::net::MsgType::SyncRuleSync, tps::sync_points::EncodeAllRules());
             tps::net::Broadcast(tps::net::MsgType::SquadSync, tps::squad_formation::EncodeAllSquads());
@@ -982,19 +1006,29 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
                 }
                 uint32_t mergeSyncId = 0;
                 if (!participants.empty()) {
+                    char mergeLbl[128];
+                    const char* mFmt = tps::i18n::Tr("sync_merge_barrier_label_fmt");
+                    std::snprintf(mergeLbl, sizeof(mergeLbl), (mFmt && mFmt[0]) ? mFmt : "%s Merge", sq->name.c_str());
                     mergeSyncId = tps::sync_points::CreateAllReachBarrierRule(
-                        sq->name + " Merge", participants, 0);
+                        mergeLbl, participants, 0);
                 }
-                tps::squad_formation::MarkMergePoint(sid, wpIdx, true, mergeSyncId);
-                if (mergeSyncId != 0) {
-                    tps::net::Broadcast(tps::net::MsgType::SyncRuleSync, tps::sync_points::EncodeAllRules());
+                if (!tps::squad_formation::MarkMergePoint(sid, wpIdx, true, mergeSyncId)) {
+                    if (mergeSyncId != 0) tps::sync_points::DeleteRule(mergeSyncId);
+                    tps::ui::SetStatusToast(tps::i18n::Tr("toast_merge_failed"));
+                } else {
+                    if (mergeSyncId != 0) {
+                        tps::net::Broadcast(tps::net::MsgType::SyncRuleSync, tps::sync_points::EncodeAllRules());
+                    }
+                    tps::net::Broadcast(tps::net::MsgType::SquadSync, tps::squad_formation::EncodeAllSquads());
+                    RegenerateSquadPaths(sid, troopers, false, "hotkey_split_merge");
+                    CommitCurrentState("hotkey_split_merge");
                 }
             } else {
                 tps::squad_formation::MarkSplitPoint(sid, wpIdx);
+                tps::net::Broadcast(tps::net::MsgType::SquadSync, tps::squad_formation::EncodeAllSquads());
+                RegenerateSquadPaths(sid, troopers, false, "hotkey_split_merge");
+                CommitCurrentState("hotkey_split_merge");
             }
-            tps::net::Broadcast(tps::net::MsgType::SquadSync, tps::squad_formation::EncodeAllSquads());
-            RegenerateSquadPaths(sid, troopers, false, "hotkey_split_merge");
-            CommitCurrentState("hotkey_split_merge");
         }
     }
 
@@ -1281,8 +1315,9 @@ void OnFrame(const DK2ML_Event*, void*) {
                         while (j < reals.size()) {
                             float dx = reals[j]->origin.x - reals[j - 1]->origin.x;
                             float dz = reals[j]->origin.z - reals[j - 1]->origin.z;
-                            bool closePos = (dx * dx + dz * dz) <= (0.65f * 0.65f);
-                            bool closeWp = (reals[j]->wpIndex - reals[j - 1]->wpIndex) <= 6;
+                            const int32_t wpDiff = reals[j]->wpIndex - reals[j - 1]->wpIndex;
+                            bool closePos = (dx * dx + dz * dz) <= (0.65f * 0.65f) && wpDiff <= 20;
+                            bool closeWp = wpDiff <= 6;
                             if (closePos || closeWp) ++j;
                             else break;
                         }
@@ -1364,6 +1399,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
             RefreshAllSquadLeaderHashes(live);
             CommitCurrentState(reason);
             if (reason.rfind("ui_plan_load", 0) == 0) {
+                g_pendingRestoreSync = true;
                 BeginPlanningSettleWindow(350);
             }
         }
@@ -1377,19 +1413,19 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         SyncOptionsFromConfig();
         if (!g_configDir.empty()) tps::config::Save(g_configDir);
     };
-    cbs.onAddNativeSequentialAction = [](uint32_t trooperId, int32_t afterWpIndex, int32_t actionType, int32_t invItem) -> bool {
+    cbs.onAddNativeSequentialAction = [](uint32_t trooperId, int32_t afterWpIndex, int32_t actionType, int32_t invItem, uint32_t targetId) -> bool {
         if (trooperId == 0 || !IsQueueableRealActionType(actionType)) return false;
         g_pendingNativeActions.push_back(PendingNativeActionReq{
-            trooperId, afterWpIndex, actionType, invItem, 0, true
+            trooperId, afterWpIndex, actionType, invItem, targetId, true, 0
         });
         return true;
     };
-    cbs.onModifyNativeAction = [](uint32_t trooperId, int32_t wpIndex, int32_t oldType, int32_t newType, int32_t invItem) -> bool {
+    cbs.onModifyNativeAction = [](uint32_t trooperId, int32_t wpIndex, int32_t oldType, int32_t newType, int32_t invItem, uint32_t targetId) -> bool {
         if (trooperId == 0 || !IsQueueableRealActionType(newType)) return false;
         auto live = tps::bridge::CollectClientTroopers();
         EnsureCurrentBaseline(live, "ui_modify_native_action");
         ScopedBoolGuard guard(g_modMountingAction);
-        if (tps::bridge::ModifyNativeActionInPlace(trooperId, wpIndex, oldType, newType, invItem)) {
+        if (tps::bridge::ModifyNativeActionInPlace(trooperId, wpIndex, oldType, newType, invItem, targetId)) {
             BeginPlanningSettleWindow(250);
             return true;
         }
@@ -1464,8 +1500,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         o.type = DK2ML_OPTION_FLOAT;
         o.label = "队形间距 / Formation Spacing";
         o.value = &cfg.defaultFormationSpacing;
-        o.min = 0.8f;
-        o.max = 2.5f;
+        o.min = 0.6f;
+        o.max = 3.0f;
         o.format = "%.2f m";
         o.onChange = OnOptionChanged;
         addOpt(o);
@@ -1557,6 +1593,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         dk2ml::Hook(api, tps::sym::ActionWP_Client_OnChangeAction,
                     Pre_ActionWPClientOnChangeAction, nullptr);
     }
+    if (tps::sym::GameRenderer_GetPathUIScale.Resolved()) {
+        dk2ml::Hook(api, tps::sym::GameRenderer_GetPathUIScale,
+                    nullptr, Post_GameRendererGetPathUIScale);
+    }
     dk2ml::Hook(api, tps::sym::GameServer_Net_OnClientCommand, Pre_GameServerNetOnClientCommand, nullptr);
     dk2ml::Hook(api, tps::sym::GameClient_Net_ProcessCommand, Pre_GameClientNetProcessCommand, nullptr);
 
@@ -1567,11 +1607,18 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     }
 
     {
-        char symBuf[256];
+        char symBuf[320];
         std::snprintf(symBuf, sizeof(symBuf),
-                      "Tactical Planning Suite v1.2.1 initialized (OnDelete=%d SetProj=%d CamFields=%d/%d/%d/%d/%d/%d).",
+                      "Tactical Planning Suite v1.2.2 initialized (OnDelete=%d SetProj=%d PathUIScale=%d SetTransform=%d ActPos=%d Scale=%d RO2D=%d/%d/%d CamFields=%d/%d/%d/%d/%d/%d).",
                       tps::sym::ActionWP_Client_OnDelete.Resolved() ? 1 : 0,
                       tps::sym::Camera_SetProjectionPerspective.Resolved() ? 1 : 0,
+                      tps::sym::GameRenderer_GetPathUIScale.Resolved() ? 1 : 0,
+                      tps::sym::Entity_Common_SetTransform.Resolved() ? 1 : 0,
+                      tps::sym::Camera_m_actualPos.Resolved() ? 1 : 0,
+                      tps::sym::Entity_Common_m_scale.Resolved() ? 1 : 0,
+                      tps::sym::Entity_Client_m_pRenderObject2D.Resolved() ? 1 : 0,
+                      tps::sym::RenderObject2D_scale.Resolved() ? 1 : 0,
+                      tps::sym::RenderObject2D_bNeedsUpdate.Resolved() ? 1 : 0,
                       tps::sym::Camera_m_minHeight.Resolved() ? 1 : 0,
                       tps::sym::Camera_m_bounds.Resolved() ? 1 : 0,
                       tps::sym::Camera_m_nearPlane.Resolved() ? 1 : 0,

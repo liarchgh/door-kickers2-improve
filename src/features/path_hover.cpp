@@ -105,7 +105,7 @@ void ApplyNativeActionsAt(const TrooperSnapshot& trooper,
                           int32_t targetWpIndex,
                           HoverPathInfo& info) {
     for (const auto& action : trooper.actions) {
-        if (action.wpIndex != wpIndex) continue;
+        if (action.wpIndex != wpIndex || (action.flags & 0x1u) != 0) continue;
         ApplyActionState(action.type, info);
         if (wpIndex == targetWpIndex && action.gocode != 0) {
             info.pendingGoCode = action.gocode;

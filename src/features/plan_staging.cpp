@@ -1329,7 +1329,20 @@ std::vector<SlotSummary> ListSlotsForCurrentMap() {
             summary.displayName = plan.displayName;
             summary.savedAtIso = plan.savedAtIso;
             summary.trooperCount = plan.troopers.size();
-            summary.multiActionCount = plan.multiActions.size();
+            if (!plan.multiActions.empty()) {
+                summary.multiActionCount = plan.multiActions.size();
+            } else {
+                size_t nativeActionCount = 0;
+                for (const auto& tp : plan.troopers) {
+                    for (const auto& a : tp.nativeActions) {
+                        if (a.type > 0 && a.type != 4 && a.type != 5 && a.type != 6 &&
+                            a.type != 19 && a.type != 50 && a.type != 51 && (a.flags & 0x1u) == 0) {
+                            ++nativeActionCount;
+                        }
+                    }
+                }
+                summary.multiActionCount = nativeActionCount;
+            }
             summary.syncRuleCount = plan.syncRules.size();
             summary.squadCount = plan.squads.size();
             result.push_back(std::move(summary));

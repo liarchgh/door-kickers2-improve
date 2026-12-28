@@ -45,6 +45,8 @@ extern dk2ml::Fn<void(void* awpClient, int32_t actionType, int32_t invItem, uint
 extern dk2ml::Fn<void(void* awpClient)> ActionWP_Client_RequestActionWaypointCreation;
 extern dk2ml::Fn<void(void* awpClient)> ActionWP_Client_OnDelete;
 extern dk2ml::Fn<void(void* cam, float width, float height, float fovDegrees, float nearPlane, float farPlane)> Camera_SetProjectionPerspective;
+extern dk2ml::Fn<float(const void* renderer, float baseSize, float maxMultiplier)> GameRenderer_GetPathUIScale;
+extern dk2ml::Fn<void(void* entity, const Vec3* origin, const float* rot3x3, float scale)> Entity_Common_SetTransform;
 
 // Human_Server & ActionWP_Server functions (x64 ABI: structs > 8 bytes pass via const T*)
 extern dk2ml::Fn<void(void* human, int dt)> Human_Server_UpdateWaypointsMove;
@@ -112,6 +114,7 @@ extern dk2ml::Field<int32_t> GameClient_m_viewport;
 extern dk2ml::Field<float> GameServer_m_gameSpeed;
 extern dk2ml::Field<Mat4> Camera_m_matView;
 extern dk2ml::Field<Mat4> Camera_m_matProjection;
+extern dk2ml::Field<Vec3> Camera_m_actualPos;
 extern dk2ml::Field<float> Camera_m_minHeight;
 extern dk2ml::Field<Vec3> Camera_m_bounds;
 extern dk2ml::Field<float> Camera_m_nearPlane;
@@ -123,12 +126,20 @@ extern dk2ml::Field<const char*> Map_m_szName;
 extern dk2ml::Field<uint8_t*> BitPacker_m_pData;
 extern dk2ml::Field<int32_t> BitPacker_m_dataSize;
 extern dk2ml::Field<int32_t> BitPacker_m_cursor;
+extern dk2ml::Field<int32_t> BitPacker_m_bitCursor;
 extern dk2ml::Field<uint32_t> sClient_index;
 
 // Fields: Entity / Human / ActionWP / Waypoints / Equipment
 extern dk2ml::Field<uint32_t> Entity_Common_m_id;
 extern dk2ml::Field<float> Entity_Common_m_health;
 extern dk2ml::Field<Vec3> Entity_Common_m_origin;
+extern dk2ml::Field<Vec3> Entity_Common_m_left;
+extern dk2ml::Field<Vec3> Entity_Common_m_up;
+extern dk2ml::Field<Vec3> Entity_Common_m_forward;
+extern dk2ml::Field<float> Entity_Common_m_scale;
+extern dk2ml::Field<void*> Entity_Client_m_pRenderObject2D;
+extern dk2ml::Field<bool> RenderObject2D_bNeedsUpdate;
+extern dk2ml::Field<Vec2> RenderObject2D_scale;
 extern dk2ml::Field<uint8_t> Human_Client_m_humanId;
 extern dk2ml::Field<uint32_t> Human_Client_m_ownerMask;
 extern dk2ml::Field<bool> Human_Client_m_isCrouched;
@@ -231,6 +242,7 @@ bool GetImGuiMousePos(ImVec2& outPos, ImVec2& outDisplay);
 bool GetCurrentImGuiWindowSize(ImVec2& outSize);
 bool GetCurrentImGuiCursorScreenPos(ImVec2& outPos);
 bool WantImGuiKeyboardCapture();
+bool WantImGuiMouseCapture();
 bool ShouldCaptureImGuiInput(bool anyInteractiveWindowOpen, bool waitingKeyBind);
 
 } // namespace tps::sym

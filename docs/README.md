@@ -1,4 +1,4 @@
-# 战术规划增强套件 / Tactical Planning Suite (v1.2.0 Beta)
+# 战术规划增强套件 / Tactical Planning Suite (v1.2.2 Beta)
 
 > **⚠️ 测试版声明**：本 Mod 目前为**测试版**，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。
 
@@ -11,7 +11,7 @@
 ## 核心功能
 
 1. **规划路线暂存、读取与撤销/重做（`Ctrl+Z` / `Ctrl+Y`）**：按地图独立保存与读取完整战术规划（5 个快速槽位 + 自定义命名槽位），完整保留路线、原生动作、多顺序操作队列（含 `hasNativeFirst` 原生首项标记）、自定义同步点与编队信息，支持全队或单干员恢复；新增 50 步规划撤销/重做历史栈，支持回退手动拖线、编队生成/调参、多操作与同步点修改。
-2. **单点多顺序操作（原生微延迟路径动作 + 放大上限提升）**：在已有操作的路径节点再次放置新操作时，自动保留第 1 项并在路径微间隔后续节点生成**100% 原生动作**（若在路径末端自动微延伸 0.22m）；投掷物直接呼出原版影响范围圈、弹道反弹预览与拖拽落点，**重开任务原生完整记忆**、联机原生同步；同时默认将相机最大放大倍数提升至 **3.0x**（F9 设置页支持 `1.0x ~ 5.0x` 调节），轻松选中相邻动作节点。
+2. **单点多顺序操作（原生超紧凑微偏移 + 缩放等比节点自适应 + 场内交互条）**：在已有操作的路径节点再次放置新操作时，自动保留第 1 项并按最大放大倍数联动的超紧凑最小间隔（默认 3x 下约 `0.107m`，5x 下约 `0.065m`）自动加密插点生成 **100% 原生动作**；投掷物自带原版爆炸/致盲影响范围圈、弹道反弹预览与拖拽落点，**重开任务原生完整记忆**、联机原生同步；同时默认提供 **3.0x** 相机最大放大扩展（`1.0x ~ 5.0x` 可调），突破原版最小缩放高度后每个原生动作节点的视觉图标与可点击范围同步等比缩小（保持与原版默认最小高度一致的屏幕大小），放大后多操作彻底分离可直接在地图上逐个点选；1x 下上方亦浮动显示「顺序动作簇交互条」（`#1/#2/#3/+`）支持一键删除、就地修改与前后调序。
 3. **组队协同行动（V2 平滑算法 + 即时同步）**：默认按住 **`Alt + 左键`** 点击干员编队（可在 F9 设置页或 Modloader 选项自定义为 `Alt` / `Ctrl` / `Shift`），组队瞬间自动为队友生成平滑跟随路径；修改队形（纵队、双列纵队、横队、楔形、交错纵队）、间距、分兵/汇合或拖动队长路径时自动实时重算且可一键 `Ctrl+Z` 回退；V2 弧长平滑算法彻底消除转弯掉头、折返与无意义抖动；单人交互支持自动择优或手动指定。
 4. **多种自定义同步点**：突破原版 4 个行动代号限制，支持无限编号同步点（`S1..Sn`）：单向等待他人到达某节点、多人/全员到达屏障同步及 0~10 秒可选延时。
 5. **倍速模式**：支持 `0.25x ~ 4.0x` 多档倍速切换与顶部紧凑 HUD 倍速条，兼容原版慢动作与回放，支持联机倍速同步与房主权限控制。
@@ -52,7 +52,7 @@
 
 ---
 
-## Tactical Planning Suite (English, v1.2.0 Beta)
+## Tactical Planning Suite (English, v1.2.2 Beta)
 
 > **⚠️ BETA / WIP NOTICE**: This mod is currently a **beta build under active development** and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Bug reports and feedback are welcome.
 
@@ -65,7 +65,7 @@ A native C++17 tactical planning and quality-of-life mod for **Door Kickers 2: T
 ### Features
 
 1. **Plan Staging, Recall & Undo/Redo (`Ctrl+Z` / `Ctrl+Y`)** — Save and restore full tactical plans per map (5 quick slots + custom named slots) with trooper-name fallback across restarts, plus a 50-step planning Undo/Redo history stack covering manual path edits, squad formation/parameter edits, multi-action queues, sync rules, and plan recalls.
-2. **Native Sequential Multi-Action Waypoints & Extended Camera Zoom-In** — Placing another action on an occupied waypoint keeps Action #1 intact and creates a **100% native action** at the next micro-spaced waypoint (`+0.22m` micro-extension if at the path end). Throwables natively show full blast/stun radius rings and bounce arcs, Mission Restart natively retains every action, and Co-op syncs natively; camera max zoom-in is raised to **3.0x** (`1.0x–5.0x` configurable) so adjacent action nodes are effortless to click.
+2. **Native Sequential Multi-Action Waypoints + Zoom-Proportional Node Scaling & Cluster Strip** — Placing another action on an occupied waypoint preserves Action #1 and inserts a **100% native action** at an ultra-tight zoom-scaled spacing (`~0.107m` at 3x, `~0.065m` at 5x), inheriting native throwable blast/stun radius rings, Restart Mission persistence, and Co-op sync. Camera max zoom-in is boosted to **3.0x** (`1.0x–5.0x`), and zooming past vanilla minimum height scales every native action node's visual icon AND clickable hitbox proportionally (keeping constant vanilla screen size) so adjacent actions separate cleanly for direct map clicking, complemented by an in-world floating Cluster Strip (`#1/#2/#3/+`) for instant 1x editing, reordering, and deletion.
 3. **Squad & Formation V2 (Rebindable Hotkey + Live Smooth Routing)** — Hold **`Alt + Left Click`** (rebindable to `Alt` / `Ctrl` / `Shift`) to form squads and immediately generate smooth follower paths; editing formation, spacing, split/merge, or dragging the leader's path updates follower paths live (undoable via `Ctrl+Z`). V2 arc-length routing eliminates spins, U-turns, and jitter; supports Split/Merge barriers and Auto/Manual single-operator interactions.
 4. **Custom Sync Points** — Unlimited custom sync rules (`S1..Sn`): one-way Wait-For-Target, multi-trooper All-Reach Barriers, and optional 0–10s post-arrival delay.
 5. **Game Speed Multiplier** — Adjust simulation speed from `0.25x` to `4.0x` with hotkeys and HUD controls, synchronized in co-op.

@@ -41,6 +41,8 @@ dk2ml::Fn<void(void*, int32_t, int32_t, uint32_t)> ActionWP_Client_OnChangeActio
 dk2ml::Fn<void(void*)> ActionWP_Client_RequestActionWaypointCreation{"?RequestActionWaypointCreation@ActionWP_Client@@QEAAXXZ", dk2ml::Optional};
 dk2ml::Fn<void(void*)> ActionWP_Client_OnDelete{"?OnDelete@ActionWP_Client@@QEAAXXZ", dk2ml::Optional};
 dk2ml::Fn<void(void*, float, float, float, float, float)> Camera_SetProjectionPerspective{"?SetProjectionPerspective@Camera@@QEAAXMMMMM@Z", dk2ml::Optional};
+dk2ml::Fn<float(const void*, float, float)> GameRenderer_GetPathUIScale{"GameRenderer::GetPathUIScale", dk2ml::Optional};
+dk2ml::Fn<void(void*, const Vec3*, const float*, float)> Entity_Common_SetTransform{"?SetTransform@Entity_Common@@QEAAXAEBVVector3@@AEBVMatrix3@@M@Z", dk2ml::Optional};
 
 // Human_Server & ActionWP_Server functions (x64 ABI hidden pointer for 84-byte RawActionWP)
 dk2ml::Fn<void(void*, int)> Human_Server_UpdateWaypointsMove{"Human_Server::UpdateWaypointsMove"};
@@ -108,6 +110,7 @@ dk2ml::Field<int32_t> GameClient_m_viewport{"GameClient", "m_viewport"};
 dk2ml::Field<float> GameServer_m_gameSpeed{"GameServer", "m_gameSpeed"};
 dk2ml::Field<Mat4> Camera_m_matView{"Camera", "m_matView"};
 dk2ml::Field<Mat4> Camera_m_matProjection{"Camera", "m_matProjection"};
+dk2ml::Field<Vec3> Camera_m_actualPos{"Camera", "m_actualPos", dk2ml::Optional};
 dk2ml::Field<float> Camera_m_minHeight{"Camera", "m_minHeight", dk2ml::Optional};
 dk2ml::Field<Vec3> Camera_m_bounds{"Camera", "m_bounds", dk2ml::Optional};
 dk2ml::Field<float> Camera_m_nearPlane{"Camera", "m_nearPlane", dk2ml::Optional};
@@ -119,12 +122,20 @@ dk2ml::Field<const char*> Map_m_szName{"Map", "m_szName"};
 dk2ml::Field<uint8_t*> BitPacker_m_pData{"BitPacker", "m_pData"};
 dk2ml::Field<int32_t> BitPacker_m_dataSize{"BitPacker", "m_dataSize"};
 dk2ml::Field<int32_t> BitPacker_m_cursor{"BitPacker", "m_cursor"};
+dk2ml::Field<int32_t> BitPacker_m_bitCursor{"BitPacker", "m_bitCursor", dk2ml::Optional};
 dk2ml::Field<uint32_t> sClient_index{"sClient", "index"};
 
 // Fields: Entity / Human / ActionWP / Waypoints / Equipment
 dk2ml::Field<uint32_t> Entity_Common_m_id{"Entity_Common", "m_id"};
 dk2ml::Field<float> Entity_Common_m_health{"Entity_Common", "m_health"};
 dk2ml::Field<Vec3> Entity_Common_m_origin{"Entity_Common", "m_origin"};
+dk2ml::Field<Vec3> Entity_Common_m_left{"Entity_Common", "m_left", dk2ml::Optional};
+dk2ml::Field<Vec3> Entity_Common_m_up{"Entity_Common", "m_up", dk2ml::Optional};
+dk2ml::Field<Vec3> Entity_Common_m_forward{"Entity_Common", "m_forward", dk2ml::Optional};
+dk2ml::Field<float> Entity_Common_m_scale{"Entity_Common", "m_scale", dk2ml::Optional};
+dk2ml::Field<void*> Entity_Client_m_pRenderObject2D{"Entity_Client", "m_pRenderObject2D", dk2ml::Optional};
+dk2ml::Field<bool> RenderObject2D_bNeedsUpdate{"RenderObject2D", "bNeedsUpdate", dk2ml::Optional};
+dk2ml::Field<Vec2> RenderObject2D_scale{"RenderObject2D", "scale", dk2ml::Optional};
 dk2ml::Field<uint8_t> Human_Client_m_humanId{"Human_Client", "m_humanId"};
 dk2ml::Field<uint32_t> Human_Client_m_ownerMask{"Human_Client", "m_ownerMask"};
 dk2ml::Field<bool> Human_Client_m_isCrouched{"Human_Client", "m_isCrouched"};
@@ -296,6 +307,15 @@ bool WantImGuiKeyboardCapture() {
     void* ctx = *GImGui;
     if (!ctx) return false;
     return dk2ml::At<bool>(ctx, ImGuiContext_IO.Offset() + ImGuiIO_WantCaptureKeyboard.Offset());
+}
+
+bool WantImGuiMouseCapture() {
+    if (!GImGui.Resolved() || !ImGuiContext_IO.Resolved() || !ImGuiIO_WantCaptureMouse.Resolved()) {
+        return false;
+    }
+    void* ctx = *GImGui;
+    if (!ctx) return false;
+    return dk2ml::At<bool>(ctx, ImGuiContext_IO.Offset() + ImGuiIO_WantCaptureMouse.Offset());
 }
 
 bool ShouldCaptureImGuiInput(bool anyInteractiveWindowOpen, bool waitingKeyBind) {

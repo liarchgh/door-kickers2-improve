@@ -123,6 +123,21 @@ door-kickers-mod/
     1. **自动聚簇识别**：自动将干员路径上相邻距离 `<= 0.65m` 或节点差 `<= 6` 的 `>= 2` 个真实原生动作识别为一个「顺序动作簇」，悬停路线 Tooltip 同步列出簇内全部动作顺序。
     2. **场内浮动交互条（Cluster Strip）**：在每个动作簇上方浮动绘制带连线的顺序徽章条（`#1`、`#2`、`#3`… 原生游戏图标 + 右上角红叉 `×` + 末尾 `+` 新增按钮），任意缩放倍率下都清晰可辨、一键点选；悬停任意徽章时在地图上高亮对应原生节点圆环并预览投掷物目标连线；经过节点或打开 Esc 菜单自动隐藏。
     3. **左键就地编辑弹窗（Inline Editor）**：左键点击交互条内任意徽章直接弹出轻量操作菜单，支持 **就地修改动作**（经 `ActionWP_Client::OnChangeAction` 原生改写，自动列出干员当前背包装备的各类手雷/闪光弹并直接触发原版范围圈）、**前移/后移排序**（交换相邻原生动作的 `wpIndex` 与 `origin` 并保留投掷目标）、**一键删除**（`ActionWP_Client::OnDelete`）；点击末尾 `+` 一键在簇末追加新原生动作；在原版地图圆环上按住 `Shift` 点击也可直接就地修改。
+- **v1.2.2 缩放等比动作节点尺寸/点击区自适应 + 超紧凑单点间隔 + 深度审计闭环修复（`symbols.h/cpp` + `game_bridge.cpp` + `plugin_main.cpp` + `overlay_ui.cpp` + `net_bus.cpp`）**：
+  - **等比缩放原生 `ActionWP_Client` 视觉与点击碰撞区**：
+    - 经 `DoorKickers2.exe` 反汇编核实：游戏内全部路径线宽（`RenderPath`）、动作节点圆标（`RenderPaths_BatchActionWaypoints`）、行动代号徽章（`BatchGoCodeIcon`）以及鼠标点击/悬停/拖拽命中半径（`GameInput::RayVsEntities`、`Button1_Click`、`Button1_Drag`、`Button2_Drag`）均统一调用引擎函数 **`GameRenderer::GetPathUIScale`**（`0x14014c850`），但原版在 `curCamY < origMinY` 时因插值参数 `t` 钳制在 `0.0` 而停止缩小，导致放大后节点在屏幕上等比变大重叠。
+    - 同时解析 `Camera::m_actualPos`（实时相机高度 `curCamY = m_actualPos.y`）、`GameRenderer::GetPathUIScale`（SafeHook Post 钩子）及 `Entity_Common::SetTransform`（同步重建 PhysX 3D 碰撞体）。
+    - 当 `curCamY >= origMinY`（原版默认缩放范围内）时保持 `zoomScale = 1.0f`（零改变）；当滚轮突破原版最小高度深入放大（`curCamY < origMinY`）时，按 `zoomScale = clamp(curCamY / origMinY, 1.0f / maxZoomInFactor, 1.0f)` 同步缩放 `GameRenderer::GetPathUIScale` 返回值与 `ActionWP_Client` 碰撞体，使放大后的每个原生行为节点在屏幕上始终保持**与原版默认最小高度一致的像素大小与可点击范围**，相邻微距动作点自然拉开、互不遮挡、可直接在地图上逐个精准点选！
+  - **超紧凑单点多操作最小间隔（随最大放大倍数联动）**：
+    - 计算缩放联动最小间隔 `minSpacing = clamp(0.32f / maxZoomInFactor, 0.065f, 0.16f)`（默认 3.0x 放大下为 **`0.107m`**，5.0x 放大下为 **`0.065m`**，与缩后节点直径精确匹配以实现 80%+ 独立可点区）。
+    - 向已有动作节点追加新动作时：若下一路径段 `DistXZ(path[tailWp], path[tailWp + 1]) > minSpacing * 1.45f`（例如直线上相邻原生航点间隔 `0.30m~0.80m`），自动在 `tailWp` 与 `tailWp + 1` 之间精确距离 `minSpacing` 处插入一个加密航点并顺移后续原生动作 `wpIndex`；若已在路径末端，则沿安全方向延伸 `minSpacing`（而非原 `0.22m`），令同一位置的多操作真正紧紧贴合在单点处。
+  - **全仓深度审计 P1/P2/P3 根因修复闭环**：
+    - **P1-01 局中暂停安全切片**：`gameTimeMs > 0 && currentWpIndex > 0` 时，路径插点/延伸/换序均仅保留 `[origin, path[currentWpIndex..end]]` 并平移保留动作的 `wpIndex`，杜绝局中编辑导致干员折返出生点。
+    - **P1-02 门/场景 `targetId` 保留**：`ModifyNativeActionInPlace` 与就地弹窗保留原动作或簇内门/交互目标的 `targetId`；F3 单人交互先校验目标干员路径非空并复用附近门目标 ID。
+    - **P1-03 交互条防穿透与 Esc 边缘同步**：`RenderFrame` 顶部无条件同步左键边缘；交互条命中/点击前检查 `!WantCaptureMouse` 防点穿 F9/HUD/弹窗，弹窗支持点击空白处自动关闭。
+    - **P1-04 读档单步原子撤销**：`F11` 与 F9 读档置 `g_pendingRestoreSync = true`，等待静默期结束由 `SyncCurrentAfterRestore` 一次性对齐基线，确保 `Ctrl+Z` 严格单步回退。
+    - **P1-05 联机零聊天污染与真发件人回填**：`Hello` 不再使用 `allMask` 广播污染未装 Mod 队友，仅向已确认 peer 或单播回 `v1_ack`；`HandleIncomingServerChat` 强制以服务端 `sClient::index` 覆写 `env.senderClientIndex`；`PeekBitPackerString` 增加 `m_bitCursor` 字节对齐检查。
+    - **P2/P3 全量收敛**：本地控制权与 `flags&1` 过滤、榴弹发射器关键字优先级、移除不可排队 LookAt 选项、`Ctrl+Shift+M` 失败回滚孤儿规则、防折返误聚簇（`wpDiff <= 20`）、`tps::ui::OnMapLoaded()` 切图清瞬态、槽位摘要计入原生动作数、回放移动钩子豁免、`path_hover` 过滤已完成动作、4 处默认名双语化及 `goCode` 透传。
 
 ---
 

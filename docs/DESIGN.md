@@ -104,6 +104,20 @@ door-kickers-mod/
   - 启动时自动恢复用户上次设定的倍速；移除 `OnMapLoaded` 中的 `speed_control::Reset()`，使**重开任务、切换关卡及重启游戏**均记住玩家所选倍速；每次通过快捷键、HUD 倍速条或 F9 预设调整倍速时即时写盘保存。
 - **测试版声明**：在创意工坊页面、`mod.xml` 及 `docs/README.md` 顶部醒目注明本 Mod 为测试版、正在开发中、未经充分测试且部分功能可能不可用。
 
+### v1.2.0 架构重构：行为队列底层切换为原生微延迟路径动作 + 相机最大放大倍数提升
+- **核心动机**：旧版自定义行为队列依赖自定义服务端挂载、自定义落点器与自绘地图小图标，导致“重新开始任务”无法由游戏原生记忆、投掷物缺少原生爆炸/致盲影响范围圈与弹道反弹预览，且维护大量执行期补丁。
+- **原生微延迟顺序动作架构（`game_bridge.cpp` + `plugin_main.cpp` + `overlay_ui.cpp`）**：
+  - 拦截 `ActionWP_Client::OnChangeAction`（针对已有真实动作节点）与 `ActionWP_Client::RequestActionWaypointCreation`（针对同索引冲突），不再覆盖第 1 项动作、也不再使用伪造队列，而是：
+    1. 沿干员路径在 `wpIndex + 1` 起自动寻找下一个空闲路径点（若已在路径末端，则沿切线安全方向自动追加一个 `0.22m` 微步路径点并保留所有既有原生动作）；
+    2. 写入 `ActionWP_Client::s_potential` 并依次调用原生 `ActionWP_Client::OnChangeAction(s_potential, newType, invItem, targetId)` 与 `ActionWP_Client::RequestActionWaypointCreation(s_potential)`。
+  - **天然收益**：
+    - 投掷物（手雷/闪光弹/烟雾弹/榴弹/火箭筒）自动由引擎生成原生 `GrenadeTarget_Client`，自带**完整橙/蓝影响范围圈、蓝色抛物线弹道、墙壁反弹与拖拽瞄准**；
+    - 游戏「重新开始任务」**100% 原生记住全部顺序动作**，联机 **100% 原生同步**，执行时按微延迟顺序严格执行、经过自动消失、Esc 菜单自动隐藏，彻底移除旧版运行时挂载补丁、自定义落点器与自绘队列红叉叠加层；
+    - 兼容旧版存档：读取含旧 `multiActions` 字段的存档时自动将其转换为顺序原生动作。
+- **相机最大放大倍数提升（`symbols.h/cpp` + `config.cpp` + `plugin_main.cpp`）**：
+  - 解析 `Camera::m_minHeight`、`Camera::m_bounds`、`Camera::m_nearPlane`/`m_farPlane`/`m_fov`/`m_aspectRatio` 与 `Camera::SetProjectionPerspective(width, height, fov, near, far)`。
+  - 新增 `enableExtendedZoom` 与 `maxZoomInFactor`（默认 `3.0x`，支持 `1.0x ~ 5.0x` 可调），降低最小相机高度 `m_bounds.minY` / `m_minHeight` 并同步安全下调 `m_nearPlane`（`>= 1.0m`）防止近裁剪，使滚轮放大后可清晰、轻松地用光标点选相邻的顺序动作节点。
+
 ---
 
 ## 2. Architecture & Design (English)
@@ -141,3 +155,7 @@ door-kickers-mod/
 - **Reliable `Ctrl+Y` Replay & Manual-Edit Redo Clearing (`plan_history.h/cpp`, `plugin_main.cpp`, `overlay_ui.cpp`)**: Canonicalizes `nativeActions` ordering inside `ComputeFingerprint`, hashes `QueuedAction::targetPos`/`direction`, and adds `SyncCurrentAfterRestore` so server-side waypoint quantization after `Ctrl+Z`/`Ctrl+Y` settles cleanly without wiping `redo`. Any genuine manual edit immediately clears `g_pendingRestoreSync` and wipes the entire redo stack via `CommitState`.
 - **Speed Persistence Across Restarts (`types.h`, `config.cpp`, `plugin_main.cpp`, `overlay_ui.cpp`)**: Persists `ModConfig::savedSpeedMultiplier` in `settings.ini` (`[Tuning] SavedSpeedMultiplier`), restores it on plugin init, removes `speed_control::Reset()` from `OnMapLoaded`, and saves immediately on any local speed change so mission restarts, map changes, and game restarts keep the player's chosen speed.
 - **Beta / WIP Notice**: Prominently notes on Steam Workshop, `mod.xml`, and `docs/README.md` that the mod is a beta build under active development and features may be unstable or unavailable.
+
+### v1.2.0 Architecture Refactor: Native Micro-Offset Sequential Actions & Extended Camera Zoom-In
+- **Native Sequential Waypoint Actions (`game_bridge.cpp`, `plugin_main.cpp`, `overlay_ui.cpp`)**: Replaces the custom runtime queue-mounting layer, custom target picker, and custom map badge overlay with **100% native `ActionWP` placement** at the next free micro-spaced waypoint (`wpIndex + 1`, appending a clear `0.22m` micro-step if at the path endpoint) via `ActionWP_Client::s_potential` -> `OnChangeAction` -> `RequestActionWaypointCreation`. Throwables natively spawn `GrenadeTarget_Client` with full blast/stun radius rings and bounce arcs; "Restart Mission" natively retains every sequential action; Co-op replicates natively; and all runtime execution/deadlock/Esc-menu workarounds are eliminated.
+- **Extended Camera Zoom-In (`symbols.h/cpp`, `config.cpp`, `plugin_main.cpp`)**: Dynamically lowers `Camera::m_bounds.minY` & `m_minHeight` by `maxZoomInFactor` (`1.0x..5.0x`, default `3.0x`) while safely adjusting `m_nearPlane` via `Camera::SetProjectionPerspective` (preventing near-plane clipping) so closely-spaced sequential action icons are effortless to click.

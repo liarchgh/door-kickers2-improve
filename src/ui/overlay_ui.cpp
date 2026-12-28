@@ -1053,100 +1053,6 @@ void DrawTooltipVectorIcon(const Draw2D& d, const TooltipIcon& icon, const ImVec
     }
 }
 
-void DrawMicroNumber(const Draw2D& d, float rightX, float bottomY, int value) {
-    static const uint8_t kDigits[10][5] = {
-        {7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 7, 1, 7}, {5, 5, 7, 1, 1},
-        {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 2, 2, 2}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7},
-    };
-    if (value < 0) return;
-    const std::string digits = std::to_string(value);
-    constexpr float kPxW = 1.15f;
-    constexpr float kPxH = 1.25f;
-    constexpr float kGap = 1.0f;
-    const float digitW = 3.0f * kPxW;
-    const float textW = static_cast<float>(digits.size()) * digitW +
-                        static_cast<float>(digits.size() > 1 ? digits.size() - 1 : 0) * kGap;
-    const float chipW = textW + 2.8f;
-    const float chipH = 5.0f * kPxH + 2.2f;
-    const ImVec2 chipMin{rightX - chipW, bottomY - chipH};
-    const ImVec2 chipMax{rightX, bottomY};
-    d.RectFilled(chipMin, chipMax, Rgba(6, 10, 18, 240), 2.0f, 0);
-    const float startX = chipMin.x + 1.4f;
-    const float startY = chipMin.y + 1.1f;
-    const uint32_t digitCol = Rgba(255, 242, 198, 255);
-    for (size_t di = 0; di < digits.size(); ++di) {
-        const int digit = digits[di] - '0';
-        if (digit < 0 || digit > 9) continue;
-        const float ox = startX + static_cast<float>(di) * (digitW + kGap);
-        for (int row = 0; row < 5; ++row) {
-            for (int col = 0; col < 3; ++col) {
-                if ((kDigits[digit][row] & (1u << (2 - col))) == 0) continue;
-                const ImVec2 pMin{ox + static_cast<float>(col) * kPxW, startY + static_cast<float>(row) * kPxH};
-                const ImVec2 pMax{pMin.x + kPxW, pMin.y + kPxH};
-                d.RectFilled(pMin, pMax, digitCol, 0.0f, 0);
-            }
-        }
-    }
-}
-
-void DrawMiniActionBadge(const Draw2D& d, float centerX, float centerY, int32_t actionType, int ordinal,
-                         float scale = 1.0f, bool hoveredIcon = false, bool showDeleteX = false,
-                         bool hoveredX = false) {
-    const float half = 12.0f * scale;
-    const ImVec2 minPt{centerX - half, centerY - half};
-    const ImVec2 maxPt{centerX + half, centerY + half};
-    d.RectFilled(minPt, maxPt, hoveredIcon ? Rgba(24, 34, 54, 245) : Rgba(10, 15, 25, 238), 5.0f * scale, 0);
-    d.Rect(minPt, maxPt, hoveredIcon ? Rgba(255, 230, 140, 255) : Rgba(255, 206, 110, 235), 5.0f * scale, 0,
-           (hoveredIcon ? 1.9f : 1.4f) * std::min(scale, 1.5f));
-    const GameIconInfo icon = bridge::GetActionIcon(actionType);
-    bool drewNative = false;
-    if (icon.valid && icon.texId && sym::ImDrawList_AddImage.Resolved()) {
-        const ImVec2 imgMin{centerX - 9.2f * scale, centerY - 9.2f * scale};
-        const ImVec2 imgMax{centerX + 7.5f * scale, centerY + 7.5f * scale};
-        ImVec2 uvMin = icon.uv0;
-        ImVec2 uvMax = icon.uv1;
-        d.Image(icon.texId, imgMin, imgMax, uvMin, uvMax, Rgba(255, 255, 255, 255));
-        drewNative = true;
-    }
-    if (!drewNative) {
-        DrawActionGlyph(d, actionType, ImVec2{centerX - 0.8f * scale, centerY - 0.8f * scale}, 6.8f * scale,
-                        ActionGlyphColor(actionType));
-    }
-    DrawMicroNumber(d, centerX + 10.5f * scale, centerY + 10.5f * scale, ordinal);
-
-    if (showDeleteX) {
-        const ImVec2 xc{centerX + half, centerY - half};
-        const float xr = (hoveredX ? 6.8f : 5.8f) * scale;
-        d.CircleFilled(xc, xr, hoveredX ? Rgba(255, 68, 68, 255) : Rgba(214, 42, 42, 242), 16);
-        d.Circle(xc, xr, hoveredX ? Rgba(255, 255, 255, 255) : Rgba(30, 8, 8, 225), 16,
-                 (hoveredX ? 1.5f : 1.1f) * std::min(scale, 1.4f));
-        DrawXMark(d, xc, xr * 0.52f, Rgba(255, 255, 255, 255), std::max(1.4f, 1.45f * scale));
-    }
-}
-
-void DrawDeleteXButtonOnly(const Draw2D& d, const ImVec2& xc, float scale, bool hoveredX) {
-    const float xr = (hoveredX ? 6.8f : 5.8f) * scale;
-    d.CircleFilled(xc, xr, hoveredX ? Rgba(255, 68, 68, 255) : Rgba(214, 42, 42, 242), 16);
-    d.Circle(xc, xr, hoveredX ? Rgba(255, 255, 255, 255) : Rgba(30, 8, 8, 225), 16,
-             (hoveredX ? 1.5f : 1.1f) * std::min(scale, 1.4f));
-    DrawXMark(d, xc, xr * 0.52f, Rgba(255, 255, 255, 255), std::max(1.4f, 1.45f * scale));
-}
-
-void DrawDashedLine(const Draw2D& d, const ImVec2& a, const ImVec2& b, uint32_t col, float thickness,
-                    float dashLen = 10.0f, float gapLen = 6.0f) {
-    const float dx = b.x - a.x;
-    const float dy = b.y - a.y;
-    const float total = std::sqrt(dx * dx + dy * dy);
-    if (total < 1.0f) return;
-    const float ux = dx / total;
-    const float uy = dy / total;
-    const float step = std::max(4.0f, dashLen + gapLen);
-    for (float s = 0.0f; s < total; s += step) {
-        const float e = std::min(total, s + dashLen);
-        d.Line(ImVec2{a.x + ux * s, a.y + uy * s}, ImVec2{a.x + ux * e, a.y + uy * e}, col, thickness);
-    }
-}
-
 // ============================================================================
 // Runtime UI state
 // ============================================================================
@@ -1156,27 +1062,8 @@ struct DraftParticipant {
     int32_t wpIndex = 0;
 };
 
-struct PendingTargetPicker {
-    bool active = false;
-    bool waitLmbRelease = false;
-    bool reopenMainOnFinish = false;
-    bool appendAfterNative = true;
-    uint32_t trooperId = 0;
-    int32_t wpIndex = -1;
-    Vec3 anchorPos{};
-    int32_t actionType = 0;
-    int32_t inventoryItem = 0;
-    uint32_t targetEntityId = 0;
-    uint32_t editQueueItemId = 0;
-};
-
 struct UiRuntime {
     bool mainOpen = false;
-    bool worldOverlayHovered = false;
-    bool overlayLmbWasDown = false;
-    bool pickerRmbWasDown = false;
-    bool pickerEscWasDown = false;
-    PendingTargetPicker targetPicker;
 
     std::string toastText;
     Clock::time_point toastExpiry{};
@@ -1398,10 +1285,6 @@ int QuickSlotFromId(const std::string& id) {
     return -1;
 }
 
-void BroadcastQueues() {
-    net::Broadcast(net::MsgType::MultiActionSync, multi_action::EncodeAllQueues());
-}
-
 void BroadcastRules() {
     net::Broadcast(net::MsgType::SyncRuleSync, sync_points::EncodeAllRules());
 }
@@ -1617,10 +1500,19 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
                     if (tp.trooperId != 0 && resolvedId != tp.trooperId) resolvedIds[tp.trooperId] = resolvedId;
                 }
                 RemapPlanTrooperIds(loaded, resolvedIds);
-                multi_action::ReplaceAllQueues(loaded.multiActions);
+                if (g_callbacks.onAddNativeSequentialAction) {
+                    for (const auto& q : loaded.multiActions) {
+                        for (const auto& item : q.items) {
+                            int32_t invSlot = item.inventoryItem != 0
+                                ? item.inventoryItem
+                                : bridge::FindTrooperInventorySlotForAction(q.trooperId, item.actionType);
+                            g_callbacks.onAddNativeSequentialAction(q.trooperId, q.wpIndex, item.actionType, invSlot);
+                        }
+                    }
+                }
+                multi_action::Reset();
                 sync_points::ReplaceAllRules(loaded.syncRules);
                 squad_formation::ReplaceAllSquads(loaded.squads);
-                BroadcastQueues();
                 BroadcastRules();
                 BroadcastSquads();
                 return true;
@@ -1649,19 +1541,17 @@ void RenderPlanTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
                     MutatePlan("ui_plan_load_selected", [&]() -> bool {
                         bridge::SubmitTrooperPlanWithActions(onlyId, selectedPlan->waypoints,
                                                              selectedPlan->nativeActions);
-                        std::vector<WaypointActionQueue> allQueues = multi_action::GetAllQueues();
-                        allQueues.erase(
-                            std::remove_if(allQueues.begin(), allQueues.end(),
-                                           [onlyId](const WaypointActionQueue& q) { return q.trooperId == onlyId; }),
-                            allQueues.end());
-                        for (const auto& q : loaded.multiActions) {
-                            if (q.trooperId != selectedPlan->trooperId) continue;
-                            WaypointActionQueue restored = q;
-                            restored.trooperId = onlyId;
-                            allQueues.push_back(std::move(restored));
+                        if (g_callbacks.onAddNativeSequentialAction) {
+                            for (const auto& q : loaded.multiActions) {
+                                if (q.trooperId != selectedPlan->trooperId) continue;
+                                for (const auto& item : q.items) {
+                                    int32_t invSlot = item.inventoryItem != 0
+                                        ? item.inventoryItem
+                                        : bridge::FindTrooperInventorySlotForAction(onlyId, item.actionType);
+                                    g_callbacks.onAddNativeSequentialAction(onlyId, q.wpIndex, item.actionType, invSlot);
+                                }
+                            }
                         }
-                        multi_action::ReplaceAllQueues(allQueues);
-                        BroadcastQueues();
                         return true;
                     });
                     SetStatusToast(St("toast_trooper_plan_loaded"));
@@ -1778,130 +1668,56 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers, float wi
             }
         }
         if (addRow.Button(St("ma_btn_add_action"), "ma_add")) {
-            const Vec3 anchor = trooper->pathPoints[static_cast<size_t>(g_ui.selectedWpIndex)];
-            bool hasNativeAtWp = false;
-            for (const auto& a : trooper->actions) {
-                const bool realAct = a.type > 0 && a.type != 4 && a.type != 5 &&
-                                     a.type != 6 && a.type != 19 && a.type != 50 && a.type != 51;
-                if (realAct && a.wpIndex == g_ui.selectedWpIndex) {
-                    hasNativeAtWp = true;
-                    break;
+            int32_t invSlot = multi_action::IsAimedActionType(chosenType)
+                ? bridge::FindTrooperInventorySlotForAction(trooper->entityId, chosenType)
+                : 0;
+            bool ok = g_callbacks.onAddNativeSequentialAction &&
+                      g_callbacks.onAddNativeSequentialAction(trooper->entityId, g_ui.selectedWpIndex, chosenType, invSlot);
+            if (ok) {
+                if (multi_action::IsAimedActionType(chosenType)) {
+                    // Close F9 panel so the player immediately sees & drags DK2's native grenade radius ring!
+                    g_ui.mainOpen = false;
                 }
-            }
-            if (multi_action::IsAimedActionType(chosenType)) {
-                int32_t invSlot = bridge::FindTrooperInventorySlotForAction(trooper->entityId, chosenType);
-                g_ui.targetPicker.reopenMainOnFinish = g_ui.mainOpen;
-                g_ui.mainOpen = false;
-                BeginTargetPicker(trooper->entityId, g_ui.selectedWpIndex, anchor, chosenType, invSlot, 0,
-                                  hasNativeAtWp, 0);
+                SetStatusToast(St("toast_action_queued"));
             } else {
-                QueuedAction action;
-                action.actionType = chosenType;
-                if (chosenType == kActionWaitForGoCode) {
-                    action.goCode = kGoCodeA;
-                }
-                uint32_t queueItemId = MutatePlan("ui_multi_action_add", [&]() -> uint32_t {
-                    if (hasNativeAtWp) {
-                        return multi_action::AppendFollowUpAfterNative(trooper->entityId, g_ui.selectedWpIndex, anchor, action);
-                    }
-                    return multi_action::AppendAction(trooper->entityId, g_ui.selectedWpIndex, anchor, action);
-                });
-                if (queueItemId != 0) {
-                    BroadcastQueues();
-                    SetStatusToast(St("toast_action_queued"));
-                } else {
-                    SetStatusToast(St("toast_action_queue_failed"));
-                }
+                SetStatusToast(St("toast_action_queue_failed"));
             }
         }
     }
 
     UiSeparator();
-    UiText(St("ma_section_queue"));
-    WaypointActionQueue queueCopy;
-    bool hasQueue = false;
-    if (const WaypointActionQueue* q = multi_action::FindQueue(trooper->entityId, g_ui.selectedWpIndex)) {
-        queueCopy = *q;
-        hasQueue = true;
+    UiText(St("ma_section_native_list"));
+    std::vector<RawActionWP> nativeRealActions;
+    for (const auto& a : trooper->actions) {
+        const bool realAct = a.type > 0 && a.type != 4 && a.type != 5 &&
+                             a.type != 6 && a.type != 19 && a.type != 50 && a.type != 51;
+        if (realAct && (a.flags & 0x1u) == 0) {
+            nativeRealActions.push_back(a);
+        }
     }
-    if (!hasQueue || queueCopy.items.empty()) {
-        UiTextColored(kColMuted, St("ma_queue_empty"));
+    std::sort(nativeRealActions.begin(), nativeRealActions.end(),
+              [](const RawActionWP& a, const RawActionWP& b) { return a.wpIndex < b.wpIndex; });
+
+    if (nativeRealActions.empty()) {
+        UiTextColored(kColMuted, St("ma_native_list_empty"));
         return;
     }
 
-    bool anyChanged = false;
-    bool anyFailed = false;
-    std::string itemFmt = St("ma_queue_item_fmt");
-    for (size_t i = 0; i < queueCopy.items.size(); ++i) {
-        const QueuedAction& item = queueCopy.items[i];
-        const int displayOrd = static_cast<int>(i + (queueCopy.hasNativeFirst ? 2u : 1u));
-        const std::string itemText = Fmt(itemFmt.c_str(), displayOrd, i18n::ActionTypeLabel(item.actionType));
+    const std::string itemFmt = St("ma_native_item_fmt");
+    for (size_t i = 0; i < nativeRealActions.size(); ++i) {
+        const RawActionWP& act = nativeRealActions[i];
+        const std::string itemText = Fmt(itemFmt.c_str(), act.wpIndex + 1, i18n::ActionTypeLabel(act.type));
         FlowRow itemRow(ContentWidth(winW), 5.0f);
         itemRow.Place(EstimateTextWidthPx(itemText));
         UiText(itemText);
-        std::string suffix = std::to_string(item.queueItemId) + "_" + std::to_string(i);
-        if (itemRow.Button(St("ma_btn_move_up"), "ma_up_" + suffix)) {
-            const uint32_t trooperId = trooper->entityId;
-            const int32_t wpIndex = g_ui.selectedWpIndex;
-            const uint32_t itemId = item.queueItemId;
-            if (MutatePlan("ui_multi_action_move_up", [&]() -> bool {
-                    return multi_action::MoveActionUp(trooperId, wpIndex, itemId);
-                })) {
-                anyChanged = true;
+        std::string suffix = std::to_string(act.wpIndex) + "_" + std::to_string(act.type) + "_" + std::to_string(i);
+        if (itemRow.Button(St("ma_btn_remove"), "ma_native_remove_" + suffix)) {
+            if (g_callbacks.onDeleteNativeAction &&
+                g_callbacks.onDeleteNativeAction(trooper->entityId, act.wpIndex, act.type)) {
+                SetStatusToast(St("toast_action_removed"));
             } else {
-                anyFailed = true;
+                SetStatusToast(St("toast_action_update_failed"));
             }
-        }
-        if (itemRow.Button(St("ma_btn_move_down"), "ma_down_" + suffix)) {
-            const uint32_t trooperId = trooper->entityId;
-            const int32_t wpIndex = g_ui.selectedWpIndex;
-            const uint32_t itemId = item.queueItemId;
-            if (MutatePlan("ui_multi_action_move_down", [&]() -> bool {
-                    return multi_action::MoveActionDown(trooperId, wpIndex, itemId);
-                })) {
-                anyChanged = true;
-            } else {
-                anyFailed = true;
-            }
-        }
-        if (multi_action::IsAimedActionType(item.actionType)) {
-            if (itemRow.Button(St("ma_btn_pick_target"), "ma_pick_" + suffix)) {
-                g_ui.targetPicker.reopenMainOnFinish = g_ui.mainOpen;
-                g_ui.mainOpen = false;
-                BeginTargetPicker(trooper->entityId, g_ui.selectedWpIndex, queueCopy.anchorPos,
-                                  item.actionType, item.inventoryItem, item.targetEntityId,
-                                  queueCopy.hasNativeFirst, item.queueItemId);
-            }
-        }
-        if (itemRow.Button(St("ma_btn_remove"), "ma_remove_" + suffix)) {
-            const uint32_t trooperId = trooper->entityId;
-            const int32_t wpIndex = g_ui.selectedWpIndex;
-            const uint32_t itemId = item.queueItemId;
-            if (MutatePlan("ui_multi_action_remove", [&]() -> bool {
-                    return multi_action::RemoveAction(trooperId, wpIndex, itemId);
-                })) {
-                anyChanged = true;
-            } else {
-                anyFailed = true;
-            }
-        }
-    }
-    if (anyChanged) {
-        BroadcastQueues();
-        SetStatusToast(St("toast_action_order_updated"));
-    } else if (anyFailed) {
-        SetStatusToast(St("toast_action_update_failed"));
-    }
-
-    UiSeparator();
-    if (UiButton(St("ma_btn_clear_queue"), "ma_clear")) {
-        const uint32_t trooperId = trooper->entityId;
-        const int32_t wpIndex = g_ui.selectedWpIndex;
-        if (MutatePlan("ui_multi_action_clear", [&]() -> bool { return multi_action::ClearQueue(trooperId, wpIndex); })) {
-            BroadcastQueues();
-            SetStatusToast(St("toast_queue_cleared"));
-        } else {
-            SetStatusToast(St("toast_action_update_failed"));
         }
     }
 }
@@ -2448,24 +2264,20 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
                         anchorPos = assigned->origin;
                     }
                 }
-                QueuedAction action;
-                action.actionType = assign.actionType;
-                action.targetEntityId = assign.targetEntityId;
-                action.targetPos = interactionPos;
+                int32_t invSlot = multi_action::IsAimedActionType(assign.actionType)
+                    ? bridge::FindTrooperInventorySlotForAction(assign.assignedTrooperId, assign.actionType)
+                    : 0;
                 const bool applied = MutatePlan("ui_squad_singleop_apply", [&]() -> bool {
-                    const uint32_t queueItemId =
-                        multi_action::AppendAction(assign.assignedTrooperId, assignedWpIdx, anchorPos, action);
-                    if (queueItemId == 0) return false;
-                    if (!squad_formation::SetSingleOpAssignment(activeId, assign)) {
-                        multi_action::RemoveAction(assign.assignedTrooperId, assignedWpIdx, queueItemId);
-                        return false;
+                    if (!squad_formation::SetSingleOpAssignment(activeId, assign)) return false;
+                    if (g_callbacks.onAddNativeSequentialAction) {
+                        g_callbacks.onAddNativeSequentialAction(assign.assignedTrooperId, assignedWpIdx,
+                                                                assign.actionType, invSlot);
                     }
                     return true;
                 });
                 if (!applied) {
                     SetStatusToast(St("toast_singleop_failed"));
                 } else {
-                    BroadcastQueues();
                     BroadcastSquads();
                     SetStatusToast(St("toast_singleop_applied"));
                 }
@@ -2765,6 +2577,12 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost, float 
     UiCheckbox(St("set_toggle_sync_points"), "toggle_sync_points", &cfg.enableSyncPoints);
     UiCheckbox(St("set_toggle_speed_control"), "toggle_speed_control", &cfg.enableSpeedControl);
     UiCheckbox(St("set_toggle_path_hover"), "toggle_path_hover", &cfg.enablePathHover);
+    UiCheckbox(St("set_toggle_extended_zoom"), "toggle_extended_zoom", &cfg.enableExtendedZoom);
+    if (cfg.enableExtendedZoom) {
+        UiText(St("settings_max_zoom_factor"));
+        UiSliderFloat("", "settings_max_zoom_slider", &cfg.maxZoomInFactor, 1.0f, 5.0f, "%.1fx");
+        UiTextWrapped(St("settings_extended_zoom_hint"));
+    }
 
     UiSeparator();
     UiText(St("settings_ui"));
@@ -2888,255 +2706,6 @@ void DrawSquadOverlays(const Draw2D& d, const std::vector<TrooperSnapshot>& troo
     }
 }
 
-void DrawMultiActionBadges(const Draw2D& d, const std::vector<TrooperSnapshot>& troopers, const ImVec2& display) {
-    const int32_t gameTimeMs = bridge::GetGameTimeMs();
-    const bool editable = (gameTimeMs == 0 || bridge::IsGamePaused()) && !g_ui.mainOpen && !g_ui.targetPicker.active;
-    ImVec2 mousePos{}, disp{};
-    const bool hasMouse = sym::GetImGuiMousePos(mousePos, disp);
-    const bool focused = bridge::Api() && bridge::Api()->IsGameFocused();
-    const bool lmbDown = focused && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
-    const bool lmbEdge = editable && lmbDown && !g_ui.overlayLmbWasDown;
-    g_ui.overlayLmbWasDown = lmbDown;
-
-    bool anyHovered = false;
-    std::string hoverHint;
-    ImVec2 hoverHintPos{};
-    bool pendingRemoveItem = false;
-    bool pendingRemoveNative = false;
-    bool pendingReaimItem = false;
-    uint32_t actTrooperId = 0;
-    int32_t actWpIndex = -1;
-    uint32_t actItemId = 0;
-    Vec3 actAnchor{};
-    QueuedAction actQueuedCopy{};
-    bool actHasNativeFirst = false;
-
-    std::vector<WaypointActionQueue> queues = multi_action::GetAllQueues();
-    for (const auto& q : queues) {
-        if (q.completed || q.items.empty()) continue;
-        const TrooperSnapshot* t = FindTrooper(troopers, q.trooperId);
-        if (!t) continue;
-        const bool isTriggered = multi_action::IsQueueTriggered(q.trooperId, q.wpIndex);
-        // Hide badges whose waypoint was truncated/cleared or already passed during execution
-        if (q.wpIndex >= 0 && static_cast<size_t>(q.wpIndex) >= t->pathPoints.size()) continue;
-        if (!isTriggered && gameTimeMs > 0 && q.wpIndex >= 0 && t->currentWpIndex > q.wpIndex + 2) continue;
-
-        Vec3 world = q.anchorPos;
-        if (q.wpIndex >= 0 && static_cast<size_t>(q.wpIndex) < t->pathPoints.size()) {
-            world = t->pathPoints[static_cast<size_t>(q.wpIndex)];
-        }
-        ImVec2 sp{};
-        if (!bridge::WorldToScreen(world, sp)) continue;
-        if (!OnScreen(sp, display, 64.0f)) continue;
-        const int count = static_cast<int>(q.items.size());
-        const int first = std::max(q.activeIndex, 0);
-        if (first >= count) continue;
-
-        const float uiScale = std::clamp(display.y / 1080.0f, 1.0f, 1.75f);
-        const float half = 12.0f * uiScale;
-        const float stepX = 33.0f * uiScale;
-        const float xHitR = 9.0f * uiScale;
-        const float xHitR2 = xHitR * xHitR;
-
-        auto checkHitCircle = [&](const ImVec2& c) -> bool {
-            if (!editable || !hasMouse) return false;
-            const float dx = mousePos.x - c.x;
-            const float dy = mousePos.y - c.y;
-            return (dx * dx + dy * dy) <= xHitR2;
-        };
-        auto checkHitBox = [&](float cx, float cy) -> bool {
-            if (!editable || !hasMouse) return false;
-            return std::fabs(mousePos.x - cx) <= half && std::fabs(mousePos.y - cy) <= half;
-        };
-
-        auto renderItem = [&](float cx, float cy, int idx, int ordinal) {
-            const QueuedAction& item = q.items[static_cast<size_t>(idx)];
-            const ImVec2 xc{cx + half, cy - half};
-            const bool hitX = checkHitCircle(xc);
-            const bool hitIcon = !hitX && checkHitBox(cx, cy);
-            const bool isAimed = multi_action::IsAimedActionType(item.actionType);
-            if (hitX) {
-                anyHovered = true;
-                hoverHint = St("ma_tip_remove_item");
-                hoverHintPos = ImVec2{xc.x, xc.y - 14.0f * uiScale};
-                if (lmbEdge && !pendingRemoveItem && !pendingRemoveNative && !pendingReaimItem) {
-                    pendingRemoveItem = true;
-                    actTrooperId = q.trooperId;
-                    actWpIndex = q.wpIndex;
-                    actItemId = item.queueItemId;
-                }
-            } else if (hitIcon && isAimed) {
-                anyHovered = true;
-                hoverHint = St("ma_tip_reaim_item");
-                hoverHintPos = ImVec2{cx, cy - half - 14.0f * uiScale};
-                // Preview throw/aim trajectory on hover
-                ImVec2 tgtScreen{};
-                if ((item.targetPos.x != 0.0f || item.targetPos.z != 0.0f) &&
-                    bridge::WorldToScreen(item.targetPos, tgtScreen)) {
-                    DrawDashedLine(d, sp, tgtScreen, Rgba(255, 165, 55, 220), 2.2f * std::min(uiScale, 1.4f));
-                    d.Circle(tgtScreen, 16.0f * uiScale, Rgba(255, 165, 55, 220), 24, 1.8f);
-                    d.CircleFilled(tgtScreen, 3.5f * uiScale, Rgba(255, 215, 120, 240), 12);
-                }
-                if (lmbEdge && !pendingRemoveItem && !pendingRemoveNative && !pendingReaimItem) {
-                    pendingReaimItem = true;
-                    actTrooperId = q.trooperId;
-                    actWpIndex = q.wpIndex;
-                    actItemId = item.queueItemId;
-                    actAnchor = world;
-                    actQueuedCopy = item;
-                    actHasNativeFirst = q.hasNativeFirst;
-                }
-            }
-            DrawMiniActionBadge(d, cx, cy, item.actionType, ordinal, uiScale, hitIcon && isAimed, editable, hitX);
-        };
-
-        if (q.hasNativeFirst) {
-            // Draw top-right red-X on native Action #1 when editable so EVERY item in the queue has one.
-            if (editable) {
-                const ImVec2 nativeXc{sp.x + 13.5f * uiScale, sp.y - 13.5f * uiScale};
-                const bool hitNativeX = checkHitCircle(nativeXc);
-                if (hitNativeX) {
-                    anyHovered = true;
-                    hoverHint = St("ma_tip_remove_item");
-                    hoverHintPos = ImVec2{nativeXc.x, nativeXc.y - 14.0f * uiScale};
-                    if (lmbEdge && !pendingRemoveItem && !pendingRemoveNative && !pendingReaimItem) {
-                        pendingRemoveNative = true;
-                        actTrooperId = q.trooperId;
-                        actWpIndex = q.wpIndex;
-                        actAnchor = world;
-                    }
-                }
-                DrawDeleteXButtonOnly(d, nativeXc, uiScale, hitNativeX);
-            }
-            // Native Action #1 is drawn by the game at sp; place follow-ups cleanly outside its right edge.
-            const float firstX = sp.x + 34.0f * uiScale;
-            for (int i = first; i < count; ++i) {
-                const float cx = firstX + stepX * static_cast<float>(i - first);
-                renderItem(cx, sp.y, i, i + 2);
-            }
-        } else {
-            renderItem(sp.x, sp.y, first, first + 1);
-            int slot = 0;
-            for (int i = first + 1; i < count; ++i, ++slot) {
-                const float cx = sp.x + stepX * static_cast<float>(slot + 1);
-                renderItem(cx, sp.y, i, i + 1);
-            }
-        }
-    }
-
-    g_ui.worldOverlayHovered = anyHovered;
-    if (!hoverHint.empty()) {
-        DrawFloatingText(d, hoverHint, hoverHintPos.x, hoverHintPos.y, Rgba(255, 240, 220, 255));
-    }
-
-    if (pendingRemoveItem) {
-        if (MutatePlan("world_ma_remove", [&]() -> bool {
-                return multi_action::RemoveAction(actTrooperId, actWpIndex, actItemId);
-            })) {
-            BroadcastQueues();
-            SetStatusToast(St("toast_action_removed"));
-        }
-    } else if (pendingRemoveNative) {
-        if (g_callbacks.onRemoveNativeFirstAction &&
-            g_callbacks.onRemoveNativeFirstAction(actTrooperId, actWpIndex, actAnchor)) {
-            BroadcastQueues();
-            SetStatusToast(St("toast_action_removed"));
-        }
-    } else if (pendingReaimItem) {
-        BeginTargetPicker(actTrooperId, actWpIndex, actAnchor, actQueuedCopy.actionType,
-                          actQueuedCopy.inventoryItem, actQueuedCopy.targetEntityId,
-                          actHasNativeFirst, actItemId);
-    }
-}
-
-void RenderTargetPickerOverlay(const Draw2D& d, const ImVec2& display) {
-    if (!g_ui.targetPicker.active) return;
-    const auto& pk = g_ui.targetPicker;
-    const float uiScale = std::clamp(display.y / 1080.0f, 1.0f, 1.75f);
-
-    ImVec2 anchorScreen{};
-    const bool hasAnchor = bridge::WorldToScreen(pk.anchorPos, anchorScreen);
-    ImVec2 mousePos{}, disp{};
-    const bool hasMouse = sym::GetImGuiMousePos(mousePos, disp);
-    Vec3 targetWorld{};
-    const bool hasWorld = hasMouse && bridge::ScreenToMap(mousePos.x, mousePos.y, targetWorld);
-
-    if (hasAnchor && hasMouse) {
-        d.Circle(anchorScreen, 14.0f * uiScale, Rgba(255, 206, 100, 235), 24, 2.2f);
-        d.CircleFilled(anchorScreen, 4.0f * uiScale, Rgba(255, 206, 100, 255), 12);
-        DrawDashedLine(d, anchorScreen, mousePos, Rgba(255, 162, 48, 240), 2.8f * std::min(uiScale, 1.4f),
-                       12.0f * uiScale, 6.0f * uiScale);
-    }
-    if (hasMouse) {
-        const float ringR = (pk.actionType == 23 ? 24.0f : 18.0f) * uiScale;
-        d.CircleFilled(mousePos, ringR, Rgba(255, 148, 36, 48), 32);
-        d.Circle(mousePos, ringR, Rgba(255, 174, 66, 245), 32, 2.2f);
-        const float ch = 8.0f * uiScale;
-        d.Line(ImVec2{mousePos.x - ch, mousePos.y}, ImVec2{mousePos.x + ch, mousePos.y}, Rgba(255, 245, 220, 255), 1.8f);
-        d.Line(ImVec2{mousePos.x, mousePos.y - ch}, ImVec2{mousePos.x, mousePos.y + ch}, Rgba(255, 245, 220, 255), 1.8f);
-
-        std::string label = std::string("[") + i18n::ActionTypeLabel(pk.actionType) + "] " + St("pick_target_banner");
-        const float bx = std::clamp(mousePos.x, 180.0f, std::max(180.0f, display.x - 180.0f));
-        const float by = std::max(36.0f, mousePos.y - ringR - 22.0f * uiScale);
-        DrawFloatingText(d, label, bx, by, Rgba(255, 236, 190, 255));
-    }
-
-    const bool focused = bridge::Api() && bridge::Api()->IsGameFocused();
-    const bool lmbDown = focused && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
-    const bool rmbDown = focused && ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
-    const bool escDown = focused && ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0);
-
-    if (g_ui.targetPicker.waitLmbRelease) {
-        if (!lmbDown) g_ui.targetPicker.waitLmbRelease = false;
-        g_ui.pickerRmbWasDown = rmbDown;
-        g_ui.pickerEscWasDown = escDown;
-        return;
-    }
-
-    const bool rmbEdge = rmbDown && !g_ui.pickerRmbWasDown;
-    const bool escEdge = escDown && !g_ui.pickerEscWasDown;
-    g_ui.pickerRmbWasDown = rmbDown;
-    g_ui.pickerEscWasDown = escDown;
-
-    if (rmbEdge || escEdge) {
-        CancelTargetPicker(true);
-        return;
-    }
-
-    if (lmbDown && hasWorld) {
-        PendingTargetPicker done = g_ui.targetPicker;
-        g_ui.targetPicker = PendingTargetPicker{};
-        g_ui.overlayLmbWasDown = true; // prevent click-through on same release
-        if (done.editQueueItemId != 0) {
-            if (MutatePlan("world_ma_reaim", [&]() -> bool {
-                    return multi_action::UpdateQueuedActionTarget(done.trooperId, done.wpIndex,
-                                                                  done.editQueueItemId, targetWorld);
-                })) {
-                BroadcastQueues();
-                SetStatusToast(St("toast_throw_target_updated"));
-            }
-        } else {
-            QueuedAction qa{};
-            qa.actionType = done.actionType;
-            qa.inventoryItem = done.inventoryItem;
-            qa.targetEntityId = done.targetEntityId;
-            multi_action::ConfigureAimedActionTarget(qa, done.anchorPos, targetWorld);
-            uint32_t qid = MutatePlan("world_ma_aim_add", [&]() -> uint32_t {
-                if (done.appendAfterNative) {
-                    return multi_action::AppendFollowUpAfterNative(done.trooperId, done.wpIndex, done.anchorPos, qa);
-                }
-                return multi_action::AppendAction(done.trooperId, done.wpIndex, done.anchorPos, qa);
-            });
-            if (qid != 0) {
-                BroadcastQueues();
-                std::string toast = St("toast_throw_target_set") + " (" + i18n::ActionTypeLabel(done.actionType) + ")";
-                SetStatusToast(toast);
-            }
-        }
-        if (done.reopenMainOnFinish) g_ui.mainOpen = true;
-    }
-}
-
 struct ProjectedParticipant {
     ImVec2 screen{};
     bool arrived = false;
@@ -3253,14 +2822,9 @@ void DrawSyncOverlays(const Draw2D& d, const std::vector<TrooperSnapshot>& troop
 
 void RenderWorldOverlays(const std::vector<TrooperSnapshot>& troopers, const ImVec2& display) {
     Draw2D d = AcquireDraw2D();
-    if (!d || !d.HasAny()) {
-        g_ui.worldOverlayHovered = false;
-        return;
-    }
+    if (!d || !d.HasAny()) return;
     DrawSquadOverlays(d, troopers, display);
-    DrawMultiActionBadges(d, troopers, display);
     DrawSyncOverlays(d, troopers, display);
-    RenderTargetPickerOverlay(d, display);
 }
 
 // ============================================================================
@@ -3686,62 +3250,21 @@ void SetStatusToast(const std::string& text, float durationSec) {
     g_ui.toastExpiry = Clock::now() + std::chrono::milliseconds(static_cast<int64_t>(durationSec * 1000.0f));
 }
 
-void BeginTargetPicker(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos,
-                       int32_t actionType, int32_t inventoryItem, uint32_t targetEntityId,
-                       bool appendAfterNative, uint32_t editQueueItemId) {
-    bool reopen = g_ui.targetPicker.reopenMainOnFinish;
-    g_ui.targetPicker = PendingTargetPicker{};
-    g_ui.targetPicker.active = true;
-    g_ui.targetPicker.waitLmbRelease = true;
-    g_ui.targetPicker.reopenMainOnFinish = reopen;
-    g_ui.targetPicker.appendAfterNative = appendAfterNative;
-    g_ui.targetPicker.trooperId = trooperId;
-    g_ui.targetPicker.wpIndex = wpIndex;
-    g_ui.targetPicker.anchorPos = anchorPos;
-    g_ui.targetPicker.actionType = actionType;
-    g_ui.targetPicker.inventoryItem = inventoryItem;
-    g_ui.targetPicker.targetEntityId = targetEntityId;
-    g_ui.targetPicker.editQueueItemId = editQueueItemId;
-    g_ui.pickerRmbWasDown = true;
-    g_ui.pickerEscWasDown = true;
-}
-
-void CancelTargetPicker(bool showToast) {
-    if (!g_ui.targetPicker.active) return;
-    bool reopen = g_ui.targetPicker.reopenMainOnFinish;
-    g_ui.targetPicker = PendingTargetPicker{};
-    if (reopen) g_ui.mainOpen = true;
-    if (showToast) SetStatusToast(St("toast_throw_target_cancelled"));
-}
-
-bool IsTargetPickerActive() {
-    return g_ui.targetPicker.active;
-}
-
-bool IsInteractingWithWorldOverlay() {
-    return g_ui.targetPicker.active || g_ui.worldOverlayHovered;
-}
-
 void RenderFrame(const std::vector<TrooperSnapshot>& troopers, const HoverPathInfo& hoverInfo, float currentSpeed,
                  bool isCoop, bool isHost, bool gameMenuOpen) {
     const ModConfig& cfg = config::Get();
     EnsureSelectedTrooper(troopers);
     const ImVec2 display = DisplaySize();
 
-    if (gameMenuOpen) {
-        g_ui.worldOverlayHovered = false;
-        if (g_ui.targetPicker.active) CancelTargetPicker(false);
-    }
-
     // Hide all world overlays, HUD speed bar, hover tooltip, and toasts whenever Esc / game menu is open.
     if (!gameMenuOpen) {
-        if (cfg.showOverlayBadges || g_ui.targetPicker.active) RenderWorldOverlays(troopers, display);
+        if (cfg.showOverlayBadges) RenderWorldOverlays(troopers, display);
         if (cfg.showHudSpeedBar) RenderHudSpeedBar(currentSpeed, isCoop, isHost, display);
     }
     if (g_ui.mainOpen) RenderMainPanel(troopers, currentSpeed, isCoop, isHost, display);
     if (!gameMenuOpen) {
         TickPendingSpacingRegen(troopers);
-        if (hoverInfo.valid && cfg.enablePathHover && !g_ui.targetPicker.active) {
+        if (hoverInfo.valid && cfg.enablePathHover) {
             RenderHoverTooltip(hoverInfo, display);
         }
         RenderStatusToast(display);

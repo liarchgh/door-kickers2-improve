@@ -5,8 +5,8 @@
 	tags="UI,Other,Native DLL code"
 	ugcId="3864232066"
 	languageMod=""
-	changeNotes="v1.1.4（测试版）：1) 修复 Ctrl+Y 重做回放 Ctrl+Z 撤销操作时被服务端静默刷新误清重做栈的问题：现在可稳定按序回放撤销历史，且只要进行任意手动改动即立即清空所有可回放记录，同时在顶部 HUD 栏增加快捷「重做」按钮；2) 修复重开任务/切换关卡/重启游戏后倍速重置为 1.0x 的问题，现自动记住并持久化当前所选倍速；3) 补充创意工坊测试版与开发中说明。&#10;v1.1.4 (Beta): 1) Fixed Ctrl+Y Redo stack being silently wiped after Ctrl+Z by server path settlement: undone actions now replay reliably in order, any manual edit immediately clears all redo history, and a Redo button was added to the top HUD bar; 2) Speed multiplier is now remembered and persisted across mission restarts, map changes, and game restarts instead of resetting to 1.0x; 3) Added prominent Beta / WIP notice on the Workshop page."
-	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.1.4 测试版 / Beta)[/h1]
+	changeNotes="v1.2.0（测试版）：1) 单点多操作底层重构为路径微偏移原生行为：对已有操作节点再次放置动作时，自动在紧邻的下一微偏移路径点生成真实原生动作，天然支持游戏「重新开始任务」完整记忆、投掷物原生爆炸/致盲影响范围圈与弹道反弹预览以及联机原生同步；2) 新增相机最大放大上限扩展（默认 3.0 倍，支持 1.0x~5.0x 在 F9 设置与模组选项中调节），并自动安全下调近裁剪面防止穿模，轻松精准点选相邻的顺序动作图标。&#10;v1.2.0 (Beta): 1) Refactored multi-action waypoints onto 100% native micro-offset path actions: placing another action on an occupied waypoint creates a real native action at the next micro-offset waypoint, natively inheriting Restart Mission persistence, full native throwable blast/stun radius rings &amp; bounce trajectory previews, and native Co-op sync; 2) Added Extended Camera Max Zoom-In (default 3.0x, configurable 1.0x-5.0x in F9 Settings &amp; Modloader options) with safe near-plane adjustment so closely-spaced sequential action icons are effortless to click."
+	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.0 测试版 / Beta)[/h1]
 [b]⚠️【测试版声明】本 Mod 目前为测试版，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。[/b]
 
 面向《破门而入2》（Door Kickers 2）的全方位战术规划与操作优化 Mod，全面支持联机同步与中英双语界面。
@@ -14,7 +14,7 @@
 [h2]核心功能[/h2]
 [list]
 [*] [b]规划路线暂存、读取与撤销/重做（Ctrl+Z / Ctrl+Y）[/b]：按地图独立保存与读取完整战术规划（5 个快速槽位 + 自定义命名槽位），完整保留干员路线、原生动作、多顺序操作队列、自定义同步点与编队配置；新增 50 步规划撤销/重做历史栈，手动拖线、编队调参、多操作与同步规则改动均可一键回退。
-[*] [b]单点多顺序操作（深度融合原生编辑流程）[/b]：在已有操作的路径节点再次直接放置新操作时，自动保留第 1 项原生动作并将后续操作顺延追加到该节点队列；地图上在第 1 个操作图标右侧水平排列顺序迷你图标（优先使用游戏原生纹理），也支持在 F9 面板微调顺序。
+[*] [b]单点多顺序操作（原生微偏移路径动作 + 扩展 3x 放大）[/b]：在已有操作的路径节点再次直接放置新操作时，自动在紧邻的下一微偏移节点创建真实原生动作（末端自动延伸 0.22m 微步），自带游戏原生投掷物爆炸/致盲影响范围圈与反弹弹道预览、支持「重新开始任务」完整记忆与联机原生同步；同时默认提供 [b]3.0 倍[/b]相机最大放大上限扩展（1.0x~5.0x 可调），滚轮放大即可轻松点选相邻动作图标。
 [*] [b]组队协同行动（V2 平滑算法 + 实时同步）[/b]：默认按住 [b]Alt + 左键[/b]点击干员即可编组（可在 F9 设置页修改为 Alt / Ctrl / Shift），组队瞬间自动为队友生成平滑跟随路径；调整队形（纵队、双列纵队、横队、楔形、交错纵队）、间距、分兵/汇合或拖拽队长路径时实时重算并可直接 Ctrl+Z 撤销；V2 算法彻底消除转弯掉头、折返与无意义抖动；单人交互支持自动择优或手动指定。
 [*] [b]多种自定义同步点[/b]：突破原版仅 4 个行动代号的限制，支持无限编号同步点（S1、S2……），包含「等待他人到达某节点后继续行动」单向依赖、「多人/全员到达各自节点后一起继续行动」屏障汇合及可选到达后延时（0~10 秒）。
 [*] [b]倍速模式[/b]：支持 0.25x、0.5x、1.0x、1.5x、2.0x、3.0x、4.0x 多档游戏倍速，兼容原版慢动作与回放系统，联机支持同步倍速与房主权限控制。
@@ -43,7 +43,7 @@ https://github.com/gabrweu/doorkickers-modloader
 
 [hr][/hr]
 
-[h1]Tactical Planning Suite (English, v1.1.4 Beta)[/h1]
+[h1]Tactical Planning Suite (English, v1.2.0 Beta)[/h1]
 [b]⚠️ [BETA / WIP NOTICE] This mod is currently a beta build under active development and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Feedback and bug reports are welcome.[/b]
 
 Comprehensive tactical planning and control enhancements for Door Kickers 2: Task Force North (v1.16+), with full Co-op Multiplayer synchronization and Bilingual UI (Simplified Chinese / English).
@@ -51,7 +51,7 @@ Comprehensive tactical planning and control enhancements for Door Kickers 2: Tas
 [h2]Features[/h2]
 [list]
 [*] [b]Plan Staging, Recall &amp; Undo/Redo (Ctrl+Z / Ctrl+Y)[/b]: Save and restore full tactical plans per map (5 quick slots + named slots) and undo/redo up to 50 planning edits (manual path drags, squad updates, multi-action queues, sync rules, plan recalls).
-[*] [b]In-World Multi-Action Waypoints[/b]: Placing another action directly on an occupied waypoint keeps Action #1 intact and appends the new action sequentially to that node&apos;s queue, rendered as sequential mini-icons to the right of Action #1 on the map.
+[*] [b]Native Sequential Waypoint Actions + 3x Camera Max Zoom-In[/b]: Placing another action on an occupied waypoint automatically creates a real native action at the next micro-offset waypoint (extending by a clear 0.22m micro-step at path ends), inheriting native throwable blast/stun radius rings &amp; bounce arcs, native Restart Mission persistence, and native Co-op sync. Camera max zoom-in is boosted (default [b]3.0x[/b], configurable 1.0x-5.0x) with safe near-plane adjustment so adjacent icons are effortless to select.
 [*] [b]Squad &amp; Formation V2 (Live Sync + Smooth Routing)[/b]: Hold [b]Alt + Left Click[/b] (rebindable to Alt / Ctrl / Shift) to group troopers and immediately generate smooth follower paths; editing formation, spacing, split/merge, or dragging the leader&apos;s path updates follower paths live (undoable via Ctrl+Z). V2 arc-length routing eliminates spins, U-turns, and jitter; supports Split/Merge barriers and Auto/Manual single-operator assignments.
 [*] [b]Custom Sync Points[/b]: Unlimited custom sync rules (S1, S2...) supporting Wait-For-Target, All-Reach Barriers, and optional 0-10s post-arrival delay.
 [*] [b]Game Speed Multiplier[/b]: Smooth 0.25x to 4.0x simulation speed via hotkeys or HUD speed bar, respecting slow-mo and replays, with co-op sync and host permission controls.

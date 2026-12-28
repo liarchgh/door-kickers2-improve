@@ -102,12 +102,14 @@ struct ModConfig {
     bool enableSyncPoints = true;
     bool enableSpeedControl = true;
     bool enablePathHover = true;
+    bool enableExtendedZoom = true;
 
     CoopSpeedPermission coopSpeedPerm = CoopSpeedPermission::HostWithVote;
     float defaultFormationSpacing = 1.25f;
     float hoverHitRadiusPx = 18.0f;
     float defaultCustomSpeed = 2.0f;
     float savedSpeedMultiplier = 1.0f;
+    float maxZoomInFactor = 3.0f;
     float panelBgAlpha = 0.88f;
     float panelWidth = 900.0f;
     float panelHeight = 740.0f;

@@ -43,6 +43,8 @@ extern dk2ml::Fn<void(void* human, const void* waypoints, int a, int b, int c, c
 extern dk2ml::Fn<void(void* human, int idx, float x, float y, bool flag)> Human_Client_DeletePathFromIndexOnward;
 extern dk2ml::Fn<void(void* awpClient, int32_t actionType, int32_t invItem, uint32_t targetId)> ActionWP_Client_OnChangeAction;
 extern dk2ml::Fn<void(void* awpClient)> ActionWP_Client_RequestActionWaypointCreation;
+extern dk2ml::Fn<void(void* awpClient)> ActionWP_Client_OnDelete;
+extern dk2ml::Fn<void(void* cam, float width, float height, float fovDegrees, float nearPlane, float farPlane)> Camera_SetProjectionPerspective;
 
 // Human_Server & ActionWP_Server functions (x64 ABI: structs > 8 bytes pass via const T*)
 extern dk2ml::Fn<void(void* human, int dt)> Human_Server_UpdateWaypointsMove;
@@ -110,6 +112,12 @@ extern dk2ml::Field<int32_t> GameClient_m_viewport;
 extern dk2ml::Field<float> GameServer_m_gameSpeed;
 extern dk2ml::Field<Mat4> Camera_m_matView;
 extern dk2ml::Field<Mat4> Camera_m_matProjection;
+extern dk2ml::Field<float> Camera_m_minHeight;
+extern dk2ml::Field<Vec3> Camera_m_bounds;
+extern dk2ml::Field<float> Camera_m_nearPlane;
+extern dk2ml::Field<float> Camera_m_farPlane;
+extern dk2ml::Field<float> Camera_m_fov;
+extern dk2ml::Field<float> Camera_m_aspectRatio;
 extern dk2ml::Field<uint32_t> Map_m_xmlHash;
 extern dk2ml::Field<const char*> Map_m_szName;
 extern dk2ml::Field<uint8_t*> BitPacker_m_pData;

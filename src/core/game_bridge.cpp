@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 #include "core/symbols.h"
 
 namespace tps::bridge {
@@ -539,6 +540,295 @@ bool TriggerGoCode(int32_t goCode) {
         return true;
     }
     return false;
+}
+
+namespace {
+bool IsRealActionTypeLocal(int32_t actionType) {
+    return actionType > 0 && actionType != 4 && actionType != 5 &&
+           actionType != 6 && actionType != 19 && actionType != 50 && actionType != 51;
+}
+
+float DistXZ(const Vec3& a, const Vec3& b) {
+    float dx = a.x - b.x;
+    float dz = a.z - b.z;
+    return std::sqrt(dx * dx + dz * dz);
+}
+
+void CollectClientActionsForTrooper(uint32_t trooperId,
+                                    std::vector<RawActionWP>& outAllActions,
+                                    std::unordered_set<int32_t>& outOccupiedRealWps) {
+    outAllActions.clear();
+    outOccupiedRealWps.clear();
+    if (!sym::ActionWP_Client_typeList.Resolved() || trooperId == 0) return;
+    void* potentialPtr = sym::ActionWP_Client_s_potential.Resolved() ? *sym::ActionWP_Client_s_potential : nullptr;
+    auto* head = &(*sym::ActionWP_Client_typeList);
+    auto* node = head->next;
+    int guard = 0;
+    while (node && node != head && ++guard < kMaxEntityListWalk) {
+        if (node->owner && node->owner != potentialPtr) {
+            const auto& raw = sym::ActionWP_Client_m_action(node->owner);
+            if (raw.ownerId == trooperId && (raw.flags & 0x1u) == 0 && raw.type > 0) {
+                outAllActions.push_back(raw);
+                if (IsRealActionTypeLocal(raw.type) && raw.wpIndex >= 0) {
+                    outOccupiedRealWps.insert(raw.wpIndex);
+                }
+            }
+        }
+        node = node->next;
+    }
+    std::sort(outAllActions.begin(), outAllActions.end(),
+              [](const RawActionWP& a, const RawActionWP& b) { return a.wpIndex < b.wpIndex; });
+}
+
+Vec3 ComputeClearMicroExtension(const std::vector<Vec3>& path, const Vec3& aimDir) {
+    const Vec3 last = path.back();
+    float dirX = 1.0f;
+    float dirZ = 0.0f;
+    if (path.size() >= 2) {
+        const Vec3& prev = path[path.size() - 2];
+        float dx = last.x - prev.x;
+        float dz = last.z - prev.z;
+        float len = std::sqrt(dx * dx + dz * dz);
+        if (len > 1e-4f) {
+            dirX = dx / len;
+            dirZ = dz / len;
+        }
+    } else {
+        float len = std::sqrt(aimDir.x * aimDir.x + aimDir.z * aimDir.z);
+        if (len > 1e-4f) {
+            dirX = aimDir.x / len;
+            dirZ = aimDir.z / len;
+        }
+    }
+
+    static constexpr float kAnglesRad[] = {
+        0.0f, 0.785398f, -0.785398f, 1.570796f, -1.570796f, 2.356194f, -2.356194f, 3.141593f
+    };
+    static constexpr float kStepDists[] = {0.22f, 0.14f};
+    const Vec2 last2{last.x, last.z};
+
+    for (float step : kStepDists) {
+        for (float ang : kAnglesRad) {
+            float ca = std::cos(ang);
+            float sa = std::sin(ang);
+            float rx = dirX * ca - dirZ * sa;
+            float rz = dirX * sa + dirZ * ca;
+            Vec2 cand{last.x + rx * step, last.z + rz * step};
+            if (IsPointClear(cand) && !LineHitsObstacle(last2, cand)) {
+                return Vec3{cand.x, last.y, cand.y};
+            }
+        }
+    }
+
+    Vec2 fallback{last.x + dirX * 0.18f, last.z + dirZ * 0.18f};
+    Vec2 snapped = fallback;
+    if (FindClosestClearPoint(fallback, snapped) &&
+        !LineHitsObstacle(last2, snapped)) {
+        return Vec3{snapped.x, last.y, snapped.y};
+    }
+    return Vec3{last.x + dirX * 0.15f, last.y, last.z + dirZ * 0.15f};
+}
+
+struct CameraZoomBaseline {
+    bool valid = false;
+    float origMinY = 0.0f;
+    float origMinHeight = 0.0f;
+    float origNearPlane = 0.0f;
+};
+CameraZoomBaseline g_camZoomBaseline{};
+} // namespace
+
+bool FindNextFreeSequentialWaypoint(uint32_t trooperId, int32_t afterWpIndex,
+                                    int32_t& outWpIndex, Vec3& outPos) {
+    outWpIndex = -1;
+    outPos = Vec3{};
+    void* h = FindClientTrooperPtr(trooperId);
+    if (!h) return false;
+
+    const int wpOff = sym::Human_Client_m_path.Offset() + sym::Path_m_waypoints.Offset();
+    const auto& pts = dk2ml::At<GameList<Vec3>>(h, wpOff + sym::Waypoints_m_vPoints.Offset());
+    if (!pts.m_list || pts.m_elements <= 0 || pts.m_elements >= 4096) return false;
+
+    std::vector<RawActionWP> allActions;
+    std::unordered_set<int32_t> occupied;
+    CollectClientActionsForTrooper(trooperId, allActions, occupied);
+
+    const int32_t count = pts.m_elements;
+    const int32_t clampedAfter = std::clamp(afterWpIndex, -1, count - 1);
+    Vec3 refPos = (clampedAfter >= 0) ? pts.m_list[clampedAfter] : sym::Entity_Common_m_origin(h);
+
+    int32_t firstFree = -1;
+    for (int32_t idx = clampedAfter + 1; idx < count; ++idx) {
+        if (occupied.count(idx) != 0) {
+            refPos = pts.m_list[idx];
+            continue;
+        }
+        if (firstFree < 0) firstFree = idx;
+        if (DistXZ(pts.m_list[idx], refPos) >= 0.12f) {
+            outWpIndex = idx;
+            outPos = pts.m_list[idx];
+            return true;
+        }
+        if (idx >= firstFree + 3) break;
+    }
+    if (firstFree >= 0) {
+        outWpIndex = firstFree;
+        outPos = pts.m_list[firstFree];
+        return true;
+    }
+    return false;
+}
+
+bool CreateNativeSequentialAction(uint32_t trooperId, int32_t afterWpIndex,
+                                  int32_t actionType, int32_t invItem, uint32_t targetId,
+                                  int32_t* outAssignedWpIndex) {
+    if (outAssignedWpIndex) *outAssignedWpIndex = -1;
+    if (trooperId == 0 || actionType <= 0) return false;
+    if (!sym::ActionWP_Client_s_potential.Resolved() ||
+        !sym::ActionWP_Client_OnChangeAction.Resolved() ||
+        !sym::ActionWP_Client_RequestActionWaypointCreation.Resolved()) {
+        return false;
+    }
+    void* pot = *sym::ActionWP_Client_s_potential;
+    void* h = FindClientTrooperPtr(trooperId);
+    if (!pot || !h) return false;
+    if (sym::Human_Client_Net_CanLocalClientControl.Resolved() &&
+        !sym::Human_Client_Net_CanLocalClientControl(h)) {
+        return false;
+    }
+
+    const int wpOff = sym::Human_Client_m_path.Offset() + sym::Path_m_waypoints.Offset();
+    const auto& pts = dk2ml::At<GameList<Vec3>>(h, wpOff + sym::Waypoints_m_vPoints.Offset());
+    std::vector<Vec3> path;
+    if (pts.m_list && pts.m_elements > 0 && pts.m_elements < 4096) {
+        path.assign(pts.m_list, pts.m_list + pts.m_elements);
+    }
+    if (path.empty()) return false;
+
+    std::vector<RawActionWP> allActions;
+    std::unordered_set<int32_t> occupied;
+    CollectClientActionsForTrooper(trooperId, allActions, occupied);
+
+    int32_t targetWpIdx = -1;
+    Vec3 targetPos{};
+    if (afterWpIndex >= 0 && afterWpIndex < static_cast<int32_t>(path.size()) &&
+        occupied.count(afterWpIndex) == 0) {
+        // Requested waypoint itself is unoccupied -> place directly there!
+        targetWpIdx = afterWpIndex;
+        targetPos = path[static_cast<size_t>(afterWpIndex)];
+    } else if (!FindNextFreeSequentialWaypoint(trooperId, afterWpIndex, targetWpIdx, targetPos)) {
+        // At/near the path end -> append one clear 0.22m micro-step and preserve all existing actions
+        Vec3 extPt = ComputeClearMicroExtension(path, sym::Human_Client_m_aimDirection(h));
+        path.push_back(extPt);
+        targetWpIdx = static_cast<int32_t>(path.size()) - 1;
+        targetPos = extPt;
+        if (!SubmitTrooperPlanWithActions(trooperId, path, allActions)) {
+            return false;
+        }
+    }
+
+    // Configure ActionWP_Client::s_potential so OnChangeAction sees a fresh change (r15b = 1)
+    // and RequestActionWaypointCreation sends native Entity Event 0x22.
+    RawActionWP& potAct = sym::ActionWP_Client_m_action(pot);
+    potAct = RawActionWP{};
+    potAct.ownerId = trooperId;
+    potAct.wpIndex = targetWpIdx;
+    potAct.origin = targetPos;
+    sym::Entity_Common_m_origin(pot) = targetPos;
+
+    sym::ActionWP_Client_OnChangeAction(pot, actionType, invItem, targetId);
+    if (actionType == 7 /* ACTION_WAIT_FOR_GOCODE */ && potAct.gocode == 0) {
+        potAct.gocode = 1; // GoCode A
+    }
+    sym::ActionWP_Client_RequestActionWaypointCreation(pot);
+
+    if (outAssignedWpIndex) *outAssignedWpIndex = targetWpIdx;
+    if (g_api) {
+        char buf[192];
+        std::snprintf(buf, sizeof(buf),
+                      "[TPS] Created native sequential ActionWP: trooper=%u afterWp=%d -> wp=%d type=%d inv=%d",
+                      trooperId, afterWpIndex, targetWpIdx, actionType, invItem);
+        g_api->Log(buf);
+    }
+    return true;
+}
+
+bool DeleteNativeAction(uint32_t trooperId, int32_t wpIndex, int32_t actionType) {
+    if (trooperId == 0 || !sym::ActionWP_Client_typeList.Resolved() ||
+        !sym::ActionWP_Client_OnDelete.Resolved()) {
+        return false;
+    }
+    void* potentialPtr = sym::ActionWP_Client_s_potential.Resolved() ? *sym::ActionWP_Client_s_potential : nullptr;
+    auto* head = &(*sym::ActionWP_Client_typeList);
+    auto* node = head->next;
+    int guard = 0;
+    while (node && node != head && ++guard < kMaxEntityListWalk) {
+        if (node->owner && node->owner != potentialPtr) {
+            const auto& raw = sym::ActionWP_Client_m_action(node->owner);
+            if (raw.ownerId == trooperId && raw.wpIndex == wpIndex &&
+                (actionType <= 0 || raw.type == actionType)) {
+                sym::ActionWP_Client_OnDelete(node->owner);
+                return true;
+            }
+        }
+        node = node->next;
+    }
+    return false;
+}
+
+void ApplyExtendedCameraZoom(bool enabled, float maxZoomInFactor, bool resetBaseline) {
+    if (resetBaseline) {
+        g_camZoomBaseline = CameraZoomBaseline{};
+        return;
+    }
+    if (!sym::g_pGameClient.Resolved() || !*sym::g_pGameClient ||
+        !sym::Camera_m_bounds.Resolved() || !sym::Camera_m_minHeight.Resolved() ||
+        !sym::Camera_m_nearPlane.Resolved() || !sym::Camera_m_farPlane.Resolved() ||
+        !sym::Camera_m_fov.Resolved() || !sym::Camera_m_aspectRatio.Resolved()) {
+        return;
+    }
+    void* client = *sym::g_pGameClient;
+    uint8_t* cam = static_cast<uint8_t*>(client) + sym::GameClient_m_camera.Offset();
+
+    Vec3& boundsMin = sym::Camera_m_bounds(cam);
+    float& minHeight = sym::Camera_m_minHeight(cam);
+    const float curNear = sym::Camera_m_nearPlane(cam);
+    const float curFar = sym::Camera_m_farPlane(cam);
+    const float curFov = sym::Camera_m_fov(cam);
+    const float curAspect = sym::Camera_m_aspectRatio(cam);
+
+    if (!g_camZoomBaseline.valid) {
+        if (boundsMin.y > 5.0f && curNear > 1.0f && curFar > curNear && curFov > 1.0f && curAspect > 0.1f) {
+            g_camZoomBaseline.valid = true;
+            g_camZoomBaseline.origMinY = boundsMin.y;
+            g_camZoomBaseline.origMinHeight = (minHeight > 5.0f) ? minHeight : boundsMin.y;
+            g_camZoomBaseline.origNearPlane = curNear;
+        } else {
+            return;
+        }
+    }
+
+    const float factor = std::clamp(maxZoomInFactor, 1.0f, 5.0f);
+    float targetMinY = g_camZoomBaseline.origMinY;
+    float targetMinHeight = g_camZoomBaseline.origMinHeight;
+    float targetNear = g_camZoomBaseline.origNearPlane;
+
+    if (enabled && factor > 1.01f) {
+        targetMinY = std::max(3.0f, g_camZoomBaseline.origMinY / factor);
+        targetMinHeight = std::min(g_camZoomBaseline.origMinHeight, targetMinY);
+        targetNear = std::max(1.0f, std::min(g_camZoomBaseline.origNearPlane, targetMinY * 0.45f));
+    }
+
+    if (std::fabs(boundsMin.y - targetMinY) > 0.01f) {
+        boundsMin.y = targetMinY;
+    }
+    if (std::fabs(minHeight - targetMinHeight) > 0.01f) {
+        minHeight = targetMinHeight;
+    }
+    if (std::fabs(curNear - targetNear) > 0.05f && sym::Camera_SetProjectionPerspective.Resolved() &&
+        curAspect > 0.1f && curFov > 1.0f && curFar > targetNear + 1.0f) {
+        sym::Camera_SetProjectionPerspective(cam, curAspect, 1.0f, curFov, targetNear, curFar);
+    }
 }
 
 bool SendClientModFrame(const std::string& frame) {

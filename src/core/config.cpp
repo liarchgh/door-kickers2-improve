@@ -58,6 +58,7 @@ bool Load(const std::wstring& configDir) {
     g_config.enableSyncPoints = GetPrivateProfileIntW(L"Features", L"SyncPoints", 1, path.c_str()) != 0;
     g_config.enableSpeedControl = GetPrivateProfileIntW(L"Features", L"SpeedControl", 1, path.c_str()) != 0;
     g_config.enablePathHover = GetPrivateProfileIntW(L"Features", L"PathHover", 1, path.c_str()) != 0;
+    g_config.enableExtendedZoom = GetPrivateProfileIntW(L"Features", L"ExtendedZoom", 1, path.c_str()) != 0;
 
     int perm = GetPrivateProfileIntW(L"Coop", L"SpeedPermission", static_cast<int>(CoopSpeedPermission::HostWithVote), path.c_str());
     g_config.coopSpeedPerm = static_cast<CoopSpeedPermission>(std::clamp(perm, 0, 2));
@@ -66,6 +67,7 @@ bool Load(const std::wstring& configDir) {
     g_config.hoverHitRadiusPx = std::clamp(ReadFloat(L"Tuning", L"HoverHitRadiusPx", 18.0f, path), 6.0f, 48.0f);
     g_config.defaultCustomSpeed = std::clamp(ReadFloat(L"Tuning", L"DefaultCustomSpeed", 2.0f, path), 0.25f, 4.0f);
     g_config.savedSpeedMultiplier = std::clamp(ReadFloat(L"Tuning", L"SavedSpeedMultiplier", 1.0f, path), 0.25f, 4.0f);
+    g_config.maxZoomInFactor = std::clamp(ReadFloat(L"Tuning", L"MaxZoomInFactor", 3.0f, path), 1.0f, 5.0f);
     g_config.panelBgAlpha = std::clamp(ReadFloat(L"UI", L"PanelBgAlpha", 0.88f, path), 0.25f, 1.0f);
     g_config.panelWidth = std::clamp(ReadFloat(L"UI", L"PanelWidth", 900.0f, path), 460.0f, 2400.0f);
     g_config.panelHeight = std::clamp(ReadFloat(L"UI", L"PanelHeight", 740.0f, path), 400.0f, 1600.0f);
@@ -96,11 +98,13 @@ bool Save(const std::wstring& configDir) {
     WriteInt(L"Features", L"SyncPoints", g_config.enableSyncPoints ? 1 : 0, path);
     WriteInt(L"Features", L"SpeedControl", g_config.enableSpeedControl ? 1 : 0, path);
     WriteInt(L"Features", L"PathHover", g_config.enablePathHover ? 1 : 0, path);
+    WriteInt(L"Features", L"ExtendedZoom", g_config.enableExtendedZoom ? 1 : 0, path);
     WriteInt(L"Coop", L"SpeedPermission", static_cast<int>(g_config.coopSpeedPerm), path);
     WriteFloat(L"Tuning", L"FormationSpacing", g_config.defaultFormationSpacing, path);
     WriteFloat(L"Tuning", L"HoverHitRadiusPx", g_config.hoverHitRadiusPx, path);
     WriteFloat(L"Tuning", L"DefaultCustomSpeed", g_config.defaultCustomSpeed, path);
     WriteFloat(L"Tuning", L"SavedSpeedMultiplier", g_config.savedSpeedMultiplier, path);
+    WriteFloat(L"Tuning", L"MaxZoomInFactor", g_config.maxZoomInFactor, path);
     WriteFloat(L"UI", L"PanelBgAlpha", g_config.panelBgAlpha, path);
     WriteFloat(L"UI", L"PanelWidth", g_config.panelWidth, path);
     WriteFloat(L"UI", L"PanelHeight", g_config.panelHeight, path);

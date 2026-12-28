@@ -39,6 +39,8 @@ dk2ml::Fn<void(void*, const void*, int, int, int, const RawActionWP*, bool)> Hum
 dk2ml::Fn<void(void*, int, float, float, bool)> Human_Client_DeletePathFromIndexOnward{"Human_Client::DeletePathFromIndexOnward"};
 dk2ml::Fn<void(void*, int32_t, int32_t, uint32_t)> ActionWP_Client_OnChangeAction{"?OnChangeAction@ActionWP_Client@@QEAAXW4eActionType@@W4eType@Inventory@@I@Z", dk2ml::Optional};
 dk2ml::Fn<void(void*)> ActionWP_Client_RequestActionWaypointCreation{"?RequestActionWaypointCreation@ActionWP_Client@@QEAAXXZ", dk2ml::Optional};
+dk2ml::Fn<void(void*)> ActionWP_Client_OnDelete{"?OnDelete@ActionWP_Client@@QEAAXXZ", dk2ml::Optional};
+dk2ml::Fn<void(void*, float, float, float, float, float)> Camera_SetProjectionPerspective{"?SetProjectionPerspective@Camera@@QEAAXMMMMM@Z", dk2ml::Optional};
 
 // Human_Server & ActionWP_Server functions (x64 ABI hidden pointer for 84-byte RawActionWP)
 dk2ml::Fn<void(void*, int)> Human_Server_UpdateWaypointsMove{"Human_Server::UpdateWaypointsMove"};
@@ -106,6 +108,12 @@ dk2ml::Field<int32_t> GameClient_m_viewport{"GameClient", "m_viewport"};
 dk2ml::Field<float> GameServer_m_gameSpeed{"GameServer", "m_gameSpeed"};
 dk2ml::Field<Mat4> Camera_m_matView{"Camera", "m_matView"};
 dk2ml::Field<Mat4> Camera_m_matProjection{"Camera", "m_matProjection"};
+dk2ml::Field<float> Camera_m_minHeight{"Camera", "m_minHeight", dk2ml::Optional};
+dk2ml::Field<Vec3> Camera_m_bounds{"Camera", "m_bounds", dk2ml::Optional};
+dk2ml::Field<float> Camera_m_nearPlane{"Camera", "m_nearPlane", dk2ml::Optional};
+dk2ml::Field<float> Camera_m_farPlane{"Camera", "m_farPlane", dk2ml::Optional};
+dk2ml::Field<float> Camera_m_fov{"Camera", "m_fov", dk2ml::Optional};
+dk2ml::Field<float> Camera_m_aspectRatio{"Camera", "m_aspectRatio", dk2ml::Optional};
 dk2ml::Field<uint32_t> Map_m_xmlHash{"Map", "m_xmlHash"};
 dk2ml::Field<const char*> Map_m_szName{"Map", "m_szName"};
 dk2ml::Field<uint8_t*> BitPacker_m_pData{"BitPacker", "m_pData"};

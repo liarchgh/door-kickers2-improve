@@ -110,7 +110,10 @@ const Entry kEntries[] = {
 
     // ---- Multi-action queue ----
     {"ma_no_troopers", "No controllable troopers available.", "当前没有可控制的队员。"},
-    {"ma_fusion_hint", "Tip: Placing another action on an occupied waypoint keeps the native first action and appends the new action to this queue.", "提示：对已有原生操作的节点再次放置操作时，将保留第 1 项原生动作，并把新动作自动追加到该节点的队列末尾。"},
+    {"ma_fusion_hint", "Tip: Placing another action on an occupied waypoint automatically creates a real native action on the next micro-offset waypoint (preserving native throwable radius rings, Restart Mission memory, and Co-op sync). Zoom in closer with the scroll wheel to easily select adjacent icons.", "提示：对已有操作的节点再次放置操作时，会自动在路径上紧邻的下一微偏移节点创建真实原生动作（自带原生投掷范围圈与弹道预览、支持重新开始任务记忆与联机同步）；可用滚轮进一步放大画面以便轻松点选相邻图标。"},
+    {"ma_section_native_list", "Native Path Actions on This Trooper", "该队员路径上的原生顺序动作"},
+    {"ma_native_list_empty", "No native actions placed on this trooper's path yet.", "该队员的路径上尚未放置任何原生动作。"},
+    {"ma_native_item_fmt", "WP #%d: %s", "节点 #%d：%s"},
     {"ma_section_trooper", "Trooper", "选择队员"},
     {"ma_section_waypoint", "Waypoint", "路径节点"},
     {"ma_section_add_action", "Add Action", "添加动作"},
@@ -202,6 +205,9 @@ const Entry kEntries[] = {
     {"set_toggle_sync_points", "Custom Sync Points", "自定义同步点"},
     {"set_toggle_speed_control", "Speed Multiplier", "游戏倍速"},
     {"set_toggle_path_hover", "Path Hover Tooltip", "路线悬停状态预览"},
+    {"set_toggle_extended_zoom", "Extended Camera Max Zoom-In", "扩展相机最大放大上限"},
+    {"settings_max_zoom_factor", "Max Zoom-In Factor", "最大放大倍数"},
+    {"settings_extended_zoom_hint", "Allows zooming in closer with the scroll wheel (default 3.0x) with safe near-plane adjustment so adjacent sequential action icons are easy to select.", "允许滚轮放大至更近距离（默认 3.0 倍），并自动安全下调近裁剪面防止穿模，方便精准点选相邻的顺序动作图标。"},
     {"settings_ui", "Interface", "界面显示"},
     {"set_toggle_hud_bar", "Show HUD Speed Bar", "显示倍速悬浮条"},
     {"set_toggle_overlay_badges", "Show Tactical Overlay Badges", "显示战术叠加标记"},

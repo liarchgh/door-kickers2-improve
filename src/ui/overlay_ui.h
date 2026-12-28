@@ -14,8 +14,10 @@ struct UiCallbacks {
     std::function<bool()> onRequestUndo;
     std::function<bool()> onRequestRedo;
     std::function<void()> onSaveConfig;
-    // Removes native Action #1 at (trooperId, wpIndex) and promotes queue[0] to #1.
-    std::function<bool(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos)> onRemoveNativeFirstAction;
+    // v1.2.0: Adds a real native ActionWP at the next free micro-offset waypoint after afterWpIndex.
+    std::function<bool(uint32_t trooperId, int32_t afterWpIndex, int32_t actionType, int32_t invItem)> onAddNativeSequentialAction;
+    // v1.2.0: Deletes a real native ActionWP via ActionWP_Client::OnDelete.
+    std::function<bool(uint32_t trooperId, int32_t wpIndex, int32_t actionType)> onDeleteNativeAction;
 };
 
 void Init();
@@ -24,15 +26,6 @@ void ToggleMainPanel();
 void SetMainPanelOpen(bool open);
 bool IsMainPanelOpen();
 void SetStatusToast(const std::string& text, float durationSec = 2.5f);
-
-// Interactive in-world throw / aimed action target picker
-void BeginTargetPicker(uint32_t trooperId, int32_t wpIndex, const Vec3& anchorPos,
-                       int32_t actionType, int32_t inventoryItem, uint32_t targetEntityId,
-                       bool appendAfterNative = true, uint32_t editQueueItemId = 0);
-void CancelTargetPicker(bool showToast = false);
-bool IsTargetPickerActive();
-// True while Target Picker is active OR mouse is hovering an interactive world overlay control (e.g. red-X delete).
-bool IsInteractingWithWorldOverlay();
 
 // Called every frame inside DK2ML_EVENT_FRAME (main thread, inside ImGui frame)
 void RenderFrame(const std::vector<TrooperSnapshot>& troopers,

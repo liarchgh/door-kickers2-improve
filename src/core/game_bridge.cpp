@@ -655,21 +655,35 @@ bool FindNextFreeSequentialWaypoint(uint32_t trooperId, int32_t afterWpIndex,
 
     const int32_t count = pts.m_elements;
     const int32_t clampedAfter = std::clamp(afterWpIndex, -1, count - 1);
-    Vec3 refPos = (clampedAfter >= 0) ? pts.m_list[clampedAfter] : sym::Entity_Common_m_origin(h);
+
+    // Advance tailWp past any existing real actions already clustered right after clampedAfter
+    // so appending to a cluster ALWAYS lands strictly after the last item in chronological order.
+    int32_t tailWp = clampedAfter;
+    if (tailWp >= 0) {
+        for (const auto& a : allActions) {
+            if (!IsRealActionTypeLocal(a.type) || a.wpIndex <= tailWp) continue;
+            const int32_t clampedIdx = std::min(a.wpIndex, count - 1);
+            const float d = DistXZ(pts.m_list[clampedIdx], pts.m_list[tailWp]);
+            if ((a.wpIndex - tailWp) <= 6 || d <= 0.65f) {
+                tailWp = clampedIdx;
+            } else {
+                break;
+            }
+        }
+    }
+
+    const Vec3 refPos = (tailWp >= 0) ? pts.m_list[tailWp] : sym::Entity_Common_m_origin(h);
 
     int32_t firstFree = -1;
-    for (int32_t idx = clampedAfter + 1; idx < count; ++idx) {
-        if (occupied.count(idx) != 0) {
-            refPos = pts.m_list[idx];
-            continue;
-        }
+    for (int32_t idx = tailWp + 1; idx < count; ++idx) {
+        if (occupied.count(idx) != 0) continue;
         if (firstFree < 0) firstFree = idx;
-        if (DistXZ(pts.m_list[idx], refPos) >= 0.12f) {
+        if (DistXZ(pts.m_list[idx], refPos) >= 0.16f) {
             outWpIndex = idx;
             outPos = pts.m_list[idx];
             return true;
         }
-        if (idx >= firstFree + 3) break;
+        if (idx >= firstFree + 4) break;
     }
     if (firstFree >= 0) {
         outWpIndex = firstFree;
@@ -753,6 +767,88 @@ bool CreateNativeSequentialAction(uint32_t trooperId, int32_t afterWpIndex,
     return true;
 }
 
+bool ModifyNativeActionInPlace(uint32_t trooperId, int32_t wpIndex, int32_t oldActionType,
+                               int32_t newActionType, int32_t invItem) {
+    if (trooperId == 0 || newActionType <= 0 ||
+        !sym::ActionWP_Client_typeList.Resolved() ||
+        !sym::ActionWP_Client_OnChangeAction.Resolved()) {
+        return false;
+    }
+    void* potentialPtr = sym::ActionWP_Client_s_potential.Resolved() ? *sym::ActionWP_Client_s_potential : nullptr;
+    auto* head = &(*sym::ActionWP_Client_typeList);
+    auto* node = head->next;
+    int guard = 0;
+    while (node && node != head && ++guard < kMaxEntityListWalk) {
+        if (node->owner && node->owner != potentialPtr) {
+            auto& raw = sym::ActionWP_Client_m_action(node->owner);
+            if (raw.ownerId == trooperId && raw.wpIndex == wpIndex &&
+                (oldActionType <= 0 || raw.type == oldActionType)) {
+                sym::ActionWP_Client_OnChangeAction(node->owner, newActionType, invItem, 0);
+                if (newActionType == 7 /* ACTION_WAIT_FOR_GOCODE */ && raw.gocode == 0) {
+                    raw.gocode = 1;
+                }
+                if (g_api) {
+                    char buf[192];
+                    std::snprintf(buf, sizeof(buf),
+                                  "[TPS] Modified native ActionWP in-place: trooper=%u wp=%d %d->%d inv=%d",
+                                  trooperId, wpIndex, oldActionType, newActionType, invItem);
+                    g_api->Log(buf);
+                }
+                return true;
+            }
+        }
+        node = node->next;
+    }
+    return false;
+}
+
+bool SwapNativeActionOrder(uint32_t trooperId, int32_t wpA, int32_t typeA,
+                           int32_t wpB, int32_t typeB) {
+    if (trooperId == 0 || wpA == wpB) return false;
+    void* h = FindClientTrooperPtr(trooperId);
+    if (!h) return false;
+    if (sym::Human_Client_Net_CanLocalClientControl.Resolved() &&
+        !sym::Human_Client_Net_CanLocalClientControl(h)) {
+        return false;
+    }
+
+    const int wpOff = sym::Human_Client_m_path.Offset() + sym::Path_m_waypoints.Offset();
+    const auto& pts = dk2ml::At<GameList<Vec3>>(h, wpOff + sym::Waypoints_m_vPoints.Offset());
+    if (!pts.m_list || pts.m_elements <= 0 || pts.m_elements >= 4096) return false;
+    std::vector<Vec3> path(pts.m_list, pts.m_list + pts.m_elements);
+
+    std::vector<RawActionWP> allActions;
+    std::unordered_set<int32_t> occupied;
+    CollectClientActionsForTrooper(trooperId, allActions, occupied);
+
+    int idxA = -1;
+    int idxB = -1;
+    for (int i = 0; i < static_cast<int>(allActions.size()); ++i) {
+        if (idxA < 0 && allActions[static_cast<size_t>(i)].wpIndex == wpA &&
+            (typeA <= 0 || allActions[static_cast<size_t>(i)].type == typeA)) {
+            idxA = i;
+        } else if (idxB < 0 && allActions[static_cast<size_t>(i)].wpIndex == wpB &&
+                   (typeB <= 0 || allActions[static_cast<size_t>(i)].type == typeB)) {
+            idxB = i;
+        }
+    }
+    if (idxA < 0 || idxB < 0) return false;
+
+    auto& a = allActions[static_cast<size_t>(idxA)];
+    auto& b = allActions[static_cast<size_t>(idxB)];
+    std::swap(a.wpIndex, b.wpIndex);
+    std::swap(a.origin, b.origin);
+    if (a.type == 23) {
+        a.direction = Vec3{a.origin.x, a.origin.y + 0.9f, a.origin.z};
+    }
+    if (b.type == 23) {
+        b.direction = Vec3{b.origin.x, b.origin.y + 0.9f, b.origin.z};
+    }
+    std::sort(allActions.begin(), allActions.end(),
+              [](const RawActionWP& x, const RawActionWP& y) { return x.wpIndex < y.wpIndex; });
+    return SubmitTrooperPlanWithActions(trooperId, path, allActions);
+}
+
 bool DeleteNativeAction(uint32_t trooperId, int32_t wpIndex, int32_t actionType) {
     if (trooperId == 0 || !sym::ActionWP_Client_typeList.Resolved() ||
         !sym::ActionWP_Client_OnDelete.Resolved()) {
@@ -774,6 +870,46 @@ bool DeleteNativeAction(uint32_t trooperId, int32_t wpIndex, int32_t actionType)
         node = node->next;
     }
     return false;
+}
+
+std::vector<TrooperEquipmentSlot> GetTrooperThrowableSlots(uint32_t trooperId) {
+    std::vector<TrooperEquipmentSlot> out;
+    void* h = FindClientTrooperPtr(trooperId);
+    const uint32_t eqStride = sym::Equipment_Client_size.Get();
+    if (!h || eqStride < 16) return out;
+    const uint8_t* invBase = static_cast<const uint8_t*>(h) + sym::Human_Client_m_inventory.Offset();
+    for (int slot = 0; slot < kInventorySlotCount; ++slot) {
+        const uint8_t* eqPtr = invBase + static_cast<size_t>(slot) * eqStride;
+        void* tmpl = dk2ml::At<void*>(eqPtr, sym::Equipment_Client_pItem.Offset());
+        int32_t qty = dk2ml::At<int32_t>(eqPtr, sym::Equipment_Client_quantity.Offset());
+        if (!tmpl || qty <= 0) continue;
+        int strOff = sym::Equipment_Template_name.Offset() + sym::HashedString_m_pString.Offset();
+        const char* eqName = dk2ml::At<const char*>(tmpl, strOff);
+        std::string rawName = ReadCStringSafe(eqName, 64);
+        if (rawName.empty()) continue;
+        std::string lower = rawName;
+        for (char& c : lower) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        int32_t actType = 0;
+        if (lower.find("flash") != std::string::npos || lower.find("bang") != std::string::npos ||
+            lower.find("grenade") != std::string::npos || lower.find("frag") != std::string::npos ||
+            lower.find("smoke") != std::string::npos || lower.find("stinger") != std::string::npos ||
+            lower.find("molotov") != std::string::npos || lower.find("m67") != std::string::npos ||
+            lower.find("m84") != std::string::npos) {
+            actType = 23;
+        } else if (lower.find("m320") != std::string::npos || lower.find("m203") != std::string::npos ||
+                   lower.find("gl_") != std::string::npos || lower.find("launcher") != std::string::npos) {
+            actType = 15;
+        } else if (lower.find("at4") != std::string::npos || lower.find("rpg") != std::string::npos ||
+                   lower.find("law") != std::string::npos) {
+            actType = 16;
+        }
+        if (actType != 0) {
+            out.push_back(TrooperEquipmentSlot{slot, actType, rawName});
+        }
+    }
+    return out;
 }
 
 void ApplyExtendedCameraZoom(bool enabled, float maxZoomInFactor, bool resetBaseline) {

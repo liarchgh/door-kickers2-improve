@@ -27,7 +27,7 @@
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION,
                       "Tactical Planning Suite",
-                      "1.2.0",
+                      "1.2.1",
                       "TacticalOps",
                       "https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066",
                       116);
@@ -539,6 +539,11 @@ int Pre_ActionWPClientOnChangeAction(DK2ML_Regs* regs, void*) {
         return DK2ML_CALL_ORIGINAL;
     }
 
+    // Hold Shift while picking a new action in the native radial menu to modify in-place
+    if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) {
+        return DK2ML_CALL_ORIGINAL;
+    }
+
     g_pendingNativeActions.push_back(PendingNativeActionReq{
         existing.ownerId, existing.wpIndex, newType, invItem, targetId, true
     });
@@ -820,8 +825,12 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
     if (g_keyPanel.CheckPlain(g_api, cfg.vkTogglePanel, !menuOpen)) {
         tps::ui::ToggleMainPanel();
     }
-    if (g_keyEscape.CheckPlain(g_api, VK_ESCAPE, !menuOpen && tps::ui::IsMainPanelOpen())) {
-        tps::ui::SetMainPanelOpen(false);
+    if (g_keyEscape.CheckPlain(g_api, VK_ESCAPE, !menuOpen && (tps::ui::IsMainPanelOpen() || tps::ui::IsClusterPopupOpen()))) {
+        if (tps::ui::IsClusterPopupOpen()) {
+            tps::ui::CloseClusterPopup();
+        } else {
+            tps::ui::SetMainPanelOpen(false);
+        }
     }
 
     // Undo / Redo (Ctrl+Z / Ctrl+Y in Planning Mode)
@@ -1205,14 +1214,20 @@ void OnFrame(const DK2ML_Event*, void*) {
     bool inMission = tps::bridge::IsInMission();
     bool menuOpen = g_api->IsGameMenuOpen() != 0;
     if (menuOpen && !g_prevMenuOpen) {
-        // Opening Esc pause menu cleanly closes the F9 tactical panel
+        // Opening Esc pause menu cleanly closes the F9 tactical panel and any inline cluster popup
         tps::ui::SetMainPanelOpen(false);
+        tps::ui::CloseClusterPopup();
     }
     g_prevMenuOpen = menuOpen;
 
     // R28: capture game input when ImGui wants mouse/keyboard over ANY visible interactive window
-    bool anyInteractive = tps::ui::IsMainPanelOpen() || (!menuOpen && tps::config::Get().showHudSpeedBar);
-    bool wantCapture = inMission && tps::sym::ShouldCaptureImGuiInput(anyInteractive, false);
+    // OR while hovering/editing the interactive in-world Sequential Action Cluster Strip.
+    bool anyInteractive = tps::ui::IsMainPanelOpen() ||
+                          tps::ui::IsClusterPopupOpen() ||
+                          (!menuOpen && tps::config::Get().showHudSpeedBar);
+    bool wantCapture = inMission &&
+                       (tps::sym::ShouldCaptureImGuiInput(anyInteractive, false) ||
+                        (!menuOpen && tps::ui::IsInteractingWithWorldOverlay()));
     if (wantCapture != g_capturingInput && dk2ml::CaptureInput(g_api, wantCapture)) {
         g_capturingInput = wantCapture;
     }
@@ -1247,6 +1262,53 @@ void OnFrame(const DK2ML_Event*, void*) {
                 tps::sync_points::GetAllRules(),
                 tps::squad_formation::GetAllSquads(),
                 tps::bridge::WorldToScreen);
+            // v1.2.1: If hovering near a native multi-action cluster (>= 2 nearby real native actions),
+            // expose the cluster's sequential action types in the hover tooltip.
+            if (hoverInfo.valid && hoverInfo.queuedActionTypes.empty()) {
+                for (const auto& t : troopers) {
+                    if (t.entityId != hoverInfo.trooperId) continue;
+                    std::vector<const tps::RawActionWP*> reals;
+                    for (const auto& a : t.actions) {
+                        if (IsQueueableRealActionType(a.type) && (a.flags & 0x1u) == 0) {
+                            reals.push_back(&a);
+                        }
+                    }
+                    std::sort(reals.begin(), reals.end(),
+                              [](const tps::RawActionWP* a, const tps::RawActionWP* b) { return a->wpIndex < b->wpIndex; });
+                    size_t i = 0;
+                    while (i < reals.size()) {
+                        size_t j = i + 1;
+                        while (j < reals.size()) {
+                            float dx = reals[j]->origin.x - reals[j - 1]->origin.x;
+                            float dz = reals[j]->origin.z - reals[j - 1]->origin.z;
+                            bool closePos = (dx * dx + dz * dz) <= (0.65f * 0.65f);
+                            bool closeWp = (reals[j]->wpIndex - reals[j - 1]->wpIndex) <= 6;
+                            if (closePos || closeWp) ++j;
+                            else break;
+                        }
+                        if (j - i >= 2) {
+                            bool hitCluster = false;
+                            for (size_t k = i; k < j; ++k) {
+                                float dx = reals[k]->origin.x - hoverInfo.worldPos.x;
+                                float dz = reals[k]->origin.z - hoverInfo.worldPos.z;
+                                if (std::abs(reals[k]->wpIndex - hoverInfo.nearestWpIndex) <= 5 ||
+                                    (dx * dx + dz * dz) <= (0.65f * 0.65f)) {
+                                    hitCluster = true;
+                                    break;
+                                }
+                            }
+                            if (hitCluster) {
+                                for (size_t k = i; k < j; ++k) {
+                                    hoverInfo.queuedActionTypes.push_back(reals[k]->type);
+                                }
+                                break;
+                            }
+                        }
+                        i = j;
+                    }
+                    break;
+                }
+            }
         }
     }
 
@@ -1321,6 +1383,28 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
             trooperId, afterWpIndex, actionType, invItem, 0, true
         });
         return true;
+    };
+    cbs.onModifyNativeAction = [](uint32_t trooperId, int32_t wpIndex, int32_t oldType, int32_t newType, int32_t invItem) -> bool {
+        if (trooperId == 0 || !IsQueueableRealActionType(newType)) return false;
+        auto live = tps::bridge::CollectClientTroopers();
+        EnsureCurrentBaseline(live, "ui_modify_native_action");
+        ScopedBoolGuard guard(g_modMountingAction);
+        if (tps::bridge::ModifyNativeActionInPlace(trooperId, wpIndex, oldType, newType, invItem)) {
+            BeginPlanningSettleWindow(250);
+            return true;
+        }
+        return false;
+    };
+    cbs.onSwapNativeActionOrder = [](uint32_t trooperId, int32_t wpA, int32_t typeA, int32_t wpB, int32_t typeB) -> bool {
+        if (trooperId == 0 || wpA == wpB) return false;
+        auto live = tps::bridge::CollectClientTroopers();
+        EnsureCurrentBaseline(live, "ui_swap_native_action");
+        ScopedBoolGuard guard(g_modMountingAction);
+        if (tps::bridge::SwapNativeActionOrder(trooperId, wpA, typeA, wpB, typeB)) {
+            BeginPlanningSettleWindow(300);
+            return true;
+        }
+        return false;
     };
     cbs.onDeleteNativeAction = [](uint32_t trooperId, int32_t wpIndex, int32_t actionType) -> bool {
         auto live = tps::bridge::CollectClientTroopers();
@@ -1485,7 +1569,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         char symBuf[256];
         std::snprintf(symBuf, sizeof(symBuf),
-                      "Tactical Planning Suite v1.2.0 initialized (OnDelete=%d SetProj=%d CamFields=%d/%d/%d/%d/%d/%d).",
+                      "Tactical Planning Suite v1.2.1 initialized (OnDelete=%d SetProj=%d CamFields=%d/%d/%d/%d/%d/%d).",
                       tps::sym::ActionWP_Client_OnDelete.Resolved() ? 1 : 0,
                       tps::sym::Camera_SetProjectionPerspective.Resolved() ? 1 : 0,
                       tps::sym::Camera_m_minHeight.Resolved() ? 1 : 0,

@@ -5,8 +5,8 @@
 	tags="UI,Other,Native DLL code"
 	ugcId="3864232066"
 	languageMod=""
-	changeNotes="v1.2.0（测试版）：1) 单点多操作底层重构为路径微偏移原生行为：对已有操作节点再次放置动作时，自动在紧邻的下一微偏移路径点生成真实原生动作，天然支持游戏「重新开始任务」完整记忆、投掷物原生爆炸/致盲影响范围圈与弹道反弹预览以及联机原生同步；2) 新增相机最大放大上限扩展（默认 3.0 倍，支持 1.0x~5.0x 在 F9 设置与模组选项中调节），并自动安全下调近裁剪面防止穿模，轻松精准点选相邻的顺序动作图标。&#10;v1.2.0 (Beta): 1) Refactored multi-action waypoints onto 100% native micro-offset path actions: placing another action on an occupied waypoint creates a real native action at the next micro-offset waypoint, natively inheriting Restart Mission persistence, full native throwable blast/stun radius rings &amp; bounce trajectory previews, and native Co-op sync; 2) Added Extended Camera Max Zoom-In (default 3.0x, configurable 1.0x-5.0x in F9 Settings &amp; Modloader options) with safe near-plane adjustment so closely-spaced sequential action icons are effortless to click."
-	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.0 测试版 / Beta)[/h1]
+	changeNotes="v1.2.1（测试版）：1) 新增场内「顺序动作簇浮动交互条」与「左键就地编辑弹窗」：彻底解决微偏移多个原生动作重叠难以辨识和点击的问题，任意缩放倍率下均清晰展示 #1/#2/#3 原生图标、悬停高亮对应节点与投掷连线、右上角红叉一键删除、末尾 + 一键追加，左键点击任意图标即可就地修改动作（自动列出干员背包装备的各类手雷/闪光弹并直接呼出原生影响范围圈）或前移/后移调序；2) 修复单点连续追加超过 2 个动作时的顺序保序问题；3) 原版圆环菜单支持按住 Shift 就地修改动作，悬停路线提示同步显示簇内全部顺序动作。&#10;v1.2.1 (Beta): 1) Added in-world Sequential Action Cluster Strip &amp; zero-overlap Inline Action Editor Popup: solves overlapping micro-offset native action icons at any zoom level with crisp #1/#2/#3 native icons, hover node/aim highlight, 1-click red-X delete, + append button, and left-click in-place Modify (listing equipped throwables with native blast rings) &amp; Earlier/Later reorder; 2) Fixed strict chronological ordering when appending 3+ actions to a node; 3) Hold Shift in the native radial menu to modify in-place, and hover tooltips now list clustered sequential actions."
+	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.1 测试版 / Beta)[/h1]
 [b]⚠️【测试版声明】本 Mod 目前为测试版，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。[/b]
 
 面向《破门而入2》（Door Kickers 2）的全方位战术规划与操作优化 Mod，全面支持联机同步与中英双语界面。
@@ -43,7 +43,7 @@ https://github.com/gabrweu/doorkickers-modloader
 
 [hr][/hr]
 
-[h1]Tactical Planning Suite (English, v1.2.0 Beta)[/h1]
+[h1]Tactical Planning Suite (English, v1.2.1 Beta)[/h1]
 [b]⚠️ [BETA / WIP NOTICE] This mod is currently a beta build under active development and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Feedback and bug reports are welcome.[/b]
 
 Comprehensive tactical planning and control enhancements for Door Kickers 2: Task Force North (v1.16+), with full Co-op Multiplayer synchronization and Bilingual UI (Simplified Chinese / English).

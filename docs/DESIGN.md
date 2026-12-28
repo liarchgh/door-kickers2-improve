@@ -117,6 +117,12 @@ door-kickers-mod/
 - **相机最大放大倍数提升（`symbols.h/cpp` + `config.cpp` + `plugin_main.cpp`）**：
   - 解析 `Camera::m_minHeight`、`Camera::m_bounds`、`Camera::m_nearPlane`/`m_farPlane`/`m_fov`/`m_aspectRatio` 与 `Camera::SetProjectionPerspective(width, height, fov, near, far)`。
   - 新增 `enableExtendedZoom` 与 `maxZoomInFactor`（默认 `3.0x`，支持 `1.0x ~ 5.0x` 可调），降低最小相机高度 `m_bounds.minY` / `m_minHeight` 并同步安全下调 `m_nearPlane`（`>= 1.0m`）防止近裁剪，使滚轮放大后可清晰、轻松地用光标点选相邻的顺序动作节点。
+- **v1.2.1 场内顺序动作簇交互条与就地编辑弹窗（`overlay_ui.cpp` + `game_bridge.cpp` + `plugin_main.cpp`）**：
+  - 实机截屏发现：由于游戏原生 3D 动作圆标直径约 `0.56m`，微偏移（`0.16m`）相邻的多个原生动作在 1x 乃至 3x 放大下仍会严重重叠，中间项（如 `#2 换弹`）难以辨认与点击；且原版圆环点击被默认拦截为追加，无法直接就地修改单项。
+  - 优化方案：
+    1. **自动聚簇识别**：自动将干员路径上相邻距离 `<= 0.65m` 或节点差 `<= 6` 的 `>= 2` 个真实原生动作识别为一个「顺序动作簇」，悬停路线 Tooltip 同步列出簇内全部动作顺序。
+    2. **场内浮动交互条（Cluster Strip）**：在每个动作簇上方浮动绘制带连线的顺序徽章条（`#1`、`#2`、`#3`… 原生游戏图标 + 右上角红叉 `×` + 末尾 `+` 新增按钮），任意缩放倍率下都清晰可辨、一键点选；悬停任意徽章时在地图上高亮对应原生节点圆环并预览投掷物目标连线；经过节点或打开 Esc 菜单自动隐藏。
+    3. **左键就地编辑弹窗（Inline Editor）**：左键点击交互条内任意徽章直接弹出轻量操作菜单，支持 **就地修改动作**（经 `ActionWP_Client::OnChangeAction` 原生改写，自动列出干员当前背包装备的各类手雷/闪光弹并直接触发原版范围圈）、**前移/后移排序**（交换相邻原生动作的 `wpIndex` 与 `origin` 并保留投掷目标）、**一键删除**（`ActionWP_Client::OnDelete`）；点击末尾 `+` 一键在簇末追加新原生动作；在原版地图圆环上按住 `Shift` 点击也可直接就地修改。
 
 ---
 

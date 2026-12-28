@@ -14,9 +14,10 @@ struct UiCallbacks {
     std::function<bool()> onRequestUndo;
     std::function<bool()> onRequestRedo;
     std::function<void()> onSaveConfig;
-    // v1.2.0: Adds a real native ActionWP at the next free micro-offset waypoint after afterWpIndex.
+    // v1.2.0 / v1.2.1: Native micro-offset sequential action operations
     std::function<bool(uint32_t trooperId, int32_t afterWpIndex, int32_t actionType, int32_t invItem)> onAddNativeSequentialAction;
-    // v1.2.0: Deletes a real native ActionWP via ActionWP_Client::OnDelete.
+    std::function<bool(uint32_t trooperId, int32_t wpIndex, int32_t oldActionType, int32_t newActionType, int32_t invItem)> onModifyNativeAction;
+    std::function<bool(uint32_t trooperId, int32_t wpA, int32_t typeA, int32_t wpB, int32_t typeB)> onSwapNativeActionOrder;
     std::function<bool(uint32_t trooperId, int32_t wpIndex, int32_t actionType)> onDeleteNativeAction;
 };
 
@@ -25,6 +26,9 @@ void SetCallbacks(UiCallbacks callbacks);
 void ToggleMainPanel();
 void SetMainPanelOpen(bool open);
 bool IsMainPanelOpen();
+void CloseClusterPopup();
+bool IsClusterPopupOpen();
+bool IsInteractingWithWorldOverlay();
 void SetStatusToast(const std::string& text, float durationSec = 2.5f);
 
 // Called every frame inside DK2ML_EVENT_FRAME (main thread, inside ImGui frame)

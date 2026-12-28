@@ -46,13 +46,24 @@ bool MountServerActionAtWaypoint(uint32_t trooperId, const RawActionWP& action);
 void* MountAndTriggerServerAction(uint32_t trooperId, const RawActionWP& action, bool& outCompletedImmediately);
 bool TriggerGoCode(int32_t goCode);
 
-// v1.2.0 Native micro-offset sequential action helpers (100% vanilla ActionWP + GrenadeTarget_Client)
+// v1.2.0 / v1.2.1 Native micro-offset sequential action helpers (100% vanilla ActionWP + GrenadeTarget_Client)
+struct TrooperEquipmentSlot {
+    int32_t slotIndex = 0;
+    int32_t actionType = 0; // 23=ThrowGrenade, 15=GrenadeLauncher, 16=RocketLauncher
+    std::string displayName;
+};
+
 bool FindNextFreeSequentialWaypoint(uint32_t trooperId, int32_t afterWpIndex,
                                     int32_t& outWpIndex, Vec3& outPos);
 bool CreateNativeSequentialAction(uint32_t trooperId, int32_t afterWpIndex,
                                   int32_t actionType, int32_t invItem, uint32_t targetId,
                                   int32_t* outAssignedWpIndex = nullptr);
+bool ModifyNativeActionInPlace(uint32_t trooperId, int32_t wpIndex, int32_t oldActionType,
+                               int32_t newActionType, int32_t invItem);
+bool SwapNativeActionOrder(uint32_t trooperId, int32_t wpA, int32_t typeA,
+                           int32_t wpB, int32_t typeB);
 bool DeleteNativeAction(uint32_t trooperId, int32_t wpIndex, int32_t actionType);
+std::vector<TrooperEquipmentSlot> GetTrooperThrowableSlots(uint32_t trooperId);
 
 // v1.2.0 Camera max zoom-in limit extension (lowers m_bounds.minY / m_minHeight + safe m_nearPlane)
 void ApplyExtendedCameraZoom(bool enabled, float maxZoomInFactor, bool resetBaseline = false);

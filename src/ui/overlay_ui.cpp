@@ -1062,8 +1062,30 @@ struct DraftParticipant {
     int32_t wpIndex = 0;
 };
 
+struct ClusterPopupState {
+    bool open = false;
+    bool addMode = false;
+    uint32_t trooperId = 0;
+    int32_t wpIndex = -1;
+    int32_t actionType = 0;
+    int32_t orderNum = 1;
+    int32_t clusterSize = 1;
+    int32_t prevWpIndex = -1;
+    int32_t prevActionType = 0;
+    int32_t nextWpIndex = -1;
+    int32_t nextActionType = 0;
+    ImVec2 anchorScreen{};
+    float stripMinX = 0.0f;
+    float stripMinY = 0.0f;
+    float stripMaxX = 0.0f;
+    float stripMaxY = 0.0f;
+};
+
 struct UiRuntime {
     bool mainOpen = false;
+    bool worldOverlayHovered = false;
+    bool overlayLmbWasDown = false;
+    ClusterPopupState clusterPopup;
 
     std::string toastText;
     Clock::time_point toastExpiry{};
@@ -2820,10 +2842,455 @@ void DrawSyncOverlays(const Draw2D& d, const std::vector<TrooperSnapshot>& troop
     }
 }
 
+void DrawDashedLine(const Draw2D& d, const ImVec2& a, const ImVec2& b, uint32_t col, float thickness,
+                    float dashLen = 10.0f, float gapLen = 6.0f) {
+    const float dx = b.x - a.x;
+    const float dy = b.y - a.y;
+    const float total = std::sqrt(dx * dx + dy * dy);
+    if (total < 1.0f) return;
+    const float ux = dx / total;
+    const float uy = dy / total;
+    const float step = std::max(4.0f, dashLen + gapLen);
+    for (float s = 0.0f; s < total; s += step) {
+        const float e = std::min(total, s + dashLen);
+        d.Line(ImVec2{a.x + ux * s, a.y + uy * s}, ImVec2{a.x + ux * e, a.y + uy * e}, col, thickness);
+    }
+}
+
+bool IsRealNativeActionType(int32_t actionType) {
+    return actionType > 0 && actionType != 4 && actionType != 5 &&
+           actionType != 6 && actionType != 19 && actionType != 50 && actionType != 51;
+}
+
+void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnapshot>& troopers, const ImVec2& display) {
+    const ModConfig& cfg = config::Get();
+    if (!cfg.enableMultiAction) {
+        g_ui.worldOverlayHovered = false;
+        return;
+    }
+
+    const int32_t gameTimeMs = bridge::GetGameTimeMs();
+    const bool editable = (gameTimeMs == 0 || bridge::IsGamePaused()) && !g_ui.mainOpen;
+    ImVec2 mousePos{}, disp{};
+    const bool hasMouse = sym::GetImGuiMousePos(mousePos, disp);
+    const bool focused = bridge::Api() && bridge::Api()->IsGameFocused();
+    const bool lmbDown = focused && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+    const bool lmbEdge = editable && lmbDown && !g_ui.overlayLmbWasDown;
+    g_ui.overlayLmbWasDown = lmbDown;
+
+    bool anyHovered = false;
+    std::string hoverHint;
+    ImVec2 hoverHintPos{};
+    bool pendingDelete = false;
+    uint32_t delTrooperId = 0;
+    int32_t delWpIndex = -1;
+    int32_t delActionType = 0;
+    ClusterPopupState pendingPopup{};
+    bool openPopup = false;
+
+    const float uiScale = std::clamp(display.y / 1080.0f, 1.0f, 1.85f);
+    const float badgeSize = 30.0f * uiScale;
+    const float badgeHalf = badgeSize * 0.5f;
+    const float gap = 8.0f * uiScale;
+    const float padX = 8.0f * uiScale;
+    const float padY = 6.0f * uiScale;
+    const float addSize = 26.0f * uiScale;
+    const float xHitR = 8.5f * uiScale;
+    const float xHitR2 = xHitR * xHitR;
+
+    auto hitCircle = [&](const ImVec2& c) -> bool {
+        if (!editable || !hasMouse) return false;
+        float dx = mousePos.x - c.x;
+        float dy = mousePos.y - c.y;
+        return (dx * dx + dy * dy) <= xHitR2;
+    };
+    auto hitBox = [&](float minX, float minY, float maxX, float maxY) -> bool {
+        if (!editable || !hasMouse) return false;
+        return mousePos.x >= minX && mousePos.x <= maxX && mousePos.y >= minY && mousePos.y <= maxY;
+    };
+
+    for (const auto& t : troopers) {
+        if (!t.localControlled) continue;
+        std::vector<RawActionWP> reals;
+        for (const auto& a : t.actions) {
+            if (IsRealNativeActionType(a.type) && (a.flags & 0x1u) == 0) {
+                reals.push_back(a);
+            }
+        }
+        if (reals.size() < 2) continue;
+        std::sort(reals.begin(), reals.end(),
+                  [](const RawActionWP& a, const RawActionWP& b) { return a.wpIndex < b.wpIndex; });
+
+        size_t i = 0;
+        while (i < reals.size()) {
+            size_t j = i + 1;
+            while (j < reals.size()) {
+                float dx = reals[j].origin.x - reals[j - 1].origin.x;
+                float dz = reals[j].origin.z - reals[j - 1].origin.z;
+                bool closePos = (dx * dx + dz * dz) <= (0.65f * 0.65f);
+                bool closeWp = (reals[j].wpIndex - reals[j - 1].wpIndex) <= 6;
+                if (closePos || closeWp) ++j;
+                else break;
+            }
+            const size_t count = j - i;
+            if (count >= 2) {
+                const int32_t lastWp = reals[j - 1].wpIndex;
+                // Hide strip once trooper has already passed the entire cluster during execution
+                if (!(gameTimeMs > 0 && lastWp >= 0 && t.currentWpIndex > lastWp + 1)) {
+                    Vec3 centroid{};
+                    for (size_t k = i; k < j; ++k) {
+                        centroid.x += reals[k].origin.x;
+                        centroid.y += reals[k].origin.y;
+                        centroid.z += reals[k].origin.z;
+                    }
+                    centroid.x /= static_cast<float>(count);
+                    centroid.y /= static_cast<float>(count);
+                    centroid.z /= static_cast<float>(count);
+
+                    ImVec2 anchorSp{};
+                    if (bridge::WorldToScreen(centroid, anchorSp) && OnScreen(anchorSp, display, 100.0f)) {
+                        const float totalW = padX * 2.0f +
+                                             static_cast<float>(count) * badgeSize +
+                                             static_cast<float>(count - 1) * gap +
+                                             (editable ? (gap + addSize) : 0.0f);
+                        const float totalH = padY * 2.0f + badgeSize;
+                        const bool placeBelow = anchorSp.y < (totalH + 56.0f * uiScale);
+                        const float stripCx = std::clamp(anchorSp.x, totalW * 0.5f + 10.0f,
+                                                         std::max(totalW * 0.5f + 10.0f, display.x - totalW * 0.5f - 10.0f));
+                        const float stripMinX = stripCx - totalW * 0.5f;
+                        const float stripMinY = placeBelow
+                            ? (anchorSp.y + 34.0f * uiScale)
+                            : (anchorSp.y - 34.0f * uiScale - totalH);
+                        const float stripMaxX = stripMinX + totalW;
+                        const float stripMaxY = stripMinY + totalH;
+
+                        // Connector stem from strip to cluster center on the path
+                        const ImVec2 stemFrom{
+                            std::clamp(anchorSp.x, stripMinX + 10.0f, stripMaxX - 10.0f),
+                            placeBelow ? stripMinY : stripMaxY
+                        };
+                        d.Line(stemFrom, anchorSp, Rgba(255, 206, 100, 200), 1.8f * std::min(uiScale, 1.4f));
+                        d.CircleFilled(anchorSp, 3.2f * uiScale, Rgba(255, 218, 120, 230), 12);
+
+                        // Sleek dark dock container
+                        d.RectFilled(ImVec2{stripMinX, stripMinY}, ImVec2{stripMaxX, stripMaxY},
+                                     Rgba(10, 15, 25, 228), 7.0f * uiScale, 0);
+                        d.Rect(ImVec2{stripMinX, stripMinY}, ImVec2{stripMaxX, stripMaxY},
+                               Rgba(255, 204, 92, 220), 7.0f * uiScale, 0, 1.5f * std::min(uiScale, 1.4f));
+
+                        if (hitBox(stripMinX, stripMinY, stripMaxX, stripMaxY)) {
+                            anyHovered = true;
+                        }
+
+                        const float badgeCy = stripMinY + padY + badgeHalf;
+                        for (size_t k = 0; k < count; ++k) {
+                            const RawActionWP& act = reals[i + k];
+                            const float bx = stripMinX + padX + static_cast<float>(k) * (badgeSize + gap) + badgeHalf;
+                            const ImVec2 bMin{bx - badgeHalf, badgeCy - badgeHalf};
+                            const ImVec2 bMax{bx + badgeHalf, badgeCy + badgeHalf};
+                            const ImVec2 xc{bMax.x - 1.0f, bMin.y + 1.0f};
+
+                            const bool hitX = hitCircle(xc);
+                            const bool hitBadge = !hitX && hitBox(bMin.x, bMin.y, bMax.x, bMax.y);
+                            const bool isEditingThis = g_ui.clusterPopup.open && !g_ui.clusterPopup.addMode &&
+                                                       g_ui.clusterPopup.trooperId == t.entityId &&
+                                                       g_ui.clusterPopup.wpIndex == act.wpIndex;
+
+                            if (hitX || hitBadge) {
+                                anyHovered = true;
+                                // Highlight this exact native ActionWP on the map + throw trajectory if applicable!
+                                ImVec2 actSp{};
+                                if (bridge::WorldToScreen(act.origin, actSp)) {
+                                    d.Circle(actSp, 17.0f * uiScale, Rgba(82, 220, 255, 245), 28, 2.5f * std::min(uiScale, 1.4f));
+                                    if (multi_action::IsAimedActionType(act.type) &&
+                                        (act.v1.x != 0.0f || act.v1.z != 0.0f)) {
+                                        ImVec2 tgtSp{};
+                                        if (bridge::WorldToScreen(act.v1, tgtSp)) {
+                                            DrawDashedLine(d, actSp, tgtSp, Rgba(255, 168, 60, 235), 2.4f * std::min(uiScale, 1.4f));
+                                            d.Circle(tgtSp, 16.0f * uiScale, Rgba(255, 168, 60, 235), 24, 2.0f);
+                                        }
+                                    }
+                                }
+                                if (hitX) {
+                                    hoverHint = St("ma_tip_remove_item");
+                                    hoverHintPos = ImVec2{xc.x, stripMinY - 14.0f * uiScale};
+                                    if (lmbEdge && !pendingDelete && !openPopup) {
+                                        pendingDelete = true;
+                                        delTrooperId = t.entityId;
+                                        delWpIndex = act.wpIndex;
+                                        delActionType = act.type;
+                                    }
+                                } else {
+                                    std::string tipFmt = St("cluster_tip_edit_fmt");
+                                    hoverHint = Fmt(tipFmt.c_str(), static_cast<int>(k + 1), i18n::ActionTypeLabel(act.type));
+                                    hoverHintPos = ImVec2{bx, stripMinY - 14.0f * uiScale};
+                                    if (lmbEdge && !pendingDelete && !openPopup) {
+                                        openPopup = true;
+                                        pendingPopup = ClusterPopupState{};
+                                        pendingPopup.open = true;
+                                        pendingPopup.addMode = false;
+                                        pendingPopup.trooperId = t.entityId;
+                                        pendingPopup.wpIndex = act.wpIndex;
+                                        pendingPopup.actionType = act.type;
+                                        pendingPopup.orderNum = static_cast<int32_t>(k + 1);
+                                        pendingPopup.clusterSize = static_cast<int32_t>(count);
+                                        if (k > 0) {
+                                            pendingPopup.prevWpIndex = reals[i + k - 1].wpIndex;
+                                            pendingPopup.prevActionType = reals[i + k - 1].type;
+                                        }
+                                        if (k + 1 < count) {
+                                            pendingPopup.nextWpIndex = reals[i + k + 1].wpIndex;
+                                            pendingPopup.nextActionType = reals[i + k + 1].type;
+                                        }
+                                        pendingPopup.anchorScreen = ImVec2{bx, placeBelow ? stripMaxY + 8.0f : stripMinY - 8.0f};
+                                        pendingPopup.stripMinX = stripMinX;
+                                        pendingPopup.stripMinY = stripMinY;
+                                        pendingPopup.stripMaxX = stripMaxX;
+                                        pendingPopup.stripMaxY = stripMaxY;
+                                    }
+                                }
+                            }
+
+                            // Badge box
+                            uint32_t bgCol = (hitBadge || isEditingThis) ? Rgba(30, 48, 76, 248) : Rgba(18, 26, 40, 240);
+                            uint32_t brCol = isEditingThis ? Rgba(82, 224, 255, 255)
+                                                           : (hitBadge ? Rgba(255, 232, 130, 255) : Rgba(255, 196, 88, 210));
+                            d.RectFilled(bMin, bMax, bgCol, 5.0f * uiScale, 0);
+                            d.Rect(bMin, bMax, brCol, 5.0f * uiScale, 0,
+                                   ((hitBadge || isEditingThis) ? 2.0f : 1.3f) * std::min(uiScale, 1.4f));
+
+                            // Native icon texture or vector glyph
+                            const GameIconInfo icon = bridge::GetActionIcon(act.type);
+                            bool drewNative = false;
+                            if (icon.valid && icon.texId && sym::ImDrawList_AddImage.Resolved()) {
+                                const float inset = 4.5f * uiScale;
+                                d.Image(icon.texId, ImVec2{bMin.x + inset, bMin.y + inset},
+                                        ImVec2{bMax.x - inset, bMax.y - inset},
+                                        icon.uv0, icon.uv1, Rgba(255, 255, 255, 255));
+                                drewNative = true;
+                            }
+                            if (!drewNative) {
+                                DrawActionGlyph(d, act.type, ImVec2{bx, badgeCy}, 8.5f * uiScale, ActionGlyphColor(act.type));
+                            }
+
+                            // Crisp unclipped order number pill at top-left
+                            if (d.text && sym::ImDrawList_AddText.Resolved()) {
+                                std::string numStr = std::to_string(k + 1);
+                                const float pillW = std::max(16.0f, 11.0f * uiScale);
+                                const float pillH = std::max(17.0f, 11.5f * uiScale);
+                                const ImVec2 pillMin{bMin.x + 1.0f, bMin.y + 1.0f};
+                                const ImVec2 pillMax{bMin.x + 1.0f + pillW, bMin.y + 1.0f + pillH};
+                                d.RectFilled(pillMin, pillMax, Rgba(8, 12, 20, 238), 3.0f, 0);
+                                const ImVec2 txtPos{pillMin.x + 4.0f, pillMin.y + 1.0f};
+                                sym::ImDrawList_AddText(d.dl, &txtPos, Rgba(255, 236, 150, 255), numStr.c_str(), nullptr);
+                            }
+
+                            // Top-right red-X delete button
+                            if (editable) {
+                                const float xr = (hitX ? 7.0f : 5.8f) * uiScale;
+                                d.CircleFilled(xc, xr, hitX ? Rgba(255, 68, 68, 255) : Rgba(212, 42, 42, 240), 16);
+                                d.Circle(xc, xr, hitX ? Rgba(255, 255, 255, 255) : Rgba(28, 8, 8, 220), 16, 1.1f);
+                                DrawXMark(d, xc, xr * 0.48f, Rgba(255, 255, 255, 255), std::max(1.4f, 1.4f * uiScale));
+                            }
+                        }
+
+                        // Rightmost '+' Add button
+                        if (editable) {
+                            const float addCx = stripMinX + padX +
+                                                static_cast<float>(count) * (badgeSize + gap) + addSize * 0.5f;
+                            const float addHalf = addSize * 0.5f;
+                            const ImVec2 aMin{addCx - addHalf, badgeCy - addHalf};
+                            const ImVec2 aMax{addCx + addHalf, badgeCy + addHalf};
+                            const bool hitAdd = hitBox(aMin.x, aMin.y, aMax.x, aMax.y);
+                            if (hitAdd) {
+                                anyHovered = true;
+                                hoverHint = St("cluster_tip_add");
+                                hoverHintPos = ImVec2{addCx, stripMinY - 14.0f * uiScale};
+                                if (lmbEdge && !pendingDelete && !openPopup) {
+                                    openPopup = true;
+                                    pendingPopup = ClusterPopupState{};
+                                    pendingPopup.open = true;
+                                    pendingPopup.addMode = true;
+                                    pendingPopup.trooperId = t.entityId;
+                                    pendingPopup.wpIndex = lastWp;
+                                    pendingPopup.anchorScreen = ImVec2{addCx, placeBelow ? stripMaxY + 8.0f : stripMinY - 8.0f};
+                                    pendingPopup.stripMinX = stripMinX;
+                                    pendingPopup.stripMinY = stripMinY;
+                                    pendingPopup.stripMaxX = stripMaxX;
+                                    pendingPopup.stripMaxY = stripMaxY;
+                                }
+                            }
+                            d.RectFilled(aMin, aMax, hitAdd ? Rgba(36, 94, 62, 245) : Rgba(22, 54, 38, 232), 5.0f * uiScale, 0);
+                            d.Rect(aMin, aMax, hitAdd ? Rgba(140, 255, 178, 255) : Rgba(92, 220, 140, 225),
+                                   5.0f * uiScale, 0, (hitAdd ? 1.9f : 1.3f) * std::min(uiScale, 1.4f));
+                            const float arm = 6.0f * uiScale;
+                            const float th = std::max(1.8f, 1.8f * uiScale);
+                            d.Line(ImVec2{addCx - arm, badgeCy}, ImVec2{addCx + arm, badgeCy}, Rgba(225, 255, 235, 255), th);
+                            d.Line(ImVec2{addCx, badgeCy - arm}, ImVec2{addCx, badgeCy + arm}, Rgba(225, 255, 235, 255), th);
+                        }
+                    }
+                }
+            }
+            i = j;
+        }
+    }
+
+    g_ui.worldOverlayHovered = anyHovered;
+    if (!hoverHint.empty() && !g_ui.clusterPopup.open) {
+        DrawFloatingText(d, hoverHint, hoverHintPos.x, hoverHintPos.y, Rgba(255, 244, 210, 255));
+    }
+
+    if (pendingDelete) {
+        g_ui.clusterPopup.open = false;
+        if (g_callbacks.onDeleteNativeAction &&
+            g_callbacks.onDeleteNativeAction(delTrooperId, delWpIndex, delActionType)) {
+            SetStatusToast(St("toast_action_removed"));
+        }
+    } else if (openPopup) {
+        g_ui.clusterPopup = pendingPopup;
+    }
+}
+
+void RenderClusterEditorPopup(const std::vector<TrooperSnapshot>& troopers, const ImVec2& display) {
+    if (!g_ui.clusterPopup.open) return;
+    const auto& pop = g_ui.clusterPopup;
+    const TrooperSnapshot* trooper = FindTrooper(troopers, pop.trooperId);
+    if (!trooper || !trooper->localControlled) {
+        g_ui.clusterPopup.open = false;
+        return;
+    }
+
+    constexpr float kPopupW = 390.0f;
+    constexpr float kPopupH = 310.0f;
+    constexpr float kGap = 14.0f;
+    float px = 0.0f;
+    float py = 0.0f;
+    // Place cleanly to the RIGHT of the Cluster Strip (zero overlap with the foreground strip!),
+    // falling back to LEFT, ABOVE, or BELOW if near screen edge.
+    if (pop.stripMaxX + kGap + kPopupW <= display.x - 12.0f) {
+        px = pop.stripMaxX + kGap;
+        py = std::clamp(pop.stripMinY, 12.0f, std::max(12.0f, display.y - kPopupH - 12.0f));
+    } else if (pop.stripMinX - kGap - kPopupW >= 12.0f) {
+        px = pop.stripMinX - kGap - kPopupW;
+        py = std::clamp(pop.stripMinY, 12.0f, std::max(12.0f, display.y - kPopupH - 12.0f));
+    } else if (pop.stripMinY - kGap - kPopupH >= 12.0f) {
+        px = std::clamp(pop.anchorScreen.x - kPopupW * 0.5f, 12.0f, std::max(12.0f, display.x - kPopupW - 12.0f));
+        py = pop.stripMinY - kGap - kPopupH;
+    } else {
+        px = std::clamp(pop.anchorScreen.x - kPopupW * 0.5f, 12.0f, std::max(12.0f, display.x - kPopupW - 12.0f));
+        py = std::clamp(pop.stripMaxY + kGap, 12.0f, std::max(12.0f, display.y - kPopupH - 12.0f));
+    }
+    sym::SetNextWindowPos(px, py, CondAlways(), 0.0f, 0.0f);
+    sym::SetNextWindowSize(kPopupW, 0.0f, CondAlways());
+
+    const int flags = Mask({&sym::ImGuiWinFlag_NoTitleBar, &sym::ImGuiWinFlag_NoResize,
+                            &sym::ImGuiWinFlag_AlwaysAutoResize, &sym::ImGuiWinFlag_NoSavedSettings});
+    StyleColorScope style;
+    style.Push(sym::ImGuiCol_WindowBg, Rgba(14, 20, 32, 242));
+
+    bool keepOpen = true;
+    if (WindowScope window("##tps_cluster_editor", &keepOpen, flags); window) {
+        if (pop.addMode) {
+            std::string fmt = St("cluster_popup_add_fmt");
+            UiTextColored(kColGreen, Fmt(fmt.c_str(), pop.wpIndex + 1));
+        } else {
+            std::string fmt = St("cluster_popup_edit_fmt");
+            UiTextColored(kColGold, Fmt(fmt.c_str(), pop.orderNum, pop.clusterSize,
+                                        i18n::ActionTypeLabel(pop.actionType), pop.wpIndex + 1));
+        }
+
+        // Control bar: Reorder / Delete / Close
+        FlowRow ctrlRow(kPopupW - 24.0f, 6.0f);
+        if (!pop.addMode) {
+            if (pop.prevWpIndex >= 0 && ctrlRow.Button(St("cluster_btn_move_earlier"), "cl_prev")) {
+                if (g_callbacks.onSwapNativeActionOrder &&
+                    g_callbacks.onSwapNativeActionOrder(pop.trooperId, pop.wpIndex, pop.actionType,
+                                                        pop.prevWpIndex, pop.prevActionType)) {
+                    SetStatusToast(St("toast_action_reordered"));
+                    g_ui.clusterPopup.open = false;
+                }
+            }
+            if (pop.nextWpIndex >= 0 && ctrlRow.Button(St("cluster_btn_move_later"), "cl_next")) {
+                if (g_callbacks.onSwapNativeActionOrder &&
+                    g_callbacks.onSwapNativeActionOrder(pop.trooperId, pop.wpIndex, pop.actionType,
+                                                        pop.nextWpIndex, pop.nextActionType)) {
+                    SetStatusToast(St("toast_action_reordered"));
+                    g_ui.clusterPopup.open = false;
+                }
+            }
+            if (ctrlRow.Button(St("ma_btn_remove"), "cl_del")) {
+                if (g_callbacks.onDeleteNativeAction &&
+                    g_callbacks.onDeleteNativeAction(pop.trooperId, pop.wpIndex, pop.actionType)) {
+                    SetStatusToast(St("toast_action_removed"));
+                    g_ui.clusterPopup.open = false;
+                }
+            }
+        }
+        if (ctrlRow.Button(St("cluster_btn_close"), "cl_close")) {
+            g_ui.clusterPopup.open = false;
+        }
+
+        if (!g_ui.clusterPopup.open) return;
+
+        auto applyActionChoice = [&](int32_t newType, int32_t invItem) {
+            bool ok = false;
+            if (pop.addMode) {
+                ok = g_callbacks.onAddNativeSequentialAction &&
+                     g_callbacks.onAddNativeSequentialAction(pop.trooperId, pop.wpIndex, newType, invItem);
+                if (ok) SetStatusToast(St("toast_action_queued"));
+            } else {
+                ok = g_callbacks.onModifyNativeAction &&
+                     g_callbacks.onModifyNativeAction(pop.trooperId, pop.wpIndex, pop.actionType, newType, invItem);
+                if (ok) SetStatusToast(St("toast_action_modified"));
+            }
+            g_ui.clusterPopup.open = false;
+        };
+
+        // Equipped Throwables / Launchers (triggers native GrenadeTarget_Client with full blast ring!)
+        const auto throwables = bridge::GetTrooperThrowableSlots(pop.trooperId);
+        if (!throwables.empty()) {
+            UiSeparator();
+            UiTextColored(kColCyan, St("cluster_section_throwables"));
+            FlowRow throwRow(kPopupW - 24.0f, 6.0f);
+            for (size_t ti = 0; ti < throwables.size(); ++ti) {
+                const auto& eq = throwables[ti];
+                if (throwRow.Button(eq.displayName, "cl_eq_" + std::to_string(eq.slotIndex) + "_" + std::to_string(ti))) {
+                    applyActionChoice(eq.actionType, eq.slotIndex);
+                    return;
+                }
+            }
+        }
+
+        // Common Tactical Actions
+        UiSeparator();
+        UiText(St(pop.addMode ? "cluster_section_add_action" : "cluster_section_modify_to"));
+        static constexpr int32_t kQuickActions[] = {
+            kActionCrouchToggle, kActionSprintToggle, kActionReloadWeapon, kActionSwitchWeapon,
+            kActionGoSilentToggle, kActionAlwaysWaitToggle, kActionSpeedSyncToggle, kActionHide,
+            kActionWaitForGoCode, kActionDoorOpen, kActionDoorKick, kActionDoorClose,
+            kActionPlantExplosives, kActionPickLock, kActionSpyCamera, kActionInteract
+        };
+        FlowRow actRow(kPopupW - 24.0f, 5.0f);
+        for (int32_t at : kQuickActions) {
+            std::string label = i18n::ActionTypeLabel(at);
+            if (!pop.addMode && at == pop.actionType) label = "[" + label + "]";
+            if (actRow.Button(label, "cl_act_" + std::to_string(at))) {
+                applyActionChoice(at, 0);
+                return;
+            }
+        }
+    }
+    if (!keepOpen) g_ui.clusterPopup.open = false;
+}
+
 void RenderWorldOverlays(const std::vector<TrooperSnapshot>& troopers, const ImVec2& display) {
     Draw2D d = AcquireDraw2D();
-    if (!d || !d.HasAny()) return;
+    if (!d || !d.HasAny()) {
+        g_ui.worldOverlayHovered = false;
+        return;
+    }
     DrawSquadOverlays(d, troopers, display);
+    DrawSequentialClusterStrips(d, troopers, display);
     DrawSyncOverlays(d, troopers, display);
 }
 
@@ -3240,6 +3707,18 @@ bool IsMainPanelOpen() {
     return g_ui.mainOpen;
 }
 
+void CloseClusterPopup() {
+    g_ui.clusterPopup.open = false;
+}
+
+bool IsClusterPopupOpen() {
+    return g_ui.clusterPopup.open;
+}
+
+bool IsInteractingWithWorldOverlay() {
+    return g_ui.worldOverlayHovered || g_ui.clusterPopup.open;
+}
+
 void SetStatusToast(const std::string& text, float durationSec) {
     if (text.empty() || durationSec <= 0.0f) {
         g_ui.toastText.clear();
@@ -3256,15 +3735,21 @@ void RenderFrame(const std::vector<TrooperSnapshot>& troopers, const HoverPathIn
     EnsureSelectedTrooper(troopers);
     const ImVec2 display = DisplaySize();
 
+    if (gameMenuOpen) {
+        g_ui.worldOverlayHovered = false;
+        g_ui.clusterPopup.open = false;
+    }
+
     // Hide all world overlays, HUD speed bar, hover tooltip, and toasts whenever Esc / game menu is open.
     if (!gameMenuOpen) {
         if (cfg.showOverlayBadges) RenderWorldOverlays(troopers, display);
         if (cfg.showHudSpeedBar) RenderHudSpeedBar(currentSpeed, isCoop, isHost, display);
+        if (g_ui.clusterPopup.open) RenderClusterEditorPopup(troopers, display);
     }
     if (g_ui.mainOpen) RenderMainPanel(troopers, currentSpeed, isCoop, isHost, display);
     if (!gameMenuOpen) {
         TickPendingSpacingRegen(troopers);
-        if (hoverInfo.valid && cfg.enablePathHover) {
+        if (hoverInfo.valid && cfg.enablePathHover && !g_ui.worldOverlayHovered && !g_ui.clusterPopup.open) {
             RenderHoverTooltip(hoverInfo, display);
         }
         RenderStatusToast(display);

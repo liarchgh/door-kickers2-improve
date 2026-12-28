@@ -752,7 +752,7 @@ void UpdateActionNodeZoomScaling(float targetScale) {
             if (raw.ownerId != 0 && (raw.flags & 0x1u) == 0 && raw.type > 0) {
                 if (canRebuildCollision) {
                     const float curScale = sym::Entity_Common_m_scale(awp);
-                    const float eps = (targetScale >= 0.999f) ? 0.002f : 0.015f;
+                    const float eps = (targetScale >= 0.999f) ? 0.002f : 0.003f;
                     if (std::fabs(curScale - targetScale) > eps) {
                         const Vec3 origin = sym::Entity_Common_m_origin(awp);
                         const Vec3 left = sym::Entity_Common_m_left(awp);
@@ -1137,17 +1137,29 @@ void ApplyExtendedCameraZoom(bool enabled, float maxZoomInFactor, bool resetBase
     uint8_t* cam = static_cast<uint8_t*>(client) + sym::GameClient_m_camera.Offset();
 
     Vec3& boundsMin = sym::Camera_m_bounds(cam);
-    float& minHeight = sym::Camera_m_minHeight(cam);
+    const float curMinHeight = sym::Camera_m_minHeight(cam);
     const float curNear = sym::Camera_m_nearPlane(cam);
     const float curFar = sym::Camera_m_farPlane(cam);
     const float curFov = sym::Camera_m_fov(cam);
     const float curAspect = sym::Camera_m_aspectRatio(cam);
+    const float curCamY = sym::Camera_m_actualPos.Resolved() ? sym::Camera_m_actualPos(cam).y : 0.0f;
+
+    // Never modify Camera::m_minHeight! Binary disassembly of Camera::CollideWithBounds (0x1401c0610)
+    // and Camera::Update (0x1401c1139) proves zoom-in clamping uses ONLY Camera::m_bounds[0].y,
+    // while Camera::m_minHeight is used by GameRenderer::GetPathUIScale to compute t = 0 at vanilla
+    // max zoom-in. Keeping m_minHeight untouched guarantees t == 0 for all camY <= origMinY and also
+    // lets us detect genuine map/setting changes automatically.
+    if (g_camZoomBaseline.valid && curMinHeight > 5.0f &&
+        std::fabs(curMinHeight - g_camZoomBaseline.origMinHeight) > 0.5f) {
+        g_camZoomBaseline.valid = false;
+    }
 
     if (!g_camZoomBaseline.valid) {
-        if (boundsMin.y > 5.0f && curNear > 1.0f && curFar > curNear && curFov > 1.0f && curAspect > 0.1f) {
+        if (curMinHeight > 5.0f && boundsMin.y >= curMinHeight - 0.5f &&
+            curNear > 1.0f && curFar > curNear && curFov > 1.0f && curAspect > 0.1f) {
             g_camZoomBaseline.valid = true;
             g_camZoomBaseline.origMinY = boundsMin.y;
-            g_camZoomBaseline.origMinHeight = (minHeight > 5.0f) ? minHeight : boundsMin.y;
+            g_camZoomBaseline.origMinHeight = curMinHeight;
             g_camZoomBaseline.origNearPlane = curNear;
         } else {
             return;
@@ -1155,36 +1167,41 @@ void ApplyExtendedCameraZoom(bool enabled, float maxZoomInFactor, bool resetBase
     }
 
     float targetMinY = g_camZoomBaseline.origMinY;
-    float targetMinHeight = g_camZoomBaseline.origMinHeight;
     float targetNear = g_camZoomBaseline.origNearPlane;
 
     if (enabled && factor > 1.01f) {
-        targetMinY = std::max(3.0f, g_camZoomBaseline.origMinY / factor);
-        targetMinHeight = std::min(g_camZoomBaseline.origMinHeight, targetMinY);
-        targetNear = std::max(1.0f, std::min(g_camZoomBaseline.origNearPlane, targetMinY * 0.45f));
+        targetMinY = std::max(2.5f, g_camZoomBaseline.origMinY / factor);
+        const float safeCamY = (curCamY > 0.5f) ? std::min(targetMinY, curCamY) : targetMinY;
+        targetNear = std::max(0.5f, std::min(g_camZoomBaseline.origNearPlane, safeCamY * 0.45f));
+    } else if (curCamY > 0.5f && curCamY < g_camZoomBaseline.origMinY) {
+        // User disabled extended zoom while still zoomed below vanilla min height:
+        // keep nearPlane strictly below curCamY so the map never near-clips to black.
+        targetNear = std::max(0.5f, std::min(g_camZoomBaseline.origNearPlane, curCamY * 0.45f));
+    }
+
+    if (curCamY > 0.5f && curCamY < targetMinY && sym::Camera_m_pos.Resolved()) {
+        Vec3& desiredPos = sym::Camera_m_pos(cam);
+        if (desiredPos.y < targetMinY) {
+            desiredPos.y = targetMinY;
+        }
     }
 
     if (std::fabs(boundsMin.y - targetMinY) > 0.01f) {
         boundsMin.y = targetMinY;
-    }
-    if (std::fabs(minHeight - targetMinHeight) > 0.01f) {
-        minHeight = targetMinHeight;
     }
     if (std::fabs(curNear - targetNear) > 0.05f && sym::Camera_SetProjectionPerspective.Resolved() &&
         curAspect > 0.1f && curFov > 1.0f && curFar > targetNear + 1.0f) {
         sym::Camera_SetProjectionPerspective(cam, curAspect, 1.0f, curFov, targetNear, curFar);
     }
 
-    // v1.2.2: When camera zooms below vanilla origMinY, scale every ActionWP_Client's visual icon
-    // AND clickable PhysX collision hitbox proportionally to (curCamY / origMinY) so its screen-space
-    // size stays identical to vanilla minimum zoom instead of blowing up and overlapping!
+    // v1.2.3: Whenever camera is zoomed closer than vanilla origMinY, scale every placed
+    // ActionWP_Client's CollisionWorld hitbox (via Entity_Common::SetTransform) proportionally
+    // to (curCamY / origMinY). Paired with exact-frame Post_GameRendererGetPathUIScale (and
+    // untouched Camera::m_minHeight), both the visual icon diameter and clickable radius stay
+    // strictly constant at their vanilla max-zoom screen pixel size all the way down to 5x!
     float nodeScale = 1.0f;
-    if (enabled && factor > 1.01f && sym::Camera_m_actualPos.Resolved() && g_camZoomBaseline.origMinY > 1.0f) {
-        const float curCamY = sym::Camera_m_actualPos(cam).y;
-        if (curCamY > 0.5f && curCamY < g_camZoomBaseline.origMinY) {
-            const float minScale = std::max(0.18f, 1.0f / factor);
-            nodeScale = std::clamp(curCamY / g_camZoomBaseline.origMinY, minScale, 1.0f);
-        }
+    if (curCamY > 0.5f && g_camZoomBaseline.origMinY > 5.0f && curCamY < g_camZoomBaseline.origMinY) {
+        nodeScale = std::clamp(curCamY / g_camZoomBaseline.origMinY, 0.10f, 1.0f);
     }
     UpdateActionNodeZoomScaling(nodeScale);
 }

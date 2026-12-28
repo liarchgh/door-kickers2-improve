@@ -1,4 +1,4 @@
-# 战术规划增强套件 / Tactical Planning Suite (v1.2.2 Beta)
+# 战术规划增强套件 / Tactical Planning Suite (v1.2.3 Beta)
 
 > **⚠️ 测试版声明**：本 Mod 目前为**测试版**，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。
 
@@ -52,7 +52,7 @@
 
 ---
 
-## Tactical Planning Suite (English, v1.2.2 Beta)
+## Tactical Planning Suite (English, v1.2.3 Beta)
 
 > **⚠️ BETA / WIP NOTICE**: This mod is currently a **beta build under active development** and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Bug reports and feedback are welcome.
 

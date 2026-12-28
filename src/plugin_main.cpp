@@ -27,7 +27,7 @@
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION,
                       "Tactical Planning Suite",
-                      "1.2.2",
+                      "1.2.3",
                       "TacticalOps",
                       "https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066",
                       116);
@@ -733,15 +733,33 @@ int Pre_GameClientNetProcessCommand(DK2ML_Regs* regs, void*) {
     return DK2ML_SKIP_ORIGINAL;
 }
 
-// v1.2.2: Scale engine Path/ActionWP visual icons AND clickable hitbox radii proportionally
-// when zoomed closer than vanilla minimum camera height, preserving constant vanilla screen-space size.
+int Pre_GameRendererGetPathUIScale(DK2ML_Regs* regs, void*) {
+    regs->scratch[0] = DK2ML_Arg(regs, 0);
+    return DK2ML_CALL_ORIGINAL;
+}
+
+// v1.2.3: Exact-frame proportional scaling for engine Path/ActionWP visual icons AND RayVsEntities
+// clickable sweep radii when zoomed closer than untouched vanilla Camera::m_minHeight.
+// Reading directly from GameRenderer::m_camera eliminates 1-frame lag during fast wheel scrolling,
+// keeping (R_world / camY) strictly equal to (baseSize / vanillaMinY) all the way from 1x to 5x.
 void Post_GameRendererGetPathUIScale(DK2ML_Regs* regs, void*) {
-    if (!tps::config::Get().enableExtendedZoom) return;
-    const float zoomScale = tps::bridge::GetCurrentActionNodeZoomScale();
+    float zoomScale = 1.0f;
+    const auto* renderer = reinterpret_cast<const uint8_t*>(regs->scratch[0]);
+    if (renderer && tps::sym::GameRenderer_m_camera.Resolved() &&
+        tps::sym::Camera_m_actualPos.Resolved() && tps::sym::Camera_m_minHeight.Resolved()) {
+        const uint8_t* rcam = renderer + tps::sym::GameRenderer_m_camera.Offset();
+        const float camY = tps::sym::Camera_m_actualPos(rcam).y;
+        const float vanillaMinY = tps::sym::Camera_m_minHeight(rcam);
+        if (vanillaMinY > 5.0f && camY > 0.5f && camY < vanillaMinY) {
+            zoomScale = std::clamp(camY / vanillaMinY, 0.10f, 1.0f);
+        }
+    } else if (tps::config::Get().enableExtendedZoom) {
+        zoomScale = tps::bridge::GetCurrentActionNodeZoomScale();
+    }
     if (zoomScale < 0.999f) {
         const float cur = DK2ML_ResultFloat(regs);
         if (std::isfinite(cur) && cur > 0.0f) {
-            DK2ML_SetResultFloat(regs, std::max(0.015f, cur * zoomScale));
+            DK2ML_SetResultFloat(regs, std::max(0.004f, cur * zoomScale));
         }
     }
 }
@@ -1595,7 +1613,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     }
     if (tps::sym::GameRenderer_GetPathUIScale.Resolved()) {
         dk2ml::Hook(api, tps::sym::GameRenderer_GetPathUIScale,
-                    nullptr, Post_GameRendererGetPathUIScale);
+                    Pre_GameRendererGetPathUIScale, Post_GameRendererGetPathUIScale);
     }
     dk2ml::Hook(api, tps::sym::GameServer_Net_OnClientCommand, Pre_GameServerNetOnClientCommand, nullptr);
     dk2ml::Hook(api, tps::sym::GameClient_Net_ProcessCommand, Pre_GameClientNetProcessCommand, nullptr);
@@ -1609,11 +1627,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         char symBuf[320];
         std::snprintf(symBuf, sizeof(symBuf),
-                      "Tactical Planning Suite v1.2.2 initialized (OnDelete=%d SetProj=%d PathUIScale=%d SetTransform=%d ActPos=%d Scale=%d RO2D=%d/%d/%d CamFields=%d/%d/%d/%d/%d/%d).",
+                      "Tactical Planning Suite v1.2.3 initialized (OnDelete=%d SetProj=%d PathUIScale=%d SetTransform=%d GRCam=%d CamPos=%d ActPos=%d Scale=%d RO2D=%d/%d/%d CamFields=%d/%d/%d/%d/%d/%d).",
                       tps::sym::ActionWP_Client_OnDelete.Resolved() ? 1 : 0,
                       tps::sym::Camera_SetProjectionPerspective.Resolved() ? 1 : 0,
                       tps::sym::GameRenderer_GetPathUIScale.Resolved() ? 1 : 0,
                       tps::sym::Entity_Common_SetTransform.Resolved() ? 1 : 0,
+                      tps::sym::GameRenderer_m_camera.Resolved() ? 1 : 0,
+                      tps::sym::Camera_m_pos.Resolved() ? 1 : 0,
                       tps::sym::Camera_m_actualPos.Resolved() ? 1 : 0,
                       tps::sym::Entity_Common_m_scale.Resolved() ? 1 : 0,
                       tps::sym::Entity_Client_m_pRenderObject2D.Resolved() ? 1 : 0,

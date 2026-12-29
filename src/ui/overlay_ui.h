@@ -38,6 +38,7 @@ void RenderFrame(const std::vector<TrooperSnapshot>& troopers,
                  float currentSpeed,
                  bool isCoop,
                  bool isHost,
-                 bool gameMenuOpen = false);
+                 bool gameMenuOpen = false,
+                 bool isReplaying = false);
 
 } // namespace tps::ui

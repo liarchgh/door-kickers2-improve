@@ -15,6 +15,20 @@ bool IsInMission();
 bool IsCoopGame();
 bool IsLocalHost();
 bool IsGamePaused();
+struct ReplaySnapshotTiming {
+    uint32_t interpTimeSource = 0;
+    int32_t dtServerMs = 0;
+    int32_t dtGameMs = 0;
+    bool isGameRunning = false;
+    bool isGameEnded = false;
+    bool isSlowMo = false;
+    bool isPausedOrDeploy = false;
+};
+
+bool IsReplaying();
+bool IsServerGameRunning(const void* server);
+bool ReadReplaySnapshotTiming(const void* client, ReplaySnapshotTiming& out);
+void SetReplayInterpTimeTarget(void* client, uint32_t newTarget);
 int32_t GetLocalClientIndex();
 int32_t GetGameTimeMs();
 std::string GetCurrentMapKey();

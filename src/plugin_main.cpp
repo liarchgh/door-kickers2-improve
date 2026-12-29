@@ -27,7 +27,7 @@
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION,
                       "Tactical Planning Suite",
-                      "1.2.3",
+                      "1.2.4",
                       "TacticalOps",
                       "https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066",
                       116);
@@ -527,6 +527,7 @@ bool IsSquadModifierPressedExclusive(int vkMod) {
 // defers creation of a 100% native sequential ActionWP on the next micro-offset waypoint,
 // preserving native Action #1, native throwable blast radius rings, Restart persistence & Co-op sync.
 int Pre_ActionWPClientOnChangeAction(DK2ML_Regs* regs, void*) {
+    if (tps::bridge::IsReplaying()) return DK2ML_CALL_ORIGINAL;
     if (g_modMountingAction || !tps::config::Get().enableMultiAction) return DK2ML_CALL_ORIGINAL;
     void* awpClient = dk2ml::Arg<void*>(regs, 0);
     int32_t newType = dk2ml::Arg<int32_t>(regs, 1);
@@ -558,6 +559,7 @@ int Pre_ActionWPClientOnChangeAction(DK2ML_Regs* regs, void*) {
 // v1.2.0: If s_potential tries to place a new real ActionWP on the exact same wpIndex as an
 // existing real ActionWP, seamlessly shift it onto the next free micro-offset waypoint.
 int Pre_ActionWPClientRequestCreation(DK2ML_Regs* regs, void*) {
+    if (tps::bridge::IsReplaying()) return DK2ML_CALL_ORIGINAL;
     if (g_modMountingAction || !tps::config::Get().enableMultiAction) return DK2ML_CALL_ORIGINAL;
     void* awpClient = dk2ml::Arg<void*>(regs, 0);
     if (!awpClient || !tps::sym::ActionWP_Client_s_potential.Resolved() ||
@@ -624,24 +626,28 @@ int Pre_GameServerUpdate(DK2ML_Regs* regs, void*) {
 
     const auto& cfg = tps::config::Get();
     bool paused = tps::bridge::IsGamePaused();
-    bool replaying = dk2ml::IsReplaying(g_api);
+    bool replaying = tps::bridge::IsReplaying();
+    bool isRunning = tps::bridge::IsServerGameRunning(server);
 
     // 1. Speed multiplier with clean restoration when disabled/replaying
     uint32_t flags = tps::sym::GameCommon_m_gameFlags(server);
     bool vanillaSlowMo = (flags & static_cast<uint32_t>(tps::sym::FlagSlowMo.Get())) != 0;
-    if (cfg.enableSpeedControl && !replaying && !paused && !vanillaSlowMo) {
+    if (vanillaSlowMo) {
+        // Engine owns m_gameSpeed (0.3f during Shift slow-mo, 1.0f on exit); release override cleanly.
+        g_speedOverridden = false;
+    } else if (cfg.enableSpeedControl && !replaying && !paused && isRunning) {
         float eff = tps::speed_control::GetEffectiveMultiplier(false, false, false);
         if (eff > 0.05f && (eff < 0.999f || eff > 1.001f || g_speedOverridden)) {
             tps::sym::GameServer_m_gameSpeed(server) = eff;
             g_speedOverridden = (eff < 0.999f || eff > 1.001f);
         }
-    } else if (g_speedOverridden && (!cfg.enableSpeedControl || replaying)) {
+    } else if (g_speedOverridden && (!cfg.enableSpeedControl || replaying || !isRunning)) {
         tps::sym::GameServer_m_gameSpeed(server) = 1.0f;
         g_speedOverridden = false;
     }
 
     // 2. Authoritative custom SyncPoint evaluation on host
-    if (cfg.enableSyncPoints && !paused && !replaying) {
+    if (cfg.enableSyncPoints && !paused && !replaying && isRunning) {
         int32_t gameTime = tps::sym::GameCommon_m_gameTime(server);
         std::unordered_map<uint32_t, tps::sync_points::TrooperProgress> progress;
         if (tps::sym::Human_Server_typeList.Resolved()) {
@@ -670,7 +676,7 @@ int Pre_GameServerUpdate(DK2ML_Regs* regs, void*) {
 
 int Pre_HumanServerUpdateWaypointsMove(DK2ML_Regs* regs, void*) {
     void* hs = dk2ml::Arg<void*>(regs, 0);
-    if (!hs || dk2ml::IsReplaying(g_api)) return DK2ML_CALL_ORIGINAL;
+    if (!hs || tps::bridge::IsReplaying()) return DK2ML_CALL_ORIGINAL;
 
     const auto& cfg = tps::config::Get();
     if (!cfg.enableSyncPoints) return DK2ML_CALL_ORIGINAL;
@@ -764,6 +770,26 @@ void Post_GameRendererGetPathUIScale(DK2ML_Regs* regs, void*) {
     }
 }
 
+int Pre_GameClientAdvanceSnapshot(DK2ML_Regs* regs, void*) {
+    regs->scratch[0] = DK2ML_Arg(regs, 0);
+    return DK2ML_CALL_ORIGINAL;
+}
+
+void Post_GameClientAdvanceSnapshot(DK2ML_Regs* regs, void*) {
+    if (!tps::bridge::IsReplaying()) return;
+    void* client = reinterpret_cast<void*>(regs->scratch[0]);
+    tps::bridge::ReplaySnapshotTiming timing{};
+    if (!tps::bridge::ReadReplaySnapshotTiming(client, timing)) return;
+    const int32_t normDt = tps::speed_control::ComputeReplayInterpDurationMs(
+        timing.dtServerMs, timing.dtGameMs,
+        timing.isGameRunning, timing.isGameEnded,
+        timing.isSlowMo, timing.isPausedOrDeploy);
+    if (normDt != timing.dtServerMs && normDt > 0) {
+        tps::bridge::SetReplayInterpTimeTarget(
+            client, timing.interpTimeSource + static_cast<uint32_t>(normDt));
+    }
+}
+
 // ============================================================================
 // NetBus handlers & loader events
 // ============================================================================
@@ -851,12 +877,13 @@ void OnMapLoaded(const DK2ML_Event*, void*) {
     }
 }
 
-void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& troopers, bool isCoop, bool isHost) {
+void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& troopers, bool isCoop, bool isHost, bool isReplaying) {
     if (!g_api) return;
     const auto& cfg = tps::config::Get();
     bool menuOpen = g_api->IsGameMenuOpen() != 0;
     bool typingInImGui = tps::sym::WantImGuiKeyboardCapture();
     bool allowPlain = !menuOpen && !typingInImGui;
+    bool allowGameplayHotkeys = allowPlain && !isReplaying;
     bool inPlanning = tps::bridge::GetGameTimeMs() == 0;
 
     // Always poll edge trackers unconditionally so no stale edge fires after closing menus/inputs
@@ -872,16 +899,16 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
     }
 
     // Undo / Redo (Ctrl+Z / Ctrl+Y in Planning Mode)
-    if (g_keyUndo.CheckCtrl(g_api, cfg.vkUndo, inPlanning && allowPlain)) {
+    if (g_keyUndo.CheckCtrl(g_api, cfg.vkUndo, inPlanning && allowGameplayHotkeys)) {
         bool ok = PerformUndo();
         tps::ui::SetStatusToast(tps::i18n::Tr(ok ? "toast_undo_done" : "toast_undo_unavailable"));
     }
-    if (g_keyRedo.CheckCtrl(g_api, cfg.vkRedo, inPlanning && allowPlain)) {
+    if (g_keyRedo.CheckCtrl(g_api, cfg.vkRedo, inPlanning && allowGameplayHotkeys)) {
         bool ok = PerformRedo();
         tps::ui::SetStatusToast(tps::i18n::Tr(ok ? "toast_redo_done" : "toast_redo_unavailable"));
     }
 
-    bool canSpeed = cfg.enableSpeedControl && allowPlain &&
+    bool canSpeed = cfg.enableSpeedControl && allowGameplayHotkeys &&
                     tps::speed_control::CanLocalChangeSpeed(isCoop, isHost, static_cast<int>(cfg.coopSpeedPerm));
     auto persistAndSyncSpeed = [&]() {
         float cur = tps::speed_control::GetTargetMultiplier();
@@ -904,7 +931,7 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
 
     int slot = tps::plan_staging::GetActiveQuickSlot();
     std::string slotId = "quick_" + std::to_string(slot + 1);
-    if (g_keyQuickSave.CheckPlain(g_api, cfg.vkQuickSavePlan, cfg.enablePlanStaging && allowPlain)) {
+    if (g_keyQuickSave.CheckPlain(g_api, cfg.vkQuickSavePlan, cfg.enablePlanStaging && allowGameplayHotkeys)) {
         char slotDisp[64];
         const char* slotFmt = tps::i18n::Tr("plan_slot_display_fmt");
         std::snprintf(slotDisp, sizeof(slotDisp), (slotFmt && slotFmt[0]) ? slotFmt : "Slot %d", slot + 1);
@@ -916,7 +943,7 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
             tps::ui::SetStatusToast(tps::i18n::Tr("toast_plan_saved"));
         }
     }
-    if (g_keyQuickLoad.CheckPlain(g_api, cfg.vkQuickLoadPlan, cfg.enablePlanStaging && allowPlain)) {
+    if (g_keyQuickLoad.CheckPlain(g_api, cfg.vkQuickLoadPlan, cfg.enablePlanStaging && allowGameplayHotkeys)) {
         tps::StagedPlan loaded;
         if (tps::plan_staging::LoadAndPreparePlan(slotId, 0, loaded)) {
             EnsureCurrentBaseline(troopers, "quick_load");
@@ -974,7 +1001,7 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
     }
 
     // Ctrl+Shift+M toggles Split/Merge point at active squad leader's last waypoint
-    if (g_keySplitMerge.CheckCtrlShift(g_api, cfg.vkSquadSplitMerge, cfg.enableSquadFormation && allowPlain)) {
+    if (g_keySplitMerge.CheckCtrlShift(g_api, cfg.vkSquadSplitMerge, cfg.enableSquadFormation && allowGameplayHotkeys)) {
         uint32_t sid = tps::squad_formation::GetActiveSquadId();
         if (const auto* sq = tps::squad_formation::FindSquad(sid); sq && !sq->memberIds.empty()) {
             EnsureCurrentBaseline(troopers, "hotkey_split_merge");
@@ -1054,7 +1081,7 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
     // and immediately generates follower paths.
     bool lmb = g_api->IsGameFocused() && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
     bool modHeld = IsSquadModifierPressedExclusive(cfg.vkSquadModifier);
-    bool edge = cfg.enableSquadFormation && !menuOpen && !g_capturingInput &&
+    bool edge = cfg.enableSquadFormation && !menuOpen && !g_capturingInput && !isReplaying &&
                 modHeld && lmb && !g_squadClickWasDown;
     g_squadClickWasDown = lmb;
 
@@ -1109,7 +1136,7 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
 
 bool TickLiveSquadFollowerSync(std::vector<tps::TrooperSnapshot>& troopers) {
     if (!g_api || troopers.empty() || IsInPlanningSettleWindow() ||
-        g_api->IsGameMenuOpen() != 0 || dk2ml::IsReplaying(g_api)) {
+        g_api->IsGameMenuOpen() != 0 || tps::bridge::IsReplaying()) {
         return false;
     }
     const auto& cfg = tps::config::Get();
@@ -1265,6 +1292,7 @@ void OnFrame(const DK2ML_Event*, void*) {
     SyncOptionsFromConfig();
     bool inMission = tps::bridge::IsInMission();
     bool menuOpen = g_api->IsGameMenuOpen() != 0;
+    const bool replaying = tps::bridge::IsReplaying();
     if (menuOpen && !g_prevMenuOpen) {
         // Opening Esc pause menu cleanly closes the F9 tactical panel and any inline cluster popup
         tps::ui::SetMainPanelOpen(false);
@@ -1275,11 +1303,11 @@ void OnFrame(const DK2ML_Event*, void*) {
     // R28: capture game input when ImGui wants mouse/keyboard over ANY visible interactive window
     // OR while hovering/editing the interactive in-world Sequential Action Cluster Strip.
     bool anyInteractive = tps::ui::IsMainPanelOpen() ||
-                          tps::ui::IsClusterPopupOpen() ||
-                          (!menuOpen && tps::config::Get().showHudSpeedBar);
+                          (!replaying && tps::ui::IsClusterPopupOpen()) ||
+                          (!menuOpen && !replaying && tps::config::Get().showHudSpeedBar);
     bool wantCapture = inMission &&
                        (tps::sym::ShouldCaptureImGuiInput(anyInteractive, false) ||
-                        (!menuOpen && tps::ui::IsInteractingWithWorldOverlay()));
+                        (!menuOpen && !replaying && tps::ui::IsInteractingWithWorldOverlay()));
     if (wantCapture != g_capturingInput && dk2ml::CaptureInput(g_api, wantCapture)) {
         g_capturingInput = wantCapture;
     }
@@ -1291,19 +1319,22 @@ void OnFrame(const DK2ML_Event*, void*) {
 
     bool isCoop = tps::bridge::IsCoopGame();
     bool isHost = tps::bridge::IsLocalHost();
-    auto troopers = tps::bridge::CollectClientTroopers();
-    PruneStaleSquadMembersInPlanning(troopers);
-    if (!menuOpen && !g_pendingNativeActions.empty()) {
-        ProcessPendingNativeActions(troopers);
+    std::vector<tps::TrooperSnapshot> troopers;
+    if (!replaying) {
         troopers = tps::bridge::CollectClientTroopers();
+        PruneStaleSquadMembersInPlanning(troopers);
+        if (!menuOpen && !g_pendingNativeActions.empty()) {
+            ProcessPendingNativeActions(troopers);
+            troopers = tps::bridge::CollectClientTroopers();
+        }
+        const bool syncedFollowers = TickLiveSquadFollowerSync(troopers);
+        TickPlanningHistory(troopers, syncedFollowers);
     }
-    const bool syncedFollowers = TickLiveSquadFollowerSync(troopers);
-    TickPlanningHistory(troopers, syncedFollowers);
 
-    HandleHotkeysAndSquadClick(troopers, isCoop, isHost);
+    HandleHotkeysAndSquadClick(troopers, isCoop, isHost, replaying);
 
     tps::HoverPathInfo hoverInfo;
-    if (tps::config::Get().enablePathHover && !g_capturingInput && !menuOpen) {
+    if (!replaying && tps::config::Get().enablePathHover && !g_capturingInput && !menuOpen) {
         tps::ImVec2 mousePos{}, disp{};
         if (tps::sym::GetImGuiMousePos(mousePos, disp)) {
             hoverInfo = tps::path_hover::EvaluateHover(
@@ -1366,7 +1397,7 @@ void OnFrame(const DK2ML_Event*, void*) {
     }
 
     float curSpeed = tps::speed_control::GetTargetMultiplier();
-    tps::ui::RenderFrame(troopers, hoverInfo, curSpeed, isCoop, isHost, menuOpen);
+    tps::ui::RenderFrame(troopers, hoverInfo, curSpeed, isCoop, isHost, menuOpen, replaying);
 }
 
 } // namespace
@@ -1615,6 +1646,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         dk2ml::Hook(api, tps::sym::GameRenderer_GetPathUIScale,
                     Pre_GameRendererGetPathUIScale, Post_GameRendererGetPathUIScale);
     }
+    if (tps::sym::GameClient_AdvanceSnapshot.Resolved()) {
+        dk2ml::Hook(api, tps::sym::GameClient_AdvanceSnapshot,
+                    Pre_GameClientAdvanceSnapshot, Post_GameClientAdvanceSnapshot);
+    }
     dk2ml::Hook(api, tps::sym::GameServer_Net_OnClientCommand, Pre_GameServerNetOnClientCommand, nullptr);
     dk2ml::Hook(api, tps::sym::GameClient_Net_ProcessCommand, Pre_GameClientNetProcessCommand, nullptr);
 
@@ -1625,9 +1660,9 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     }
 
     {
-        char symBuf[320];
+        char symBuf[448];
         std::snprintf(symBuf, sizeof(symBuf),
-                      "Tactical Planning Suite v1.2.3 initialized (OnDelete=%d SetProj=%d PathUIScale=%d SetTransform=%d GRCam=%d CamPos=%d ActPos=%d Scale=%d RO2D=%d/%d/%d CamFields=%d/%d/%d/%d/%d/%d).",
+                      "Tactical Planning Suite v1.2.4 initialized (OnDelete=%d SetProj=%d PathUIScale=%d SetTransform=%d GRCam=%d CamPos=%d ActPos=%d Scale=%d RO2D=%d/%d/%d CamFields=%d/%d/%d/%d/%d/%d AdvSnap=%d Replay=%d/%d/%d/%d/%d/%d ReplayEnums=%d/%d/%d/%d).",
                       tps::sym::ActionWP_Client_OnDelete.Resolved() ? 1 : 0,
                       tps::sym::Camera_SetProjectionPerspective.Resolved() ? 1 : 0,
                       tps::sym::GameRenderer_GetPathUIScale.Resolved() ? 1 : 0,
@@ -1644,7 +1679,18 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
                       tps::sym::Camera_m_nearPlane.Resolved() ? 1 : 0,
                       tps::sym::Camera_m_farPlane.Resolved() ? 1 : 0,
                       tps::sym::Camera_m_fov.Resolved() ? 1 : 0,
-                      tps::sym::Camera_m_aspectRatio.Resolved() ? 1 : 0);
+                      tps::sym::Camera_m_aspectRatio.Resolved() ? 1 : 0,
+                      tps::sym::GameClient_AdvanceSnapshot.Resolved() ? 1 : 0,
+                      tps::sym::GameClient_m_flags.Resolved() ? 1 : 0,
+                      tps::sym::GameClient_m_interpTimeSource.Resolved() ? 1 : 0,
+                      tps::sym::GameClient_m_interpTimeTarget.Resolved() ? 1 : 0,
+                      tps::sym::GameClient_m_interpGameTimeSource.Resolved() ? 1 : 0,
+                      tps::sym::GameClient_m_interpGameTimeTarget.Resolved() ? 1 : 0,
+                      tps::sym::GameCommon_m_gameState.Resolved() ? 1 : 0,
+                      tps::sym::CGameFlagReplaying.Resolved() ? 1 : 0,
+                      tps::sym::GameStateRunning.Resolved() ? 1 : 0,
+                      tps::sym::GameStateEnded.Resolved() ? 1 : 0,
+                      tps::sym::FlagDeploy.Resolved() ? 1 : 0);
         api->Log(symBuf);
     }
     return 0;

@@ -2087,8 +2087,8 @@ void RenderSquadTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
             SetStatusToast(St("toast_squad_select_first"));
         } else if (active.memberIds.empty()) {
             SetStatusToast(St("toast_formation_generate_failed"));
-        } else if (!FindTrooper(troopers, active.memberIds[0]) ||
-                   FindTrooper(troopers, active.memberIds[0])->pathPoints.empty()) {
+        } else if (const TrooperSnapshot* leader = FindTrooper(troopers, active.memberIds[0]);
+                   !leader || leader->pathPoints.empty()) {
             SetStatusToast(St("squad_no_leader_path"));
         } else {
             const bool ok = RunSquadRegeneration(activeId, troopers, true, true);
@@ -2563,14 +2563,14 @@ void RenderSyncTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
 // Tab 5: Speed & Settings
 // ============================================================================
 
-void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost, float winW) {
+void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost, float winW, bool isReplaying) {
     ModConfig& cfg = config::Get();
 
     std::string curText = SpeedText(currentSpeed);
     std::string curFmt = St("speed_current_fmt");
     UiTextColored(kColGold, Fmt(curFmt.c_str(), curText.c_str()));
 
-    bool canSpeed = cfg.enableSpeedControl &&
+    bool canSpeed = !isReplaying && cfg.enableSpeedControl &&
                     speed_control::CanLocalChangeSpeed(isCoop, isHost, static_cast<int>(cfg.coopSpeedPerm));
     UiText(St("speed_presets"));
     FlowRow presetRow(ContentWidth(winW), 5.0f);
@@ -2579,7 +2579,9 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost, float 
         std::string visible = SpeedText(preset);
         if (std::fabs(currentSpeed - preset) < 0.02f) visible = "[" + visible + "]";
         if (presetRow.Button(visible, "speed_preset_" + std::to_string(i))) {
-            if (canSpeed) {
+            if (isReplaying) {
+                SetStatusToast(St("speed_replay_native_notice"));
+            } else if (canSpeed) {
                 speed_control::SetTargetMultiplier(preset);
                 BroadcastSpeed();
             } else {
@@ -2587,7 +2589,11 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost, float 
             }
         }
     }
-    if (!canSpeed) UiTextColored(kColWarn, St("speed_perm_denied"));
+    if (isReplaying) {
+        UiTextColored(kColCyan, St("speed_replay_native_notice"));
+    } else if (!canSpeed) {
+        UiTextColored(kColWarn, St("speed_perm_denied"));
+    }
 
     UiSeparator();
     UiText(St("settings_language"));
@@ -3407,7 +3413,7 @@ void ApplyPanelBackgroundStyle(StyleColorScope& style, float alpha) {
 }
 
 void RenderMainPanel(const std::vector<TrooperSnapshot>& troopers, float currentSpeed, bool isCoop, bool isHost,
-                     const ImVec2& display) {
+                     const ImVec2& display, bool isReplaying) {
     ModConfig& cfg = config::Get();
     const float panelAlpha = std::clamp(cfg.panelBgAlpha, 0.25f, 1.0f);
     if (cfg.panelBgAlpha != panelAlpha) cfg.panelBgAlpha = panelAlpha;
@@ -3443,23 +3449,39 @@ void RenderMainPanel(const std::vector<TrooperSnapshot>& troopers, float current
         if (sym::ImGui_BeginTabBar.Resolved() && sym::ImGui_EndTabBar.Resolved()) {
             if (sym::ImGui_BeginTabBar("tps_main_tabs", 0)) {
                 if (UiTabItemBegin(St("tab_plan"), "tab_plan")) {
-                    RenderPlanTab(troopers, winW);
+                    if (isReplaying) {
+                        UiTextColored(kColCyan, St("speed_replay_native_notice"));
+                    } else {
+                        RenderPlanTab(troopers, winW);
+                    }
                     UiTabItemEnd();
                 }
                 if (UiTabItemBegin(St("tab_multi_action"), "tab_multi_action")) {
-                    RenderMultiActionTab(troopers, winW);
+                    if (isReplaying) {
+                        UiTextColored(kColCyan, St("speed_replay_native_notice"));
+                    } else {
+                        RenderMultiActionTab(troopers, winW);
+                    }
                     UiTabItemEnd();
                 }
                 if (UiTabItemBegin(St("tab_squad"), "tab_squad")) {
-                    RenderSquadTab(troopers, winW);
+                    if (isReplaying) {
+                        UiTextColored(kColCyan, St("speed_replay_native_notice"));
+                    } else {
+                        RenderSquadTab(troopers, winW);
+                    }
                     UiTabItemEnd();
                 }
                 if (UiTabItemBegin(St("tab_sync"), "tab_sync")) {
-                    RenderSyncTab(troopers, winW);
+                    if (isReplaying) {
+                        UiTextColored(kColCyan, St("speed_replay_native_notice"));
+                    } else {
+                        RenderSyncTab(troopers, winW);
+                    }
                     UiTabItemEnd();
                 }
                 if (UiTabItemBegin(St("tab_speed"), "tab_speed")) {
-                    RenderSpeedSettingsTab(currentSpeed, isCoop, isHost, winW);
+                    RenderSpeedSettingsTab(currentSpeed, isCoop, isHost, winW, isReplaying);
                     UiTabItemEnd();
                 }
                 sym::ImGui_EndTabBar();
@@ -3794,34 +3816,37 @@ void SetStatusToast(const std::string& text, float durationSec) {
 }
 
 void RenderFrame(const std::vector<TrooperSnapshot>& troopers, const HoverPathInfo& hoverInfo, float currentSpeed,
-                 bool isCoop, bool isHost, bool gameMenuOpen) {
+                 bool isCoop, bool isHost, bool gameMenuOpen, bool isReplaying) {
     const ModConfig& cfg = config::Get();
     EnsureSelectedTrooper(troopers);
     const ImVec2 display = DisplaySize();
+    const bool hideGameplayUi = gameMenuOpen || isReplaying;
 
-    // Always synchronize LMB edge tracker every frame (including while Esc menu is open)
-    // so returning from the Esc menu never triggers a phantom click edge on the first frame.
+    // Always synchronize LMB edge tracker every frame (including menu/replay)
+    // so returning from the Esc menu or replay never triggers a phantom click edge on the first frame.
     const bool focused = bridge::Api() && bridge::Api()->IsGameFocused();
     const bool lmbDown = focused && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
-    const bool lmbEdge = !gameMenuOpen && lmbDown && !g_ui.overlayLmbWasDown;
+    const bool lmbEdge = !hideGameplayUi && lmbDown && !g_ui.overlayLmbWasDown;
     g_ui.overlayLmbWasDown = lmbDown;
 
-    if (gameMenuOpen) {
+    if (hideGameplayUi) {
         g_ui.worldOverlayHovered = false;
         g_ui.clusterPopup.open = false;
     }
 
-    // Hide all world overlays, HUD speed bar, hover tooltip, and toasts whenever Esc / game menu is open.
-    if (!gameMenuOpen) {
+    // Hide gameplay-only world overlays, HUD speed bar, and cluster popup during Esc menu or replay.
+    if (!hideGameplayUi) {
         if (cfg.showOverlayBadges) RenderWorldOverlays(troopers, display, lmbEdge);
         if (cfg.showHudSpeedBar) RenderHudSpeedBar(currentSpeed, isCoop, isHost, display);
         if (g_ui.clusterPopup.open) RenderClusterEditorPopup(troopers, display);
     }
-    if (g_ui.mainOpen) RenderMainPanel(troopers, currentSpeed, isCoop, isHost, display);
+    if (g_ui.mainOpen) RenderMainPanel(troopers, currentSpeed, isCoop, isHost, display, isReplaying);
     if (!gameMenuOpen) {
-        TickPendingSpacingRegen(troopers);
-        if (hoverInfo.valid && cfg.enablePathHover && !g_ui.worldOverlayHovered && !g_ui.clusterPopup.open) {
-            RenderHoverTooltip(hoverInfo, display);
+        if (!hideGameplayUi) {
+            TickPendingSpacingRegen(troopers);
+            if (hoverInfo.valid && cfg.enablePathHover && !g_ui.worldOverlayHovered && !g_ui.clusterPopup.open) {
+                RenderHoverTooltip(hoverInfo, display);
+            }
         }
         RenderStatusToast(display);
     }

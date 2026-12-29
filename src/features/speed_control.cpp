@@ -15,6 +15,7 @@ constexpr float kDefaultTarget = 1.0f;
 constexpr float kDefaultCustom = 2.0f;
 constexpr float kNormalTolerance = 0.01f;
 constexpr float kPresetEpsilon = 1e-4f;
+constexpr int32_t kMaxValidReplayGameDtMs = 10000;
 
 float g_targetMultiplier = kDefaultTarget;
 float g_lastCustomMultiplier = kDefaultCustom;
@@ -55,6 +56,26 @@ float GetEffectiveMultiplier(bool vanillaSlowMoActive, bool isReplaying, bool is
     if (isPaused || isReplaying) return 1.0f;
     if (vanillaSlowMoActive) return 0.3f;
     return g_targetMultiplier;
+}
+
+int32_t ComputeReplayInterpDurationMs(int32_t dtServerMs,
+                                      int32_t dtGameMs,
+                                      bool isGameRunning,
+                                      bool isGameEnded,
+                                      bool isSlowMo,
+                                      bool isPausedOrDeploy) {
+    // Empty, paused snapshot intervals and corrupt game deltas keep the server delta.
+    if (dtGameMs <= 0 || dtGameMs > kMaxValidReplayGameDtMs) return dtServerMs;
+    if (isPausedOrDeploy) return dtServerMs;
+    if (isSlowMo) return dtServerMs;
+    // Running replays ignore the gameplay speed multiplier and follow game time.
+    if (isGameRunning) return dtGameMs;
+    if (isGameEnded) {
+        // Legacy mission-end replays ran fast; vanilla mission-end slow-motion does not.
+        if (dtServerMs <= 0 || dtGameMs > dtServerMs) return dtGameMs;
+        return dtServerMs;
+    }
+    return dtServerMs;
 }
 
 void StepUp() {

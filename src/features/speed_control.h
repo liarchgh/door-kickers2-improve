@@ -13,6 +13,16 @@ void SetTargetMultiplier(float mult);
 float GetTargetMultiplier();
 float GetEffectiveMultiplier(bool vanillaSlowMoActive, bool isReplaying, bool isPaused);
 
+// Normalizes a replay snapshot interpolation interval (serverTime delta -> gameTime delta)
+// so replays always play back at 1.0x real-time speed regardless of the gameplay speed multiplier,
+// while preserving vanilla slow-motion, mission-end slow-motion, pause/deploy skips, and native replay speed controls.
+int32_t ComputeReplayInterpDurationMs(int32_t dtServerMs,
+                                      int32_t dtGameMs,
+                                      bool isGameRunning,
+                                      bool isGameEnded,
+                                      bool isSlowMo,
+                                      bool isPausedOrDeploy);
+
 void StepUp();
 void StepDown();
 void ToggleNormalAndCustom(float defaultCustomSpeed);

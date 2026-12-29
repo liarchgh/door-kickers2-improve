@@ -138,6 +138,7 @@ void TestCompleteness() {
         "hotkey_line_squad_split_merge_fmt", "hotkey_line_squad_toggle_fmt",
         "hotkey_line_undo_fmt", "hotkey_line_redo_fmt",
         "toast_undo_done", "toast_redo_done", "toast_undo_unavailable", "toast_redo_unavailable",
+        "speed_replay_native_notice",
     };
     for (const char* key : requiredKeys) {
         Check(std::strcmp(Tr(key), key) != 0, std::string("dictionary contains key: ") + key);
@@ -164,6 +165,18 @@ void TestOverlayWiringStrings() {
         std::string zh = KeyText(key);
         Check(HasCjk(zh) && IsValidUtf8(zh), std::string("ZhCN new UI string contains valid CJK: ") + key);
     }
+
+    SetLanguagePreference(Language::EnUS);
+    const std::string replayNoticeEn = KeyText("speed_replay_native_notice");
+    Check(replayNoticeEn == "Replay mode plays at 1.0x original speed (mod speed applies to gameplay only).",
+          "EnUS replay speed notice explains native 1.0x playback");
+    Check(IsValidUtf8(replayNoticeEn), "EnUS replay speed notice is valid UTF-8");
+    SetLanguagePreference(Language::ZhCN);
+    const std::string replayNoticeZh = KeyText("speed_replay_native_notice");
+    Check(replayNoticeZh == "回放模式始终按原速播放（倍速仅对正常游玩过程生效）。",
+          "ZhCN replay speed notice explains native 1.0x playback");
+    Check(HasCjk(replayNoticeZh) && IsValidUtf8(replayNoticeZh) && replayNoticeZh != replayNoticeEn,
+          "ZhCN replay speed notice is localized valid UTF-8 CJK");
 
     SetGameChineseDetected(false);
     SetLanguagePreference(Language::Auto);

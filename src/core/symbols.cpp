@@ -26,6 +26,7 @@ dk2ml::Fn<bool(const void*)> GameClient_Net_IsCoopGame{"GameClient::Net_IsCoopGa
 dk2ml::Fn<void*(void*, bool, int, int, uint8_t*, int)> GameClient_Net_AddNetworkCommand{"GameClient::Net_AddNetworkCommand", dk2ml::Optional};
 dk2ml::Fn<void(void*, int, uint32_t, const void*, char)> GameClient_Net_ProcessCommand{"GameClient::Net_ProcessCommand"};
 dk2ml::Fn<void(void*, int)> GameClient_ExecuteGoCode{"GameClient::ExecuteGoCode"};
+dk2ml::Fn<void(void* client)> GameClient_AdvanceSnapshot{"GameClient::AdvanceSnapshot", dk2ml::Optional};
 
 // GameServer functions
 dk2ml::Fn<void(void*, uint64_t)> GameServer_Update{"GameServer::Update"};
@@ -102,7 +103,13 @@ dk2ml::Field<int32_t> GameCommon_m_gameTime{"GameCommon", "m_gameTime"};
 dk2ml::Field<void*> GameCommon_m_pPathfinder{"GameCommon", "m_pPathfinder"};
 dk2ml::Field<void*> GameCommon_m_pMap{"GameCommon", "m_pMap"};
 dk2ml::Field<uint32_t> GameCommon_m_gameFlags{"GameCommon", "m_gameFlags"};
+dk2ml::Field<int32_t> GameCommon_m_gameState{"GameCommon", "m_gameState", dk2ml::Optional};
 dk2ml::Field<int32_t> GameClient_m_state{"GameClient", "m_state"};
+dk2ml::Field<uint32_t> GameClient_m_flags{"GameClient", "m_flags", dk2ml::Optional};
+dk2ml::Field<uint32_t> GameClient_m_interpTimeSource{"GameClient", "m_interpTimeSource", dk2ml::Optional};
+dk2ml::Field<uint32_t> GameClient_m_interpTimeTarget{"GameClient", "m_interpTimeTarget", dk2ml::Optional};
+dk2ml::Field<int32_t> GameClient_m_interpGameTimeSource{"GameClient", "m_interpGameTimeSource", dk2ml::Optional};
+dk2ml::Field<int32_t> GameClient_m_interpGameTimeTarget{"GameClient", "m_interpGameTimeTarget", dk2ml::Optional};
 dk2ml::Field<uint8_t> GameClient_m_server{"GameClient", "m_server"};
 dk2ml::Field<int32_t> GameClient_Server_clientIndex{"GameClient::Server", "clientIndex"};
 dk2ml::Field<uint8_t> GameClient_m_camera{"GameClient", "m_camera"};
@@ -206,6 +213,10 @@ dk2ml::Field<ImVec2> ImGuiNextWindowData_SizeVal{"ImGuiNextWindowData", "SizeVal
 dk2ml::Enum StateRunning{"GameClient::eCGameState", "CGAMESTATE_RUNNING"};
 dk2ml::Enum FlagSlowMo{"GameCommon::eGameFlags", "GAMEFLAG_SLOWMO"};
 dk2ml::Enum FlagPaused{"GameCommon::eGameFlags", "GAMEFLAG_PAUSED"};
+dk2ml::Enum CGameFlagReplaying{"GameClient::eCGameFlags", "CGAMEFLAG_REPLAYING", dk2ml::Optional};
+dk2ml::Enum GameStateRunning{"GameCommon::eGameState", "GAMESTATE_RUNNING", dk2ml::Optional};
+dk2ml::Enum GameStateEnded{"GameCommon::eGameState", "GAMESTATE_ENDED", dk2ml::Optional};
+dk2ml::Enum FlagDeploy{"GameCommon::eGameFlags", "GAMEFLAG_DEPLOY", dk2ml::Optional};
 dk2ml::Enum CmdChatMsg{"eClientCommand", "CCMD_CHAT_MSG"};
 dk2ml::Enum ScmdChatMsg{"eServerCommand", "SCMD_CHAT_MSG"};
 dk2ml::Enum NetMaskAll{"eNetworkMask", "NET_ALL"};

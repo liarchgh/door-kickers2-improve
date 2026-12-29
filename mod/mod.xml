@@ -5,8 +5,8 @@
 	tags="UI,Other,Native DLL code"
 	ugcId="3864232066"
 	languageMod=""
-	changeNotes="v1.2.3（测试版）：彻底修复超越原版最大放大度继续放大时动作节点图标与点击范围仍随放大变大的问题：1) 保持原版 Camera::m_minHeight 不被改写（仅放开 m_bounds.minY 缩放下限），根除 GetPathUIScale 插值膨胀；2) Post_GameRendererGetPathUIScale 直接读取当前渲染帧 GameRenderer::m_camera.m_actualPos.y 实现零帧延迟实时等比缩放，并与 Entity_Common::SetTransform 同步缩小碰撞点击范围，确保 1x~5x 任意超放大下节点屏幕像素大小与可点击半径严格恒定（与原版最大放大度完全一致）；3) 修复超近景状态下关闭「扩展相机最大放大上限」开关导致近裁剪黑屏的缺陷。&#10;v1.2.3 (Beta): Fixed action waypoint icons and clickable hitboxes still growing when zooming past vanilla max zoom-in: 1) Preserved vanilla Camera::m_minHeight untouched (lowering only m_bounds.minY), eliminating GetPathUIScale interpolation inflation; 2) Updated Post_GameRendererGetPathUIScale to read the current render frame's GameRenderer::m_camera.m_actualPos.y with zero frame lag alongside continuous Entity_Common::SetTransform collision scaling so visual diameter and clickable pixel radius stay strictly constant from 1x to 5x zoom; 3) Fixed black-screen near-plane clipping when disabling Extended Zoom while zoomed in."
-	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.3 测试版 / Beta)[/h1]
+	changeNotes="v1.2.4（测试版）：回放模式现在始终按原速播放（原版真实 1.0x），模组加速/减速仅对正常游玩过程生效，完整保留原版慢动作、任务结束慢动作以及原生回放倍速控制（0.5x/1x/2x/4x）与时间轴拖动；回放播放期间，模组 HUD 倍速条与场内叠加标记自动隐藏，倍速快捷键自动禁用，F9 倍速页显示双语原速提示。&#10;v1.2.4 (Beta): Replays now always play back at true original 1.0x speed; mod speed-up/slow-down only applies during normal live gameplay, preserving vanilla slow-mo, mission-end slow-mo, and native replay speed controls (0.5x/1x/2x/4x) with timeline scrubbing. During replay playback, the mod HUD speed bar and gameplay overlays automatically hide and speed hotkeys are disabled; the F9 Speed tab shows a bilingual notice that replay runs at native speed."
+	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.4 测试版 / Beta)[/h1]
 [b]⚠️【测试版声明】本 Mod 目前为测试版，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。[/b]
 
 面向《破门而入2》（Door Kickers 2）的全方位战术规划与操作优化 Mod，全面支持联机同步与中英双语界面。
@@ -17,7 +17,7 @@
 [*] [b]单点多顺序操作（原生微偏移路径动作 + 扩展 3x 放大）[/b]：在已有操作的路径节点再次直接放置新操作时，自动在紧邻的下一微偏移节点创建真实原生动作（末端自动延伸 0.22m 微步），自带游戏原生投掷物爆炸/致盲影响范围圈与反弹弹道预览、支持「重新开始任务」完整记忆与联机原生同步；同时默认提供 [b]3.0 倍[/b]相机最大放大上限扩展（1.0x~5.0x 可调），滚轮放大即可轻松点选相邻动作图标。
 [*] [b]组队协同行动（V2 平滑算法 + 实时同步）[/b]：默认按住 [b]Alt + 左键[/b]点击干员即可编组（可在 F9 设置页修改为 Alt / Ctrl / Shift），组队瞬间自动为队友生成平滑跟随路径；调整队形（纵队、双列纵队、横队、楔形、交错纵队）、间距、分兵/汇合或拖拽队长路径时实时重算并可直接 Ctrl+Z 撤销；V2 算法彻底消除转弯掉头、折返与无意义抖动；单人交互支持自动择优或手动指定。
 [*] [b]多种自定义同步点[/b]：突破原版仅 4 个行动代号的限制，支持无限编号同步点（S1、S2……），包含「等待他人到达某节点后继续行动」单向依赖、「多人/全员到达各自节点后一起继续行动」屏障汇合及可选到达后延时（0~10 秒）。
-[*] [b]倍速模式[/b]：支持 0.25x、0.5x、1.0x、1.5x、2.0x、3.0x、4.0x 多档游戏倍速，兼容原版慢动作与回放系统，联机支持同步倍速与房主权限控制。
+[*] [b]倍速模式[/b]：支持 0.25x、0.5x、1.0x、1.5x、2.0x、3.0x、4.0x 多档游戏倍速，支持联机同步倍速与房主权限控制。回放模式始终按原速播放（原版真实 1.0x），模组加速/减速仅对正常游玩过程生效，完整保留原版慢动作、任务结束慢动作及原生回放倍速控制（0.5x/1x/2x/4x）与时间轴拖动；回放播放期间，模组 HUD 倍速条与场内叠加标记自动隐藏，倍速快捷键自动禁用，F9 倍速页显示双语原速提示。
 [*] [b]悬停路线状态预览（图文图标）与可缩放透明 F9 面板[/b]：光标悬浮在路线上自动推演隐蔽/潜行、姿态、移动、静音、速度同步、ROE、观察模式、排队动作、同步点与预计耗时，并在文本后直观显示游戏原生图标；F9 面板支持自由拖拽调整大小与背景透明度，内部控件自适应换行排版。
 [/list]
 
@@ -27,7 +27,7 @@
 [*] [b]Ctrl + Z / Ctrl + Y[/b]：规划阶段撤销 / 重做（最多 50 步）。
 [*] [b]F10 / F11[/b]：快速暂存 / 读取当前快速槽位路线。
 [*] [b]Alt + 左键点击干员[/b]（可改键为 Alt / Ctrl / Shift）：编组并立即生成跟随路线；[b]Ctrl + Shift + M[/b]：在队长路线末端切换分兵/汇合点。
-[*] [b]小键盘 + / - / *[/b] 或顶部 HUD 倍速条：调节倍速 / 切换 1x 与自定义倍速。
+[*] [b]小键盘 + / - / *[/b] 或顶部 HUD 倍速条：正常游玩时调节倍速 / 切换 1x 与自定义倍速（回放期间 HUD 与倍速快捷键自动隐藏/禁用）。
 [/list]
 
 [h2]安装与一键前置[/h2]
@@ -43,7 +43,7 @@ https://github.com/gabrweu/doorkickers-modloader
 
 [hr][/hr]
 
-[h1]Tactical Planning Suite (English, v1.2.2 Beta)[/h1]
+[h1]Tactical Planning Suite (English, v1.2.4 Beta)[/h1]
 [b]⚠️ [BETA / WIP NOTICE] This mod is currently a beta build under active development and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Feedback and bug reports are welcome.[/b]
 
 Comprehensive tactical planning and control enhancements for Door Kickers 2: Task Force North (v1.16+), with full Co-op Multiplayer synchronization and Bilingual UI (Simplified Chinese / English).
@@ -54,7 +54,7 @@ Comprehensive tactical planning and control enhancements for Door Kickers 2: Tas
 [*] [b]Native Sequential Waypoint Actions + 3x Camera Max Zoom-In[/b]: Placing another action on an occupied waypoint automatically creates a real native action at the next micro-offset waypoint (extending by a clear 0.22m micro-step at path ends), inheriting native throwable blast/stun radius rings &amp; bounce arcs, native Restart Mission persistence, and native Co-op sync. Camera max zoom-in is boosted (default [b]3.0x[/b], configurable 1.0x-5.0x) with safe near-plane adjustment so adjacent icons are effortless to select.
 [*] [b]Squad &amp; Formation V2 (Live Sync + Smooth Routing)[/b]: Hold [b]Alt + Left Click[/b] (rebindable to Alt / Ctrl / Shift) to group troopers and immediately generate smooth follower paths; editing formation, spacing, split/merge, or dragging the leader&apos;s path updates follower paths live (undoable via Ctrl+Z). V2 arc-length routing eliminates spins, U-turns, and jitter; supports Split/Merge barriers and Auto/Manual single-operator assignments.
 [*] [b]Custom Sync Points[/b]: Unlimited custom sync rules (S1, S2...) supporting Wait-For-Target, All-Reach Barriers, and optional 0-10s post-arrival delay.
-[*] [b]Game Speed Multiplier[/b]: Smooth 0.25x to 4.0x simulation speed via hotkeys or HUD speed bar, respecting slow-mo and replays, with co-op sync and host permission controls.
+[*] [b]Game Speed Multiplier[/b]: Smooth 0.25x to 4.0x simulation speed via hotkeys or HUD speed bar during normal gameplay, with co-op sync and host permission controls. Replays always play back at true original 1.0x speed; mod speed-up/slow-down only applies during normal live gameplay, preserving vanilla slow-mo, mission-end slow-mo, and native replay speed controls (0.5x/1x/2x/4x) with timeline scrubbing. During replay playback, the mod HUD speed bar and gameplay overlays automatically hide and speed hotkeys are disabled; the F9 Speed tab shows a bilingual notice that replay runs at native speed.
 [*] [b]Path Hover State Tooltip with Icons &amp; Resizable/Translucent F9 Panel[/b]: Hover any path to preview predicted stance, concealment, sprint, silent/wait/speed-sync, ROE, look mode, queued actions, sync points, and ETA with native game icons next to each line. Resize the F9 panel freely and adjust background opacity with responsive layout wrapping.
 [/list]
 
@@ -64,7 +64,7 @@ Comprehensive tactical planning and control enhancements for Door Kickers 2: Tas
 [*] [b]Ctrl + Z / Ctrl + Y[/b]: Undo / Redo planning edits (up to 50 steps).
 [*] [b]F10 / F11[/b]: Quick-save / quick-load the active plan slot.
 [*] [b]Alt + Left Click Trooper[/b] (rebindable): Toggle squad member and generate follower path immediately; [b]Ctrl + Shift + M[/b]: Toggle Split / Merge point.
-[*] [b]Numpad + / - / *[/b] or HUD Speed Bar: Adjust or toggle simulation speed.
+[*] [b]Numpad + / - / *[/b] or HUD Speed Bar: Adjust or toggle simulation speed during normal gameplay (hidden/disabled during replay playback).
 [/list]
 
 [h2]Requirements &amp; One-Click Setup[/h2]

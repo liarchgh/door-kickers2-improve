@@ -344,6 +344,82 @@ TPS_TEST(SpeedEffectiveMultiplierPrecedence) {
     TPS_CHECK_NEAR(speed_control::GetEffectiveMultiplier(false, false, false), 1.0f, 1e-7);
 }
 
+TPS_TEST(ReplayInterpRunningKeepsExactGameDelta) {
+    // Normal 1.0x running.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 25, true, false, false, false) == 25);
+
+    // Accelerated 1.5x, 2.0x, 3.0x and 4.0x gameplay.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 38, true, false, false, false) == 38);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 50, true, false, false, false) == 50);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 75, true, false, false, false) == 75);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 100, true, false, false, false) == 100);
+
+    // Mod-slowed 0.5x and 0.25x gameplay.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 12, true, false, false, false) == 12);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 6, true, false, false, false) == 6);
+
+    // A 1.5x interval from a non-25 ms server tick stays exact game time too.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(20, 30, true, false, false, false) == 30);
+    // Running takes precedence over the game-ended branch when both flags are set.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 10, true, true, false, false) == 10);
+}
+
+TPS_TEST(ReplayInterpSlowMoPreservesServerDelta) {
+    // Vanilla 0.3x Shift slow-motion keeps server time while gameplay is running.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 7, true, false, true, false) == 25);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(40, 7, true, false, true, false) == 40);
+    // Slow-motion also outranks the game-ended fast-replay normalization.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 50, false, true, true, false) == 25);
+}
+
+TPS_TEST(ReplayInterpPausedOrDeployPreservesServerDelta) {
+    // Pause/deploy skip frames are never normalized to accelerated game time.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 50, true, false, false, true) == 25);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 50, false, true, false, true) == 25);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(30, 50, true, false, false, true) == 30);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 7, true, false, true, true) == 25);
+}
+
+TPS_TEST(ReplayInterpMissionEndPreservesVanillaSlowMo) {
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 10, false, true, false, false) == 25);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 25, false, true, false, false) == 25);
+    // A larger server tick shows the server delta, not a hardcoded result or dtGameMs.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(40, 12, false, true, false, false) == 40);
+}
+
+TPS_TEST(ReplayInterpMissionEndNormalizesLegacyFastReplay) {
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 50, false, true, false, false) == 50);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(0, 50, false, true, false, false) == 50);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(-10, 50, false, true, false, false) == 50);
+    // Any positive game delta above the server delta is legacy fast replay.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 26, false, true, false, false) == 26);
+}
+
+TPS_TEST(ReplayInterpNotRunningPreservesServerDelta) {
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 50, false, false, false, false) == 25);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(40, 6, false, false, false, false) == 40);
+}
+
+TPS_TEST(ReplayInterpRejectsInvalidGameDeltaAndAcceptsUpperBoundary) {
+    // Invalid game deltas return dtServerMs even when running would otherwise use dtGameMs.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 0, true, false, false, false) == 25);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, -10, true, false, false, false) == 25);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 10001, true, false, false, false) == 25);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(17, 0, true, false, false, false) == 17);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(-3, 10001, true, false, false, false) == -3);
+    // The validity guard also precedes the game-ended legacy fast-replay branch.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(0, 10001, false, true, false, false) == 0);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(-5, 0, false, true, false, false) == -5);
+    // Extreme int32 values are rejected without overflow or wraparound.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(
+                  25, std::numeric_limits<int32_t>::max(), true, false, false, false) == 25);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(
+                  25, std::numeric_limits<int32_t>::min(), true, false, false, false) == 25);
+    // The inclusive upper boundary is still a valid interval.
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 10000, true, false, false, false) == 10000);
+    TPS_CHECK(speed_control::ComputeReplayInterpDurationMs(25, 10000, false, true, false, false) == 10000);
+}
+
 TPS_TEST(SpeedCoopPermissions) {
     for (int mode = 0; mode <= 2; ++mode) {
         TPS_CHECK(speed_control::CanLocalChangeSpeed(false, false, mode));

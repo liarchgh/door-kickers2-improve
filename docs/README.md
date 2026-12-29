@@ -1,4 +1,4 @@
-# 战术规划增强套件 / Tactical Planning Suite (v1.2.3 Beta)
+# 战术规划增强套件 / Tactical Planning Suite (v1.2.4 Beta)
 
 > **⚠️ 测试版声明**：本 Mod 目前为**测试版**，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。
 
@@ -14,8 +14,15 @@
 2. **单点多顺序操作（原生超紧凑微偏移 + 缩放等比节点自适应 + 场内交互条）**：在已有操作的路径节点再次放置新操作时，自动保留第 1 项并按最大放大倍数联动的超紧凑最小间隔（默认 3x 下约 `0.107m`，5x 下约 `0.065m`）自动加密插点生成 **100% 原生动作**；投掷物自带原版爆炸/致盲影响范围圈、弹道反弹预览与拖拽落点，**重开任务原生完整记忆**、联机原生同步；同时默认提供 **3.0x** 相机最大放大扩展（`1.0x ~ 5.0x` 可调），突破原版最小缩放高度后每个原生动作节点的视觉图标与可点击范围同步等比缩小（保持与原版默认最小高度一致的屏幕大小），放大后多操作彻底分离可直接在地图上逐个点选；1x 下上方亦浮动显示「顺序动作簇交互条」（`#1/#2/#3/+`）支持一键删除、就地修改与前后调序。
 3. **组队协同行动（V2 平滑算法 + 即时同步）**：默认按住 **`Alt + 左键`** 点击干员编队（可在 F9 设置页或 Modloader 选项自定义为 `Alt` / `Ctrl` / `Shift`），组队瞬间自动为队友生成平滑跟随路径；修改队形（纵队、双列纵队、横队、楔形、交错纵队）、间距、分兵/汇合或拖动队长路径时自动实时重算且可一键 `Ctrl+Z` 回退；V2 弧长平滑算法彻底消除转弯掉头、折返与无意义抖动；单人交互支持自动择优或手动指定。
 4. **多种自定义同步点**：突破原版 4 个行动代号限制，支持无限编号同步点（`S1..Sn`）：单向等待他人到达某节点、多人/全员到达屏障同步及 0~10 秒可选延时。
-5. **倍速模式**：支持 `0.25x ~ 4.0x` 多档倍速切换与顶部紧凑 HUD 倍速条，兼容原版慢动作与回放，支持联机倍速同步与房主权限控制。
+5. **倍速模式（回放固定原速）**：正常游玩时支持 `0.25x ~ 4.0x` 多档倍速切换与顶部紧凑 HUD 倍速条，支持联机倍速同步与房主权限控制。**回放模式始终按原版真实 `1.0x` 速度播放**，模组加速/减速仅对正常游玩过程生效，完整保留原版慢动作、任务结束慢动作以及原生回放倍速控制（`0.5x` / `1x` / `2x` / `4x`）与时间轴拖动；回放期间模组 HUD 倍速条与场内叠加标记自动隐藏，倍速快捷键自动禁用，F9 倍速页显示双语原速提示。
 6. **悬停路线状态预览（图文图标）与可缩放透明 F9 面板**：光标悬浮在路线上实时推演并显示隐藏/潜行、蹲伏/站立、奔跑/步行、静音模式、速度同步、交战规则、观察模式、队列动作、同步点与预计耗时，并在文本右侧精准显示游戏原生/矢量图标；F9 面板支持自由拖拽调整大小（最小 `460×400`，内容自适应换行）与背景透明度（`25% ~ 100%`）。
+
+## 更新日志
+
+### v1.2.4（测试版）
+
+- **回放始终按原速 `1.0x` 播放**：模组的加速/减速仅对正常游玩过程生效，完整保留原版慢动作、任务结束慢动作，以及原生回放倍速控制（`0.5x` / `1x` / `2x` / `4x`）与时间轴拖动。
+- **回放期间界面隔离**：模组 HUD 倍速条与场内叠加标记自动隐藏，倍速快捷键自动禁用；F9 面板「倍速与设置」页显示中英双语提示，说明回放固定按原速播放。
 
 ## 快捷键与入口
 
@@ -23,7 +30,7 @@
 - `Ctrl + Z` / `Ctrl + Y`：规划阶段撤销 / 重做（最多 50 步；顶部 HUD 倍速条亦提供快捷「撤销」按钮）。
 - `F10` / `F11`：快速暂存 / 读取当前快速槽位路线。
 - `Alt + 左键点击干员`（可修改为 `Alt` / `Ctrl` / `Shift`）：编组并立即生成跟随路线；`Ctrl + Shift + M`：在领队路线末端切换分兵/汇合点。
-- `小键盘 + / - / *` 或顶部 HUD 倍速条：调整倍速 / 切换 1x 与自定义倍速。
+- `小键盘 + / - / *` 或顶部 HUD 倍速条：正常游玩时调整倍速 / 切换 1x 与自定义倍速（回放期间 HUD 与倍速快捷键自动隐藏/禁用）。
 
 ## 安装前置（内置一键图形安装器）
 
@@ -52,7 +59,7 @@
 
 ---
 
-## Tactical Planning Suite (English, v1.2.3 Beta)
+## Tactical Planning Suite (English, v1.2.4 Beta)
 
 > **⚠️ BETA / WIP NOTICE**: This mod is currently a **beta build under active development** and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Bug reports and feedback are welcome.
 
@@ -68,8 +75,15 @@ A native C++17 tactical planning and quality-of-life mod for **Door Kickers 2: T
 2. **Native Sequential Multi-Action Waypoints + Zoom-Proportional Node Scaling & Cluster Strip** — Placing another action on an occupied waypoint preserves Action #1 and inserts a **100% native action** at an ultra-tight zoom-scaled spacing (`~0.107m` at 3x, `~0.065m` at 5x), inheriting native throwable blast/stun radius rings, Restart Mission persistence, and Co-op sync. Camera max zoom-in is boosted to **3.0x** (`1.0x–5.0x`), and zooming past vanilla minimum height scales every native action node's visual icon AND clickable hitbox proportionally (keeping constant vanilla screen size) so adjacent actions separate cleanly for direct map clicking, complemented by an in-world floating Cluster Strip (`#1/#2/#3/+`) for instant 1x editing, reordering, and deletion.
 3. **Squad & Formation V2 (Rebindable Hotkey + Live Smooth Routing)** — Hold **`Alt + Left Click`** (rebindable to `Alt` / `Ctrl` / `Shift`) to form squads and immediately generate smooth follower paths; editing formation, spacing, split/merge, or dragging the leader's path updates follower paths live (undoable via `Ctrl+Z`). V2 arc-length routing eliminates spins, U-turns, and jitter; supports Split/Merge barriers and Auto/Manual single-operator interactions.
 4. **Custom Sync Points** — Unlimited custom sync rules (`S1..Sn`): one-way Wait-For-Target, multi-trooper All-Reach Barriers, and optional 0–10s post-arrival delay.
-5. **Game Speed Multiplier** — Adjust simulation speed from `0.25x` to `4.0x` with hotkeys and HUD controls, synchronized in co-op.
+5. **Game Speed Multiplier (Native-Speed Replay)** — During normal gameplay, adjust simulation speed from `0.25x` to `4.0x` with hotkeys and HUD controls, synchronized in co-op with host permission controls. **Replays always play back at true native `1.0x` original speed**; mod speed-up/slow-down applies only during normal live gameplay, preserving vanilla slow-mo, mission-end slow-mo, and native replay speed controls (`0.5x` / `1x` / `2x` / `4x`) with timeline scrubbing. During replay playback, the mod HUD speed bar and gameplay overlays automatically hide and mod speed hotkeys are disabled; the F9 Speed tab shows a bilingual notice that replay runs at native speed.
 6. **Path Hover State Tooltip with Icons & Resizable/Translucent F9 Panel** — Hover any path segment to inspect predicted stance, concealment, sprint, silent/wait/speed-sync, ROE, look mode, queued actions, sync status, and ETA with aligned native/vector icons right next to each line; resize the F9 panel freely (min `460x400`, adaptive wrapping) and tune background opacity (`25%–100%`).
+
+### Changelog
+
+#### v1.2.4 (Beta)
+
+- **True native `1.0x` replay playback**: Mod speed-up/slow-down now applies only during normal live gameplay. Replays always play back at true original `1.0x` speed, preserving vanilla slow-mo, mission-end slow-mo, and native replay speed controls (`0.5x` / `1x` / `2x` / `4x`) with timeline scrubbing.
+- **Replay UI isolation**: During replay playback, the mod HUD speed bar and gameplay overlays automatically hide and mod speed hotkeys are automatically disabled. The F9 Speed tab displays a bilingual notice explaining that replay runs at native speed.
 
 ### Requirements & One-Click Prerequisite Setup
 

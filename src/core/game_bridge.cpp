@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 #include "core/i18n.h"
@@ -79,6 +80,65 @@ bool IsGamePaused() {
         return (flags & static_cast<uint32_t>(sym::FlagPaused.Get())) != 0;
     }
     return false;
+}
+
+bool IsReplaying() {
+    if (g_api && dk2ml::IsReplaying(g_api)) return true;
+    if (sym::g_pGameClient.Resolved() && *sym::g_pGameClient &&
+        sym::GameClient_m_flags.Resolved() && sym::CGameFlagReplaying.Resolved()) {
+        return (sym::GameClient_m_flags(*sym::g_pGameClient) &
+                static_cast<uint32_t>(sym::CGameFlagReplaying.Get())) != 0;
+    }
+    return false;
+}
+
+bool IsServerGameRunning(const void* server) {
+    if (!server) return false;
+    if (!sym::GameCommon_m_gameState.Resolved() || !sym::GameStateRunning.Resolved()) return true;
+    return sym::GameCommon_m_gameState(server) == static_cast<int32_t>(sym::GameStateRunning.Get());
+}
+
+bool ReadReplaySnapshotTiming(const void* client, ReplaySnapshotTiming& out) {
+    if (!client) return false;
+    if (!sym::GameClient_m_interpTimeSource.Resolved() ||
+        !sym::GameClient_m_interpTimeTarget.Resolved() ||
+        !sym::GameClient_m_interpGameTimeSource.Resolved() ||
+        !sym::GameClient_m_interpGameTimeTarget.Resolved() ||
+        !sym::GameCommon_m_gameState.Resolved() ||
+        !sym::GameCommon_m_gameFlags.Resolved() ||
+        !sym::GameStateRunning.Resolved() ||
+        !sym::GameStateEnded.Resolved() ||
+        !sym::FlagSlowMo.Resolved() ||
+        !sym::FlagPaused.Resolved() ||
+        !sym::FlagDeploy.Resolved()) {
+        return false;
+    }
+    const uint32_t tSrc = sym::GameClient_m_interpTimeSource(client);
+    const uint32_t tDst = sym::GameClient_m_interpTimeTarget(client);
+    const int32_t gSrc = sym::GameClient_m_interpGameTimeSource(client);
+    const int32_t gDst = sym::GameClient_m_interpGameTimeTarget(client);
+    const int32_t gState = sym::GameCommon_m_gameState(client);
+    const uint32_t gFlags = sym::GameCommon_m_gameFlags(client);
+    out.interpTimeSource = tSrc;
+    out.dtServerMs = static_cast<int32_t>(tDst - tSrc);
+    const int64_t gameDiff = static_cast<int64_t>(gDst) - static_cast<int64_t>(gSrc);
+    out.dtGameMs = (gameDiff >= std::numeric_limits<int32_t>::min() &&
+                    gameDiff <= std::numeric_limits<int32_t>::max())
+                       ? static_cast<int32_t>(gameDiff)
+                       : 0;
+    out.isGameRunning = (gState == static_cast<int32_t>(sym::GameStateRunning.Get()));
+    out.isGameEnded = (gState == static_cast<int32_t>(sym::GameStateEnded.Get()));
+    out.isSlowMo = (gFlags & static_cast<uint32_t>(sym::FlagSlowMo.Get())) != 0;
+    const uint32_t pauseDeployMask =
+        static_cast<uint32_t>(sym::FlagPaused.Get()) | static_cast<uint32_t>(sym::FlagDeploy.Get());
+    out.isPausedOrDeploy = (gFlags & pauseDeployMask) != 0;
+    return true;
+}
+
+void SetReplayInterpTimeTarget(void* client, uint32_t newTarget) {
+    if (client && sym::GameClient_m_interpTimeTarget.Resolved()) {
+        sym::GameClient_m_interpTimeTarget(client) = newTarget;
+    }
 }
 
 int32_t GetGameTimeMs() {

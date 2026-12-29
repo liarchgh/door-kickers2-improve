@@ -204,6 +204,7 @@ const Entry kEntries[] = {
     {"speed_current_fmt", "Current Speed: %s", "当前倍速：%s"},
     {"speed_presets", "Speed Presets", "倍速预设"},
     {"speed_perm_denied", "You cannot change speed in this co-op session.", "当前联机会话中你无权修改倍速。"},
+    {"speed_replay_native_notice", "Replay mode plays at 1.0x original speed (mod speed applies to gameplay only).", "回放模式始终按原速播放（倍速仅对正常游玩过程生效）。"},
     {"hud_coop_badge_fmt", "Co-op %d", "联机 %d"},
     {"settings_language", "Language", "语言"},
     {"lang_auto", "Auto", "自动"},

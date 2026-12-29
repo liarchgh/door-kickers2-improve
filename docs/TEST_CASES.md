@@ -1,6 +1,6 @@
 # 测试用例与验收清单 / Test Cases & Verification Matrix
 
-本文档记录 **战术规划增强套件（Tactical Planning Suite）** 的全部自动化单元测试用例、PDB 符号干跑校验以及实机沙盒/联机验收用例。
+本文档记录 **战术规划增强套件（Tactical Planning Suite）** 的全部自动化单元测试用例、PDB 符号干跑校验以及实机沙盒/联机验收用例；完整四层测试流水线与零打扰后台游戏内 E2E 运行指南请参阅 [TESTING.md](./TESTING.md)。
 
 ---
 
@@ -37,7 +37,7 @@
 
 ## 1. 自动化验证总览（中文）
 
-运行命令：`.\tools\test.ps1`（构建 Release DLL 并运行 CTest 全套 8 个 C++17 测试可执行程序）。
+运行命令：`.\tools\test.ps1`（构建 Release DLL 与本地测试驱动 `tps_e2e_harness.dll`，并运行 CTest 全套 **10 个** C++17 测试可执行程序）。
 
 | # | 测试套件 | 源文件 | 用例数 | 断言数 | 覆盖模块与目标 | 状态 |
 |---|---|---|---:|---:|---|---|
@@ -47,9 +47,11 @@
 | 4 | `test_multi_action` | `tests/test_multi_action.cpp` | 30 | 3,242 | 单点多顺序操作队列、原生首项接管、投掷物落点参数、提前触发 `triggered` 接力、`ActionSprint` 放行与 `MAQ2`/`MAQ1` 编解码 | PASS |
 | 5 | `test_squad_formation` | `tests/test_squad_formation.cpp` | 15 | 4,747 | 编队管理、V2 弧长平滑队形（84 点抖动转弯/出发前向汇入/窄门渐收）、分支保留与选人 | PASS |
 | 6 | `test_sync_points` | `tests/test_sync_points.cpp` | 20 | 2,137 | 单向等待/多人屏障/延时同步、X-Z 地面到达半径、自死锁拦截 | PASS |
-| 7 | `test_speed_and_hover` | `tests/test_speed_and_hover.cpp` | 40 | 633 | 倍速档位与权限控制、悬停命中、沿线状态推演与插值 ETA | PASS |
-| 8 | `test_i18n` | `tests/test_i18n.cpp` | 5 | 1,019 | 304 条中英双语词条完备性、UTF-8 校验、动态快捷键格式串与标签映射 | PASS |
-| — | **总计** | **8 套测试套件** | **159** | **14,268** | **全量核心逻辑、V2 平滑算法、行为队列投掷落点与提前触发接力** | **100% PASS** |
+| 7 | `test_speed_and_hover` | `tests/test_speed_and_hover.cpp` | 47 | 669 | 倍速档位/权限控制、回放原速归一化（`ComputeReplayInterpDurationMs`）、悬停命中与沿线状态推演 | PASS |
+| 8 | `test_i18n` | `tests/test_i18n.cpp` | 5 | 1,118 | 中英双语词条完备性、UTF-8 校验、动态快捷键格式串（含 `Ctrl+G`/`Ctrl+Z`/`Ctrl+Y`）与标签映射 | PASS |
+| 9 | `test_config` | `tests/test_config.cpp` | 6 | 41 | `settings.ini` 读写、`vkSquadSplitMerge` 默认 `0x47` 与 `[Hotkeys] SchemaVersion=2` 旧版 `77→71` 幂等迁移 | PASS |
+| 10 | `test_e2e_protocol` | `tests/e2e/test_e2e_protocol.cpp` | 8 | 280+ | E2E 指令解析、安全 `.bmp` 校验、归一化坐标、左右修饰键对称性、扫描码 `lParam` 与 24-bit BMP 编码 | PASS |
+| — | **总计** | **10 套测试套件** | **180** | **14,700+** | **全量核心逻辑、配置迁移、双语本地化与零打扰 E2E 协议** | **100% PASS** |
 
 ---
 
@@ -279,6 +281,7 @@
 | E2E-11 | v1.1.3 空路径组队首次拖拽联动 + 行为队列手雷/闪光弹真实抛射引爆实机验收 | 启动 `DoorKickers2_sandbox.exe` 进「齐心协力」实测：1) 重置规划清零全员路径 → `Alt+左键` 编组干员 1+2 → 首次按住左键拖拽干员 1 斜向/横向路径，抓拍拖拽中与松手后画面验证干员 2 首次即刻生成跟随白线（TC-F3-09）；2) 在干员 1 终点依次排入 `#1 蹲伏 → #2 破片手雷 → #3 闪光弹` 并分别选定开阔地落点 → 点击运行连续抓拍与日志核验：`#2 破片手雷` 以 `throwOrigin=(-5.32,0.90,4.64)` 抛向 `target=(-6.35,0.11,0.00)` 实机爆炸形成弹坑并震碎车窗（耗时 3.13s），紧接着 `#3 闪光弹` 沿蓝色抛物线飞向 `target=(-5.16,0.11,-1.00)` 显示橙/蓝范围圈并实机引爆产烟（耗时 2.11s），全程 0 崩溃日志（TC-F2-12） | 两项回归专项实机截屏 + `dk2ml.log` 双重实证 100% PASS，0 死锁，0 崩溃日志 | PASS |
 | E2E-12 | v1.2.1 原生微偏移顺序动作 + 场内簇交互条（分辨/点击/修改/排序/增删）+ 3x 放大全量实机截屏验收 | 启动 `DoorKickers2_sandbox.exe` 进「齐心协力」实测：1) 单点三连放置 `#1 蹲伏(wp43) → #2 换弹(wp46) → #3 闪光弹(wp49)` 并核验原生橙/蓝致盲范围圈与 3x 放大无穿模；2) 1x 正常缩放下验证浮动交互条 `[1][2][3][+]`、悬停 `#3` 地图高亮环与虚线落点预览；3) 左键 `#2` 弹出零遮挡右侧就地编辑弹窗（自动列出背包装备 `Flashbang`/`Frag Grenade`）并实机完成 `就地修改（换弹→冲刺）`、`后移调序（#2↔#3）`、`红叉删除（#3）`、`+号追加（换弹）` 与 Esc 菜单隐藏 | 全链路实机截屏与 `dk2ml.log` 双重实证 100% PASS，8/8 CTest 通过，0 崩溃日志 | PASS |
 | E2E-13 | v1.2.4 回放原速播放与正常游玩倍速隔离全量实机验收 | 启动 `DoorKickers2_sandbox.exe`（`AdvSnap=1 Replay=1/1/1/1/1/1 ReplayEnums=1/1/1/1`）：1) 正常游玩以 `3.0x` 运行 `4.385s`，时钟 `00:06 → 00:19`（`2.96x`）并录制 `00:23` 回放；2) 回放列表加载该 `3.0x` 录盘回放，验证原生 `x1` 下 `6.48s` 真实耗时时钟 `00:02 → 00:09`（`1.0x` 原速）；3) 点击原生回放 `x2` 实测 `00:09 → 00:17`（`2.0x`）；4) 核验回放全程 Mod 顶栏倍速条与叠加层彻底隐藏，F9 规划页与倍速页均显示青色双语只读提示且不可覆写方案或改速 | 正常游玩加速、回放原速（1.0x）、原生回放控速与界面隔离全链路实机秒表+截屏 100% PASS，8/8 CTest 通过，0 崩溃日志 | PASS |
+| E2E-14 | v1.2.5 零打扰后台 E2E：`Ctrl+G` 无冲突（DevMode 阳性对照）与旧配置自动迁移 | 基于 `tps_e2e_harness.dll`（`DWMWA_CLOAK` 隐形静音、`physicalInputCalls=0`）在开启 `DevMode=true` 环境下全自动实测：1) 注入旧版 `settings.ini`（`SquadSplitMerge=77`、无 `SchemaVersion`）启动后自动迁移为 `71` + `SchemaVersion=2`；2) 规划态 `Alt+左键` 编队 → 首次 `Ctrl+G` 标记分兵点 → 虚拟拖线延展 → 二次 `Ctrl+G` 创建蓝色同步屏障 `S1 0/2`；3) 实战推进至 `3866ms`（`S1 1/2`）按 `Ctrl+G` 继续平稳运行至 `4306ms`（不重开）；4) 阳性对照：紧接着按 `Ctrl+M` 立即重置回 `0ms` 部署页 | 全程零鼠标/键盘打扰，旧配置自动迁移、`Ctrl+G` 规划与实战均零误重开、`Ctrl+M` 阳性对照证实原冲突场景激活且已被彻底规避；`options.xml` / `settings.ini` / `imgui.ini` 100% 字节还原，0 新增崩溃日志 | PASS |
 
 ---
 

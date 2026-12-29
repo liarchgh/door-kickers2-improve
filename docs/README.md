@@ -7,6 +7,7 @@
 - Steam 创意工坊页面：https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066
 - 开源源码地址（MIT 许可证）：https://github.com/liarchgh/door-kickers2-improve （[LICENSE](../LICENSE)）
 - 架构与设计文档：[DESIGN.md](./DESIGN.md)
+- 测试流程与零打扰 E2E 指南：[TESTING.md](./TESTING.md)
 - 测试用例与验收清单：[TEST_CASES.md](./TEST_CASES.md)
 
 ## 核心功能
@@ -56,11 +57,14 @@
 # 编译 Release DLL（支持 MinGW-w64 GCC / Clang / MSVC x64）
 .\tools\build.ps1
 
-# 运行全部 9 套 C++17 单元测试
+# 运行全部 10 套 C++17 单元测试
 .\tools\test.ps1
 
 # 针对真实 DoorKickers2.pdb 运行干跑校验
 .\tools\build.ps1 -RunSymtest -GameDir "<游戏目录>" -SymtestPath "<symtest.exe路径>"
+
+# 运行零打扰后台游戏内 E2E 跑测（不动鼠标/不抢焦点/静音隐形，详见 docs/TESTING.md）
+.\tools\e2e.ps1 -Scenario v125
 ```
 
 ---
@@ -74,6 +78,7 @@ A native C++17 tactical planning and quality-of-life mod for **Door Kickers 2: T
 - Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066
 - Source Code (MIT License): https://github.com/liarchgh/door-kickers2-improve ([LICENSE](../LICENSE))
 - Architecture & Design: [DESIGN.md](./DESIGN.md)
+- Testing & Zero-Disturbance E2E Guide: [TESTING.md](./TESTING.md)
 - Test Cases & Verification Matrix: [TEST_CASES.md](./TEST_CASES.md)
 
 ### Features
@@ -115,4 +120,5 @@ This mod ships native DLL code and requires **Door Kickers 2 Modloader (`dk2ml` 
 .\tools\build.ps1
 .\tools\test.ps1
 .\tools\build.ps1 -RunSymtest -GameDir "<path-to-DoorKickers2>" -SymtestPath "<path-to-symtest.exe>"
+.\tools\e2e.ps1 -Scenario v125
 ```

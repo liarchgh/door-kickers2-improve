@@ -83,10 +83,18 @@ bool Load(const std::wstring& configDir) {
     g_config.vkQuickSavePlan = GetPrivateProfileIntW(L"Hotkeys", L"QuickSavePlan", g_config.vkQuickSavePlan, path.c_str());
     g_config.vkQuickLoadPlan = GetPrivateProfileIntW(L"Hotkeys", L"QuickLoadPlan", g_config.vkQuickLoadPlan, path.c_str());
     g_config.vkSquadSplitMerge = GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMerge", g_config.vkSquadSplitMerge, path.c_str());
+    const int rawSplitMods = GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMergeModifiers", static_cast<int>(g_config.splitMergeModifiers), path.c_str());
+    if (rawSplitMods < 0) {
+        g_config.splitMergeModifiers = ModConfig::kModCtrl;
+    } else {
+        g_config.splitMergeModifiers = static_cast<uint32_t>(rawSplitMods) & 0x7u;
+    }
     // Pre-v1.2.5 files without SchemaVersion: migrate only the old Ctrl+Shift+M default once.
     if (hotkeySchema < kHotkeySchemaVersion && g_config.vkSquadSplitMerge == 0x4D) {
         g_config.vkSquadSplitMerge = 0x47;
+        g_config.splitMergeModifiers = ModConfig::kModCtrl;
         WriteInt(L"Hotkeys", L"SquadSplitMerge", g_config.vkSquadSplitMerge, path);
+        WriteInt(L"Hotkeys", L"SquadSplitMergeModifiers", static_cast<int>(g_config.splitMergeModifiers), path);
         WriteInt(L"Hotkeys", L"SchemaVersion", kHotkeySchemaVersion, path);
     }
     g_config.vkSquadModifier = GetPrivateProfileIntW(L"Hotkeys", L"SquadModifier", g_config.vkSquadModifier, path.c_str());
@@ -127,6 +135,7 @@ bool Save(const std::wstring& configDir) {
     WriteInt(L"Hotkeys", L"QuickSavePlan", g_config.vkQuickSavePlan, path);
     WriteInt(L"Hotkeys", L"QuickLoadPlan", g_config.vkQuickLoadPlan, path);
     WriteInt(L"Hotkeys", L"SquadSplitMerge", g_config.vkSquadSplitMerge, path);
+    WriteInt(L"Hotkeys", L"SquadSplitMergeModifiers", static_cast<int>(g_config.splitMergeModifiers & 0x7u), path);
     WriteInt(L"Hotkeys", L"SquadModifier", g_config.vkSquadModifier, path);
     WriteInt(L"Hotkeys", L"Undo", g_config.vkUndo, path);
     WriteInt(L"Hotkeys", L"Redo", g_config.vkRedo, path);

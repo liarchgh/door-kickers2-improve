@@ -27,6 +27,7 @@ dk2ml::Fn<void*(void*, bool, int, int, uint8_t*, int)> GameClient_Net_AddNetwork
 dk2ml::Fn<void(void*, int, uint32_t, const void*, char)> GameClient_Net_ProcessCommand{"GameClient::Net_ProcessCommand"};
 dk2ml::Fn<void(void*, int)> GameClient_ExecuteGoCode{"GameClient::ExecuteGoCode"};
 dk2ml::Fn<void(void* client)> GameClient_AdvanceSnapshot{"GameClient::AdvanceSnapshot", dk2ml::Optional};
+dk2ml::Fn<void(void*)> GameInput_CheckKeyboardEvents{"GameInput::CheckKeyboardEvents", dk2ml::Optional};
 
 // GameServer functions
 dk2ml::Fn<void(void*, uint64_t)> GameServer_Update{"GameServer::Update"};

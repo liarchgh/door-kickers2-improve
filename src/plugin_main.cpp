@@ -27,7 +27,7 @@
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION,
                       "Tactical Planning Suite",
-                      "1.2.5",
+                      "1.2.6",
                       "TacticalOps",
                       "https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066",
                       116);
@@ -118,6 +118,26 @@ struct KeyEdge {
         wasDown = down;
         return fired;
     }
+    bool CheckChord(const DK2ML_API* api, int vk, uint32_t requiredMods, bool allowFire) {
+        if (vk <= 0) {
+            wasDown = false;
+            return false;
+        }
+        const uint32_t mods = requiredMods & 0x7u;
+        const bool down = api->IsGameFocused() && (GetAsyncKeyState(vk) & 0x8000) != 0;
+        const bool ctrl = (vk != VK_CONTROL && vk != VK_LCONTROL && vk != VK_RCONTROL) &&
+                          ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
+        const bool shift = (vk != VK_SHIFT && vk != VK_LSHIFT && vk != VK_RSHIFT) &&
+                           ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
+        const bool alt = (vk != VK_MENU && vk != VK_LMENU && vk != VK_RMENU) &&
+                         ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
+        const bool modsMatch = (ctrl == ((mods & tps::ModConfig::kModCtrl) != 0)) &&
+                               (shift == ((mods & tps::ModConfig::kModShift) != 0)) &&
+                               (alt == ((mods & tps::ModConfig::kModAlt) != 0));
+        const bool fired = allowFire && down && !wasDown && modsMatch;
+        wasDown = down;
+        return fired;
+    }
 };
 
 KeyEdge g_keyPanel;
@@ -131,11 +151,14 @@ KeyEdge g_keySplitMerge;
 KeyEdge g_keyUndo;
 KeyEdge g_keyRedo;
 bool g_squadClickWasDown = false;
+bool g_prevCapturingHotkey = false;
+int g_lastSplitMergeVk = 0;
 
 // Backing ints for Modloader options; kept in sync with ModConfig
 int g_optLang = 0;
 int g_optCoopSpeed = 1;
 int g_optSquadMod = 0; // 0=Alt, 1=Ctrl, 2=Shift
+int g_optSplitMergeMod = 1;
 static const char* const kLangChoices[] = {"自动 / Auto", "简体中文", "English"};
 static const char* const kCoopSpeedChoices[] = {
     "仅房主 / Host Only",
@@ -143,6 +166,9 @@ static const char* const kCoopSpeedChoices[] = {
     "任意玩家 / Any Player"
 };
 static const char* const kSquadModChoices[] = {"Alt", "Ctrl", "Shift"};
+static const char* const kSplitMergeModChoices[] = {
+    "无 / None", "Ctrl", "Shift", "Ctrl+Shift", "Alt", "Ctrl+Alt", "Shift+Alt", "Ctrl+Shift+Alt"
+};
 
 int SquadModVkToChoice(int vk) {
     if (vk == VK_CONTROL) return 1;
@@ -161,6 +187,7 @@ void SyncOptionsFromConfig() {
     g_optLang = static_cast<int>(cfg.language);
     g_optCoopSpeed = static_cast<int>(cfg.coopSpeedPerm);
     g_optSquadMod = SquadModVkToChoice(cfg.vkSquadModifier);
+    g_optSplitMergeMod = static_cast<int>(cfg.splitMergeModifiers & 0x7u);
 }
 
 void OnOptionChanged(const DK2ML_Option*, void*) {
@@ -168,6 +195,7 @@ void OnOptionChanged(const DK2ML_Option*, void*) {
     cfg.language = static_cast<tps::Language>(g_optLang);
     cfg.coopSpeedPerm = static_cast<tps::CoopSpeedPermission>(g_optCoopSpeed);
     cfg.vkSquadModifier = SquadModChoiceToVk(g_optSquadMod);
+    cfg.splitMergeModifiers = static_cast<uint32_t>(std::clamp(g_optSplitMergeMod, 0, 7));
     cfg.panelBgAlpha = std::clamp(cfg.panelBgAlpha, 0.25f, 1.0f);
     cfg.maxZoomInFactor = std::clamp(cfg.maxZoomInFactor, 1.0f, 5.0f);
     tps::i18n::SetLanguagePreference(cfg.language);
@@ -731,6 +759,10 @@ int Pre_GameRendererGetPathUIScale(DK2ML_Regs* regs, void*) {
     return DK2ML_CALL_ORIGINAL;
 }
 
+int Pre_GameInputCheckKeyboardEvents(DK2ML_Regs*, void*) {
+    return tps::ui::ShouldSwallowGameKeyboard() ? DK2ML_SKIP_ORIGINAL : DK2ML_CALL_ORIGINAL;
+}
+
 // v1.2.3: Exact-frame proportional scaling for engine Path/ActionWP visual icons AND RayVsEntities
 // clickable sweep radii when zoomed closer than untouched vanilla Camera::m_minHeight.
 // Reading directly from GameRenderer::m_camera eliminates 1-frame lag during fast wheel scrolling,
@@ -842,6 +874,7 @@ void OnMapLoaded(const DK2ML_Event*, void*) {
     g_squadLiveTrack.clear();
     g_pendingRestoreSync = false;
     g_planMutateDepth = 0;
+    g_prevCapturingHotkey = false;
     tps::sync_points::Reset();
     tps::squad_formation::Reset();
     // Preserve the player's chosen speed multiplier across mission restarts and map switches!
@@ -869,15 +902,39 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
     const auto& cfg = tps::config::Get();
     bool menuOpen = g_api->IsGameMenuOpen() != 0;
     bool typingInImGui = tps::sym::WantImGuiKeyboardCapture();
-    bool allowPlain = !menuOpen && !typingInImGui;
+    const bool capturingHotkey = tps::ui::IsCapturingHotkey();
+    bool allowPlain = !menuOpen && !typingInImGui && !capturingHotkey;
     bool allowGameplayHotkeys = allowPlain && !isReplaying;
     bool inPlanning = tps::bridge::GetGameTimeMs() == 0;
 
+    // RenderFrame enters/leaves capture after this function runs, so pre-arm every edge on the
+    // capture->idle transition; also pre-arm Split/Merge whenever its bound key changes.
+    if (g_prevCapturingHotkey && !capturingHotkey) {
+        g_keyPanel.wasDown = true;
+        g_keyEscape.wasDown = true;
+        g_keySpeedUp.wasDown = true;
+        g_keySpeedDown.wasDown = true;
+        g_keySpeedToggle.wasDown = true;
+        g_keyQuickSave.wasDown = true;
+        g_keyQuickLoad.wasDown = true;
+        g_keySplitMerge.wasDown = true;
+        g_keyUndo.wasDown = true;
+        g_keyRedo.wasDown = true;
+        g_squadClickWasDown = true;
+    }
+    if (cfg.vkSquadSplitMerge != g_lastSplitMergeVk) {
+        if (g_lastSplitMergeVk != 0) {
+            g_keySplitMerge.wasDown = true;
+        }
+        g_lastSplitMergeVk = cfg.vkSquadSplitMerge;
+    }
+    g_prevCapturingHotkey = capturingHotkey;
+
     // Always poll edge trackers unconditionally so no stale edge fires after closing menus/inputs
-    if (g_keyPanel.CheckPlain(g_api, cfg.vkTogglePanel, !menuOpen)) {
+    if (g_keyPanel.CheckPlain(g_api, cfg.vkTogglePanel, !menuOpen && !capturingHotkey)) {
         tps::ui::ToggleMainPanel();
     }
-    if (g_keyEscape.CheckPlain(g_api, VK_ESCAPE, !menuOpen && (tps::ui::IsMainPanelOpen() || tps::ui::IsClusterPopupOpen()))) {
+    if (g_keyEscape.CheckPlain(g_api, VK_ESCAPE, !menuOpen && !capturingHotkey && (tps::ui::IsMainPanelOpen() || tps::ui::IsClusterPopupOpen()))) {
         if (tps::ui::IsClusterPopupOpen()) {
             tps::ui::CloseClusterPopup();
         } else {
@@ -987,8 +1044,8 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
         }
     }
 
-    // Ctrl+G (configurable Ctrl+<key>) toggles Split/Merge point at active squad leader's last waypoint
-    if (g_keySplitMerge.CheckCtrl(g_api, cfg.vkSquadSplitMerge, cfg.enableSquadFormation && allowGameplayHotkeys)) {
+    // Configurable modifier chord (default Ctrl+G) toggles Split/Merge at active squad leader's last waypoint
+    if (g_keySplitMerge.CheckChord(g_api, cfg.vkSquadSplitMerge, cfg.splitMergeModifiers, cfg.enableSquadFormation && allowGameplayHotkeys)) {
         uint32_t sid = tps::squad_formation::GetActiveSquadId();
         if (const auto* sq = tps::squad_formation::FindSquad(sid); sq && !sq->memberIds.empty()) {
             EnsureCurrentBaseline(troopers, "hotkey_split_merge");
@@ -1074,7 +1131,7 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
     bool lmb = g_api->IsGameFocused() && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
     bool modHeld = IsSquadModifierPressedExclusive(cfg.vkSquadModifier);
     bool edge = cfg.enableSquadFormation && !menuOpen && !g_capturingInput && !isReplaying &&
-                modHeld && lmb && !g_squadClickWasDown;
+                !capturingHotkey && modHeld && lmb && !g_squadClickWasDown;
     g_squadClickWasDown = lmb;
 
     if (edge) {
@@ -1299,7 +1356,8 @@ void OnFrame(const DK2ML_Event*, void*) {
                           (!menuOpen && !replaying && tps::config::Get().showHudSpeedBar);
     bool wantCapture = inMission &&
                        (tps::sym::ShouldCaptureImGuiInput(anyInteractive, false) ||
-                        (!menuOpen && !replaying && tps::ui::IsInteractingWithWorldOverlay()));
+                        (!menuOpen && !replaying && tps::ui::IsInteractingWithWorldOverlay()) ||
+                        tps::ui::IsCapturingHotkey());
     if (wantCapture != g_capturingInput && dk2ml::CaptureInput(g_api, wantCapture)) {
         g_capturingInput = wantCapture;
     }
@@ -1603,8 +1661,18 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     }
     {
         DK2ML_Option o{};
+        o.type = DK2ML_OPTION_CHOICE;
+        o.label = "分兵/汇合修饰键 / Split/Merge Modifier";
+        o.value = &g_optSplitMergeMod;
+        o.choices = kSplitMergeModChoices;
+        o.choiceCount = 8;
+        o.onChange = OnOptionChanged;
+        addOpt(o);
+    }
+    {
+        DK2ML_Option o{};
         o.type = DK2ML_OPTION_KEY;
-        o.label = "分兵/汇合键 (Ctrl+键) / Split/Merge (Ctrl+Key)";
+        o.label = "分兵/汇合主键 / Split/Merge Key";
         o.value = &cfg.vkSquadSplitMerge;
         o.onChange = OnOptionChanged;
         addOpt(o);
@@ -1650,6 +1718,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
         dk2ml::Hook(api, tps::sym::GameClient_AdvanceSnapshot,
                     Pre_GameClientAdvanceSnapshot, Post_GameClientAdvanceSnapshot);
     }
+    if (tps::sym::GameInput_CheckKeyboardEvents.Resolved()) {
+        dk2ml::Hook(api, tps::sym::GameInput_CheckKeyboardEvents,
+                    Pre_GameInputCheckKeyboardEvents, nullptr);
+    }
     dk2ml::Hook(api, tps::sym::GameServer_Net_OnClientCommand, Pre_GameServerNetOnClientCommand, nullptr);
     dk2ml::Hook(api, tps::sym::GameClient_Net_ProcessCommand, Pre_GameClientNetProcessCommand, nullptr);
 
@@ -1662,7 +1734,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         char symBuf[448];
         std::snprintf(symBuf, sizeof(symBuf),
-                      "Tactical Planning Suite v1.2.5 initialized (OnDelete=%d SetProj=%d PathUIScale=%d SetTransform=%d GRCam=%d CamPos=%d ActPos=%d Scale=%d RO2D=%d/%d/%d CamFields=%d/%d/%d/%d/%d/%d AdvSnap=%d Replay=%d/%d/%d/%d/%d/%d ReplayEnums=%d/%d/%d/%d).",
+                      "Tactical Planning Suite v1.2.6 initialized (OnDelete=%d SetProj=%d PathUIScale=%d SetTransform=%d GRCam=%d CamPos=%d ActPos=%d Scale=%d RO2D=%d/%d/%d CamFields=%d/%d/%d/%d/%d/%d AdvSnap=%d KeyEv=%d Replay=%d/%d/%d/%d/%d/%d ReplayEnums=%d/%d/%d/%d).",
                       tps::sym::ActionWP_Client_OnDelete.Resolved() ? 1 : 0,
                       tps::sym::Camera_SetProjectionPerspective.Resolved() ? 1 : 0,
                       tps::sym::GameRenderer_GetPathUIScale.Resolved() ? 1 : 0,
@@ -1681,6 +1753,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
                       tps::sym::Camera_m_fov.Resolved() ? 1 : 0,
                       tps::sym::Camera_m_aspectRatio.Resolved() ? 1 : 0,
                       tps::sym::GameClient_AdvanceSnapshot.Resolved() ? 1 : 0,
+                      tps::sym::GameInput_CheckKeyboardEvents.Resolved() ? 1 : 0,
                       tps::sym::GameClient_m_flags.Resolved() ? 1 : 0,
                       tps::sym::GameClient_m_interpTimeSource.Resolved() ? 1 : 0,
                       tps::sym::GameClient_m_interpTimeTarget.Resolved() ? 1 : 0,

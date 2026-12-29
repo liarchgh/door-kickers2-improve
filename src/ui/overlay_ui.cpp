@@ -1084,7 +1084,10 @@ struct ClusterPopupState {
 };
 
 struct UiRuntime {
-    bool mainOpen = false;
+    bool panelOpen = false;
+    bool capturingSplitMergeKey = false;
+    int captureSwallowFrames = 0;
+    bool capturePrevDown[256] = {};
     bool worldOverlayHovered = false;
     bool overlayLmbWasDown = false;
     ClusterPopupState clusterPopup;
@@ -1155,8 +1158,20 @@ std::string SquadModifierLabel(int vk) {
 std::string VirtualKeyName(int vk) {
     if (vk >= 0x41 && vk <= 0x5A) return std::string(1, static_cast<char>(vk));
     if (vk >= 0x30 && vk <= 0x39) return std::string(1, static_cast<char>(vk));
-    if (vk >= 0x70 && vk <= 0x7B) return Fmt("F%d", vk - 0x70 + 1);
+    if (vk >= 0x60 && vk <= 0x69) return Fmt("Numpad %d", vk - 0x60);
+    if (vk >= 0x70 && vk <= 0x87) return Fmt("F%d", vk - 0x70 + 1);
     switch (vk) {
+        case 0x08: return "Backspace";
+        case 0x2D: return "Insert";
+        case 0x2E: return "Delete";
+        case 0x24: return "Home";
+        case 0x23: return "End";
+        case 0x21: return "PageUp";
+        case 0x22: return "PageDown";
+        case 0x25: return "Left";
+        case 0x26: return "Up";
+        case 0x27: return "Right";
+        case 0x28: return "Down";
         case 0x6B: return "Numpad +";
         case 0x6D: return "Numpad -";
         case 0x6A: return "Numpad *";
@@ -1165,7 +1180,93 @@ std::string VirtualKeyName(int vk) {
         case 0x0D: return "Enter";
         case 0x20: return "Space";
         case 0x09: return "Tab";
+        case 0xC0: return "`";
+        case 0xBD: return "-";
+        case 0xBB: return "=";
+        case 0xDB: return "[";
+        case 0xDD: return "]";
+        case 0xDC: return "\\";
+        case 0xBA: return ";";
+        case 0xDE: return "'";
+        case 0xBC: return ",";
+        case 0xBE: return ".";
+        case 0xBF: return "/";
         default: return Fmt("VK_%02X", static_cast<unsigned int>(vk & 0xFF));
+    }
+}
+
+std::string FormatHotkeyCombo(uint32_t mods, int vk) {
+    std::string combo;
+    if ((mods & ModConfig::kModCtrl) != 0) combo += "Ctrl+";
+    if ((mods & ModConfig::kModShift) != 0) combo += "Shift+";
+    if ((mods & ModConfig::kModAlt) != 0) combo += "Alt+";
+    combo += VirtualKeyName(vk);
+    return combo;
+}
+
+bool IsBindableHotkeyVk(int vk) {
+    // Allowlist standard non-modifier keyboard VKs (excludes Esc, Shift/Ctrl/Alt, Win, Caps, IME 0xE5, media keys)
+    if (vk >= 0x30 && vk <= 0x39) return true; // 0-9
+    if (vk >= 0x41 && vk <= 0x5A) return true; // A-Z
+    if (vk >= 0x60 && vk <= 0x6F) return vk != 0x6C; // Numpad 0-9, *, +, -, ., /
+    if (vk >= 0x70 && vk <= 0x87) return true; // F1-F24
+    if (vk >= 0x20 && vk <= 0x28) return true; // Space, PgUp/Dn, End/Home, Arrows
+    if (vk >= 0xBA && vk <= 0xC0) return true; // ; = , - . / `
+    if (vk >= 0xDB && vk <= 0xDE) return true; // [ \ ] '
+    return vk == 0x08 || vk == 0x09 || vk == 0x0D || vk == 0x2D || vk == 0x2E;
+}
+
+void SnapshotHotkeyCaptureState() {
+    for (int vk = 0; vk < 256; ++vk) {
+        g_ui.capturePrevDown[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
+    }
+}
+
+void PersistHotkeyConfig() {
+    if (g_callbacks.onSaveConfig) {
+        g_callbacks.onSaveConfig();
+        return;
+    }
+    const DK2ML_API* api = bridge::Api();
+    if (!api || !api->GetConfigDir()) return;
+    const std::wstring dir = api->GetConfigDir();
+    if (!dir.empty()) config::Save(dir);
+}
+
+void PollSplitMergeHotkeyCapture() {
+    const DK2ML_API* api = bridge::Api();
+    if (!api || !api->IsGameFocused()) {
+        SnapshotHotkeyCaptureState();
+        return;
+    }
+    const bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+    if (escDown && !g_ui.capturePrevDown[VK_ESCAPE]) {
+        g_ui.capturingSplitMergeKey = false;
+        g_ui.captureSwallowFrames = 3;
+        SnapshotHotkeyCaptureState();
+        SetStatusToast(St("toast_hotkey_rebind_canceled"));
+        return;
+    }
+    ModConfig& cfg = config::Get();
+    for (int vk = 0x08; vk <= 0xFE; ++vk) {
+        const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        if (IsBindableHotkeyVk(vk) && down && !g_ui.capturePrevDown[vk]) {
+            uint32_t mods = 0;
+            if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) mods |= ModConfig::kModCtrl;
+            if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) mods |= ModConfig::kModShift;
+            if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0) mods |= ModConfig::kModAlt;
+            cfg.splitMergeModifiers = mods;
+            cfg.vkSquadSplitMerge = vk;
+            g_ui.capturingSplitMergeKey = false;
+            g_ui.captureSwallowFrames = 3;
+            const std::string combo = FormatHotkeyCombo(mods, vk);
+            PersistHotkeyConfig();
+            const std::string toastFmt = St("toast_hotkey_rebound_fmt");
+            SetStatusToast(Fmt(toastFmt.c_str(), combo.c_str()));
+            SnapshotHotkeyCaptureState();
+            return;
+        }
+        g_ui.capturePrevDown[vk] = down;
     }
 }
 
@@ -1725,7 +1826,8 @@ void RenderMultiActionTab(const std::vector<TrooperSnapshot>& troopers, float wi
             if (ok) {
                 if (multi_action::IsAimedActionType(chosenType)) {
                     // Close F9 panel so the player immediately sees & drags DK2's native grenade radius ring!
-                    g_ui.mainOpen = false;
+                    g_ui.panelOpen = false;
+                    g_ui.capturingSplitMergeKey = false;
                 }
                 SetStatusToast(St("toast_action_queued"));
             } else {
@@ -2565,6 +2667,7 @@ void RenderSyncTab(const std::vector<TrooperSnapshot>& troopers, float winW) {
 
 void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost, float winW, bool isReplaying) {
     ModConfig& cfg = config::Get();
+    if (g_ui.capturingSplitMergeKey) PollSplitMergeHotkeyCapture();
 
     std::string curText = SpeedText(currentSpeed);
     std::string curFmt = St("speed_current_fmt");
@@ -2676,6 +2779,35 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost, float 
         }
     }
     UiTextWrapped(St("settings_squad_modifier_hint"));
+    UiText(St("settings_split_merge_hotkey"));
+    {
+        const std::string splitMergeCombo = FormatHotkeyCombo(cfg.splitMergeModifiers, cfg.vkSquadSplitMerge);
+        const std::string rebindFmt = St("settings_btn_rebind_hotkey_fmt");
+        const std::string rebindLabel = g_ui.capturingSplitMergeKey
+            ? St("settings_btn_rebind_listening")
+            : Fmt(rebindFmt.c_str(), splitMergeCombo.c_str());
+        FlowRow hotkeyRow(ContentWidth(winW), 6.0f);
+        if (hotkeyRow.Button(rebindLabel, "rebind_split_merge_hotkey")) {
+            if (g_ui.capturingSplitMergeKey) {
+                g_ui.capturingSplitMergeKey = false;
+                SetStatusToast(St("toast_hotkey_rebind_canceled"));
+            } else {
+                SnapshotHotkeyCaptureState();
+                g_ui.capturingSplitMergeKey = true;
+            }
+        }
+        if (hotkeyRow.Button(St("settings_btn_reset_hotkey"), "reset_split_merge_hotkey")) {
+            cfg.splitMergeModifiers = ModConfig::kModCtrl;
+            cfg.vkSquadSplitMerge = 0x47;
+            g_ui.capturingSplitMergeKey = false;
+            PersistHotkeyConfig();
+            SetStatusToast(St("toast_hotkey_reset_default"));
+        }
+    }
+    UiTextWrapped(St("settings_split_merge_rebind_hint"));
+    if (cfg.vkSquadSplitMerge == 0x4D && (cfg.splitMergeModifiers & ModConfig::kModCtrl) != 0) {
+        UiTextColored(kColWarn, St("settings_split_merge_ctrl_m_warn"));
+    }
     {
         auto hotkeyLine = [&](const char* fmtKey, const std::string& value, const ImVec4& color) {
             const std::string fmt = St(fmtKey);
@@ -2689,7 +2821,7 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost, float 
         hotkeyLine("hotkey_line_quick_save_fmt", VirtualKeyName(cfg.vkQuickSavePlan), kColNormal);
         hotkeyLine("hotkey_line_quick_load_fmt", VirtualKeyName(cfg.vkQuickLoadPlan), kColNormal);
         hotkeyLine("hotkey_line_squad_split_merge_fmt",
-                   ctrlPrefix + VirtualKeyName(cfg.vkSquadSplitMerge), kColNormal);
+                   FormatHotkeyCombo(cfg.splitMergeModifiers, cfg.vkSquadSplitMerge), kColNormal);
         hotkeyLine("hotkey_line_squad_toggle_fmt", SquadModifierLabel(currentMod), kColNormal);
         hotkeyLine("hotkey_line_undo_fmt", ctrlPrefix + VirtualKeyName(cfg.vkUndo), kColCyan);
         hotkeyLine("hotkey_line_redo_fmt", ctrlPrefix + VirtualKeyName(cfg.vkRedo), kColCyan);
@@ -2907,7 +3039,7 @@ void DrawSequentialClusterStrips(const Draw2D& d, const std::vector<TrooperSnaps
 
     const int32_t gameTimeMs = bridge::GetGameTimeMs();
     const bool imguiWantsMouse = sym::WantImGuiMouseCapture();
-    const bool editable = (gameTimeMs == 0 || bridge::IsGamePaused()) && !g_ui.mainOpen;
+    const bool editable = (gameTimeMs == 0 || bridge::IsGamePaused()) && !g_ui.panelOpen;
     const bool allowHit = editable && !imguiWantsMouse;
     ImVec2 mousePos{}, disp{};
     const bool hasMouse = sym::GetImGuiMousePos(mousePos, disp);
@@ -3427,7 +3559,8 @@ void RenderMainPanel(const std::vector<TrooperSnapshot>& troopers, float current
     std::string title = St("panel_title") + "###tps_main_panel";
     StyleColorScope styleColors;
     ApplyPanelBackgroundStyle(styleColors, panelAlpha);
-    WindowScope window(title, &g_ui.mainOpen, 0);
+    WindowScope window(title, &g_ui.panelOpen, 0);
+    bool speedTabActive = false;
     if (window) {
         float winW = initW;
         ImVec2 measured{};
@@ -3481,12 +3614,16 @@ void RenderMainPanel(const std::vector<TrooperSnapshot>& troopers, float current
                     UiTabItemEnd();
                 }
                 if (UiTabItemBegin(St("tab_speed"), "tab_speed")) {
+                    speedTabActive = true;
                     RenderSpeedSettingsTab(currentSpeed, isCoop, isHost, winW, isReplaying);
                     UiTabItemEnd();
                 }
                 sym::ImGui_EndTabBar();
             }
         }
+    }
+    if (!speedTabActive) {
+        g_ui.capturingSplitMergeKey = false;
     }
 }
 
@@ -3767,6 +3904,8 @@ void Init() {
 }
 
 void OnMapLoaded() {
+    g_ui.capturingSplitMergeKey = false;
+    g_ui.captureSwallowFrames = 0;
     g_ui.worldOverlayHovered = false;
     g_ui.clusterPopup = ClusterPopupState{};
     g_ui.barrierDraft.clear();
@@ -3782,15 +3921,25 @@ void SetCallbacks(UiCallbacks callbacks) {
 }
 
 void ToggleMainPanel() {
-    g_ui.mainOpen = !g_ui.mainOpen;
+    g_ui.panelOpen = !g_ui.panelOpen;
+    if (!g_ui.panelOpen) g_ui.capturingSplitMergeKey = false;
 }
 
 void SetMainPanelOpen(bool open) {
-    g_ui.mainOpen = open;
+    g_ui.panelOpen = open;
+    if (!open) g_ui.capturingSplitMergeKey = false;
 }
 
 bool IsMainPanelOpen() {
-    return g_ui.mainOpen;
+    return g_ui.panelOpen;
+}
+
+bool IsCapturingHotkey() {
+    return g_ui.panelOpen && g_ui.capturingSplitMergeKey;
+}
+
+bool ShouldSwallowGameKeyboard() {
+    return IsCapturingHotkey() || g_ui.captureSwallowFrames > 0;
 }
 
 void CloseClusterPopup() {
@@ -3821,6 +3970,7 @@ void RenderFrame(const std::vector<TrooperSnapshot>& troopers, const HoverPathIn
     EnsureSelectedTrooper(troopers);
     const ImVec2 display = DisplaySize();
     const bool hideGameplayUi = gameMenuOpen || isReplaying;
+    if (g_ui.captureSwallowFrames > 0) --g_ui.captureSwallowFrames;
 
     // Always synchronize LMB edge tracker every frame (including menu/replay)
     // so returning from the Esc menu or replay never triggers a phantom click edge on the first frame.
@@ -3840,7 +3990,8 @@ void RenderFrame(const std::vector<TrooperSnapshot>& troopers, const HoverPathIn
         if (cfg.showHudSpeedBar) RenderHudSpeedBar(currentSpeed, isCoop, isHost, display);
         if (g_ui.clusterPopup.open) RenderClusterEditorPopup(troopers, display);
     }
-    if (g_ui.mainOpen) RenderMainPanel(troopers, currentSpeed, isCoop, isHost, display, isReplaying);
+    if (g_ui.panelOpen) RenderMainPanel(troopers, currentSpeed, isCoop, isHost, display, isReplaying);
+    if (!g_ui.panelOpen) g_ui.capturingSplitMergeKey = false;
     if (!gameMenuOpen) {
         if (!hideGameplayUi) {
             TickPendingSpacingRegen(troopers);

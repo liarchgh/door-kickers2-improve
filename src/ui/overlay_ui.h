@@ -30,6 +30,8 @@ bool IsMainPanelOpen();
 void CloseClusterPopup();
 bool IsClusterPopupOpen();
 bool IsInteractingWithWorldOverlay();
+bool IsCapturingHotkey();
+bool ShouldSwallowGameKeyboard();
 void SetStatusToast(const std::string& text, float durationSec = 2.5f);
 
 // Called every frame inside DK2ML_EVENT_FRAME (main thread, inside ImGui frame)

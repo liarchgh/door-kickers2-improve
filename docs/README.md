@@ -1,4 +1,4 @@
-# 战术规划增强套件 / Tactical Planning Suite (v1.2.5 Beta)
+# 战术规划增强套件 / Tactical Planning Suite (v1.2.6 Beta)
 
 > **⚠️ 测试版声明**：本 Mod 目前为**测试版**，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。
 
@@ -21,6 +21,12 @@
 
 ## 更新日志
 
+### v1.2.6（测试版）
+
+- **游戏内 F9 一键改键**：F9 面板「倍速与设置 → 快捷键一览」新增分兵/汇合快捷键录制，点击「修改快捷键」后直接按下任意按键，支持自定义修饰键组合（`Ctrl` / `Shift` / `Alt` 可任意搭配）+ 主按键；录制时按 `Esc` 或再次点击按钮即可取消，新组合立即生效并自动保存。
+- **恢复默认与冲突提醒**：新增「恢复默认 (Ctrl+G)」按钮一键还原默认快捷键；若绑定 `Ctrl+M`，界面会显示与原版开发者模式「快速重开任务」冲突的警告。
+- **Modloader 修饰键 + 主按键同步**：Modloader 配置项同步支持修饰键组合 + 主按键改键，与游戏内 F9 面板保持同步。
+
 ### v1.2.5（测试版）
 
 - **分兵/汇合同步点快捷键调整**：默认快捷键由 `Ctrl+Shift+M`（会触发原版 `Ctrl+M` 快速重开，且难以单手按下）优化为左手单手无冲突的 `Ctrl+G`；老配置自动迁移，并支持通过 Modloader 自定义改键。
@@ -36,7 +42,7 @@
 - `F9` 或暂停菜单（Esc）中的 **TPS** 按钮：开关战术主面板（支持中英文切换、自由调大小与透明度）。
 - `Ctrl + Z` / `Ctrl + Y`：规划阶段撤销 / 重做（最多 50 步；顶部 HUD 倍速条亦提供快捷「撤销」按钮）。
 - `F10` / `F11`：快速暂存 / 读取当前快速槽位路线。
-- `Alt + 左键点击干员`（可修改为 `Alt` / `Ctrl` / `Shift`）：编组并立即生成跟随路线；`Ctrl + G`：在领队路线末端切换分兵/汇合点。
+- `Alt + 左键点击干员`（可修改为 `Alt` / `Ctrl` / `Shift`）：编组并立即生成跟随路线；`Ctrl + G`：在领队路线末端切换分兵/汇合点（可在 F9「倍速与设置」→「快捷键一览」中一键改键、恢复默认或查看 `Ctrl+M` 冲突提醒）。
 - `小键盘 + / - / *` 或顶部 HUD 倍速条：正常游玩时调整倍速 / 切换 1x 与自定义倍速（回放期间 HUD 与倍速快捷键自动隐藏/禁用）。
 
 ## 安装前置（内置一键图形安装器）
@@ -69,7 +75,7 @@
 
 ---
 
-## Tactical Planning Suite (English, v1.2.5 Beta)
+## Tactical Planning Suite (English, v1.2.6 Beta)
 
 > **⚠️ BETA / WIP NOTICE**: This mod is currently a **beta build under active development** and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Bug reports and feedback are welcome.
 
@@ -91,6 +97,12 @@ A native C++17 tactical planning and quality-of-life mod for **Door Kickers 2: T
 6. **Path Hover State Tooltip with Icons & Resizable/Translucent F9 Panel** — Hover any path segment to inspect predicted stance, concealment, sprint, silent/wait/speed-sync, ROE, look mode, queued actions, sync status, and ETA with aligned native/vector icons right next to each line; resize the F9 panel freely (min `460x400`, adaptive wrapping) and tune background opacity (`25%–100%`).
 
 ### Changelog
+
+#### v1.2.6 (Beta)
+
+- **Full in-game F9 one-click rebinding**: The F9 Speed & Settings → Hotkeys section now records a new Split/Merge combo. Click **Rebind**, then press any key with optional custom modifiers (`Ctrl` / `Shift` / `Alt`, freely combinable) + main key; press `Esc` or click the button again to cancel. The new combo takes effect immediately and is saved automatically.
+- **Reset to default & conflict warning**: A **Reset (Ctrl+G)** button restores the default hotkey in one click. Binding `Ctrl+M` shows a warning that it conflicts with vanilla DevMode Quick Restart Mission.
+- **Modloader modifier + key sync**: Modloader options now support custom modifier + main-key combinations in sync with the in-game F9 panel.
 
 #### v1.2.5 (Beta)
 

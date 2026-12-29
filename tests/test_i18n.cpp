@@ -133,6 +133,9 @@ void TestCompleteness() {
         "settings_panel_opacity", "settings_panel_opacity_short",
         "settings_resize_hint", "settings_hotkeys", "settings_squad_modifier",
         "settings_squad_modifier_hint", "hotkey_mod_alt", "hotkey_mod_ctrl", "hotkey_mod_shift",
+        "settings_split_merge_hotkey", "settings_btn_rebind_hotkey_fmt", "settings_btn_rebind_listening",
+        "settings_btn_reset_hotkey", "settings_split_merge_rebind_hint", "settings_split_merge_ctrl_m_warn",
+        "toast_hotkey_rebound_fmt", "toast_hotkey_rebind_canceled", "toast_hotkey_reset_default",
         "hotkey_line_toggle_panel_fmt", "hotkey_line_speed_up_fmt", "hotkey_line_speed_down_fmt",
         "hotkey_line_speed_toggle_fmt", "hotkey_line_quick_save_fmt", "hotkey_line_quick_load_fmt",
         "hotkey_line_squad_split_merge_fmt", "hotkey_line_squad_toggle_fmt",
@@ -505,6 +508,107 @@ void TestV11UiAndHotkeyStrings() {
     SetLanguagePreference(Language::Auto);
 }
 
+bool HasSingleStringPlaceholder(const std::string& s) {
+    const size_t first = s.find("%s");
+    return first != std::string::npos && s.find("%s", first + 2) == std::string::npos;
+}
+
+bool HasAnyPercent(const std::string& s) {
+    return s.find('%') != std::string::npos;
+}
+
+void TestV126HotkeyRebindStrings() {
+    using namespace tps::i18n;
+    SetGameChineseDetected(false);
+
+    struct ExpectedEntry {
+        const char* key;
+        const char* en;
+        const char* zh;
+        bool hasStringPlaceholder;
+    };
+    const ExpectedEntry expected[] = {
+        {"settings_split_merge_hotkey", "Split / Merge Sync Point Hotkey", "分兵 / 汇合同步点快捷键", false},
+        {"settings_btn_rebind_hotkey_fmt", "Rebind (%s)", "修改快捷键（%s）", true},
+        {"settings_btn_rebind_listening", "Press new key combo... (Esc to cancel)", "请按下新快捷键组合…（Esc 取消）", false},
+        {"settings_btn_reset_hotkey", "Reset (Ctrl+G)", "恢复默认 (Ctrl+G)", false},
+        {"settings_split_merge_rebind_hint", "Click Rebind and press any key (with optional Ctrl / Shift / Alt). Saved automatically.", "点击“修改快捷键”后直接按下任意按键（可组合 Ctrl / Shift / Alt），立即生效并自动保存。", false},
+        {"settings_split_merge_ctrl_m_warn", "Warning: Ctrl+M conflicts with vanilla DevMode Quick Restart Mission.", "提醒：Ctrl+M 与原版开发者模式「快速重开任务」冲突，建议改用其他按键。", false},
+        {"toast_hotkey_rebound_fmt", "Split/Merge hotkey updated: %s", "分兵/汇合快捷键已更新：%s", true},
+        {"toast_hotkey_rebind_canceled", "Hotkey rebind canceled.", "已取消快捷键修改。", false},
+        {"toast_hotkey_reset_default", "Split/Merge hotkey reset to Ctrl+G.", "分兵/汇合快捷键已恢复默认 Ctrl+G。", false},
+    };
+
+    for (const auto& e : expected) {
+        SetLanguagePreference(Language::EnUS);
+        const std::string en = KeyText(e.key);
+        Check(en == e.en, std::string("v1.2.6 EnUS exact text: ") + e.key);
+        Check(IsValidUtf8(en), std::string("v1.2.6 EnUS valid UTF-8: ") + e.key);
+        Check(HasSingleStringPlaceholder(en) == e.hasStringPlaceholder,
+              std::string("v1.2.6 EnUS placeholder invariant: ") + e.key);
+        if (!e.hasStringPlaceholder) {
+            Check(!HasAnyPercent(en), std::string("v1.2.6 EnUS non-format key has no stray percent: ") + e.key);
+        }
+
+        SetLanguagePreference(Language::ZhCN);
+        const std::string zh = KeyText(e.key);
+        Check(zh == e.zh, std::string("v1.2.6 ZhCN exact text: ") + e.key);
+        Check(IsValidUtf8(zh), std::string("v1.2.6 ZhCN valid UTF-8: ") + e.key);
+        Check(HasCjk(zh), std::string("v1.2.6 ZhCN contains CJK: ") + e.key);
+        Check(zh != en, std::string("v1.2.6 ZhCN differs from EnUS: ") + e.key);
+        Check(HasSingleStringPlaceholder(zh) == e.hasStringPlaceholder,
+              std::string("v1.2.6 ZhCN placeholder invariant: ") + e.key);
+        if (!e.hasStringPlaceholder) {
+            Check(!HasAnyPercent(zh), std::string("v1.2.6 ZhCN non-format key has no stray percent: ") + e.key);
+        }
+    }
+
+    // Format keys must interpolate rebound combos cleanly without leaving raw placeholders.
+    struct FormattedExpectation {
+        const char* key;
+        const char* en;
+        const char* zh;
+    };
+    const FormattedExpectation formatted[] = {
+        {"settings_btn_rebind_hotkey_fmt", "Rebind (Ctrl+H)", "修改快捷键（Ctrl+H）"},
+        {"toast_hotkey_rebound_fmt", "Split/Merge hotkey updated: Ctrl+H", "分兵/汇合快捷键已更新：Ctrl+H"},
+    };
+    for (const auto& f : formatted) {
+        for (Language lang : {Language::EnUS, Language::ZhCN}) {
+            SetLanguagePreference(lang);
+            const std::string fmt = KeyText(f.key);
+            const std::string rendered = Format(fmt.c_str(), "Ctrl+H");
+            const std::string expectedRendered = lang == Language::EnUS ? f.en : f.zh;
+            Check(rendered == expectedRendered, std::string("v1.2.6 formats Ctrl+H cleanly: ") + f.key);
+            Check(rendered.find("Ctrl+H") != std::string::npos,
+                  std::string("v1.2.6 rendered combo contains Ctrl+H: ") + f.key);
+            Check(rendered.find("%s") == std::string::npos,
+                  std::string("v1.2.6 rendered combo leaves no raw placeholder: ") + f.key);
+            Check(IsValidUtf8(rendered), std::string("v1.2.6 rendered combo valid UTF-8: ") + f.key);
+        }
+    }
+
+    // Reset and conflict guidance stay explicit in both languages.
+    for (Language lang : {Language::EnUS, Language::ZhCN}) {
+        SetLanguagePreference(lang);
+        Check(KeyText("settings_btn_reset_hotkey").find("Ctrl+G") != std::string::npos,
+              "v1.2.6 reset button advertises Ctrl+G default");
+        Check(KeyText("toast_hotkey_reset_default").find("Ctrl+G") != std::string::npos,
+              "v1.2.6 reset toast reports Ctrl+G default");
+        Check(KeyText("settings_split_merge_ctrl_m_warn").find("Ctrl+M") != std::string::npos,
+              "v1.2.6 Ctrl+M conflict warning names the conflicting shortcut");
+    }
+    SetLanguagePreference(Language::EnUS);
+    Check(KeyText("settings_split_merge_ctrl_m_warn").find("Quick Restart") != std::string::npos,
+          "v1.2.6 EnUS Ctrl+M warning names Quick Restart");
+    SetLanguagePreference(Language::ZhCN);
+    Check(KeyText("settings_split_merge_ctrl_m_warn").find("快速重开任务") != std::string::npos,
+          "v1.2.6 ZhCN Ctrl+M warning names Quick Restart");
+
+    SetGameChineseDetected(false);
+    SetLanguagePreference(Language::Auto);
+}
+
 } // namespace
 
 int main() {
@@ -514,6 +618,7 @@ int main() {
     TestActionTypeLabels();
     TestFormationAndSyncLabels();
     TestV11UiAndHotkeyStrings();
+    TestV126HotkeyRebindStrings();
 
     std::printf("[test_i18n] %d checks executed, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

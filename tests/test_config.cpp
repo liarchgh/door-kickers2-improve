@@ -90,13 +90,19 @@ void TestDefaults() {
     const ModConfig fresh{};
     Check(fresh.vkSquadSplitMerge == 0x47, "ModConfig{} defaults vkSquadSplitMerge to 0x47 (Ctrl+G)");
     Check(fresh.vkSquadSplitMerge == 71, "default virtual-key code is decimal 71");
+    Check(fresh.splitMergeModifiers == ModConfig::kModCtrl, "ModConfig{} defaults splitMergeModifiers to kModCtrl");
+    Check(fresh.splitMergeModifiers == 1u, "ModConfig{} defaults splitMergeModifiers to 1u (Ctrl)");
 
     config::ResetDefaults();
     auto& cfg = config::Get();
     Check(cfg.vkSquadSplitMerge == 0x47, "ResetDefaults() yields 0x47 from a clean state");
+    Check(cfg.splitMergeModifiers == ModConfig::kModCtrl, "ResetDefaults() yields kModCtrl from a clean state");
     cfg.vkSquadSplitMerge = 0x4D;
+    cfg.splitMergeModifiers = ModConfig::kModAlt | ModConfig::kModShift;
     config::ResetDefaults();
     Check(config::Get().vkSquadSplitMerge == 0x47, "ResetDefaults() restores 0x47 after mutation");
+    Check(config::Get().splitMergeModifiers == ModConfig::kModCtrl,
+          "ResetDefaults() restores splitMergeModifiers to kModCtrl after mutation");
 }
 
 void TestLegacyDefaultMigration(TestEnv& env) {
@@ -111,8 +117,11 @@ void TestLegacyDefaultMigration(TestEnv& env) {
     config::ResetDefaults();
     Check(config::Load(dir), "Load() succeeds for legacy INI without SchemaVersion");
     Check(config::Get().vkSquadSplitMerge == 0x47, "legacy SquadSplitMerge=77 (M) migrates to 0x47 (G)");
+    Check(config::Get().splitMergeModifiers == 1u, "legacy migration sets splitMergeModifiers to 1u (Ctrl)");
     Check(GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMerge", -1, path.c_str()) == 0x47,
           "migration persists SquadSplitMerge=71 to settings.ini");
+    Check(GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMergeModifiers", -1, path.c_str()) == 1,
+          "migration persists SquadSplitMergeModifiers=1 to settings.ini");
     Check(GetPrivateProfileIntW(L"Hotkeys", L"SchemaVersion", 0, path.c_str()) == 2,
           "migration persists SchemaVersion=2 to settings.ini");
 
@@ -121,14 +130,44 @@ void TestLegacyDefaultMigration(TestEnv& env) {
     std::string raw;
     Check(ReadRawFile(path, raw), "read migrated settings.ini from disk");
     Check(raw.find("SquadSplitMerge=71") != std::string::npos, "settings.ini on disk contains SquadSplitMerge=71");
+    Check(raw.find("SquadSplitMergeModifiers=1") != std::string::npos,
+          "settings.ini on disk contains SquadSplitMergeModifiers=1");
     Check(raw.find("SchemaVersion=2") != std::string::npos, "settings.ini on disk contains SchemaVersion=2");
 
     // A second load sees SchemaVersion=2 and keeps 0x47 untouched.
     config::ResetDefaults();
     Check(config::Load(dir), "second Load() succeeds after migration");
     Check(config::Get().vkSquadSplitMerge == 0x47, "second Load() keeps migrated 0x47");
+    Check(config::Get().splitMergeModifiers == 1u, "second Load() keeps migrated splitMergeModifiers=1u");
+    Check(GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMergeModifiers", -1, path.c_str()) == 1,
+          "second Load() keeps persisted SquadSplitMergeModifiers=1");
     Check(GetPrivateProfileIntW(L"Hotkeys", L"SchemaVersion", 0, path.c_str()) == 2,
           "second Load() keeps SchemaVersion=2");
+}
+
+void TestLegacyMigrationResetsModifiers(TestEnv& env) {
+    std::wstring dir;
+    if (!env.MakeDir(L"legacy_default_with_mods", dir)) {
+        Check(false, "create legacy_default_with_mods temp dir");
+        return;
+    }
+    const std::wstring path = dir + L"settings.ini";
+    Check(WriteRawFile(path, "[Hotkeys]\r\nSquadSplitMerge=77\r\nSquadSplitMergeModifiers=7\r\n"),
+          "write legacy default INI fixture with non-default modifiers");
+
+    config::ResetDefaults();
+    Check(config::Load(dir), "Load() succeeds for legacy INI with non-default modifiers");
+    Check(config::Get().vkSquadSplitMerge == 0x47, "legacy migration still rebinds 0x4D to 0x47");
+    Check(config::Get().splitMergeModifiers == ModConfig::kModCtrl,
+          "legacy migration resets non-default splitMergeModifiers to kModCtrl");
+    Check(GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMergeModifiers", -1, path.c_str()) == 1,
+          "legacy migration persists reset SquadSplitMergeModifiers=1");
+
+    WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+    std::string raw;
+    Check(ReadRawFile(path, raw), "read migrated modifier INI from disk");
+    Check(raw.find("SquadSplitMergeModifiers=1") != std::string::npos,
+          "migrated modifier INI on disk contains SquadSplitMergeModifiers=1");
 }
 
 void TestLegacyCustomPreserved(TestEnv& env) {
@@ -161,8 +200,97 @@ void TestMigratedBindingPreserved(TestEnv& env) {
     config::ResetDefaults();
     Check(config::Load(dir), "Load() succeeds for SchemaVersion=2 INI");
     Check(config::Get().vkSquadSplitMerge == 0x4D, "post-v1.2.5 explicit rebind to 77 (0x4D) is respected");
+    Check(config::Get().splitMergeModifiers == 1u,
+          "missing SquadSplitMergeModifiers in existing INI defaults to 1u (Ctrl)");
+    Check(config::Get().splitMergeModifiers == ModConfig::kModCtrl,
+          "missing SquadSplitMergeModifiers in existing INI defaults to kModCtrl");
     Check(GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMerge", -1, path.c_str()) == 77,
           "explicit rebind to 77 is not rewritten in settings.ini");
+}
+
+void TestSplitMergeModifierSanitization(TestEnv& env) {
+    struct LoadCase {
+        const wchar_t* dirName;
+        const char* fixtureValue;
+        uint32_t expected;
+        const char* label;
+    };
+    const LoadCase loadCases[] = {
+        {L"mods_negative", "-1", ModConfig::kModCtrl, "negative SquadSplitMergeModifiers=-1 falls back to kModCtrl (1u)"},
+        {L"mods_nine", "9", ModConfig::kModCtrl, "SquadSplitMergeModifiers=9 masks to kModCtrl (1u)"},
+        {L"mods_0xff", "255", 7u, "SquadSplitMergeModifiers=0xFF masks to 7u"},
+    };
+    for (const auto& c : loadCases) {
+        const std::string label(c.label);
+        std::wstring dir;
+        if (!env.MakeDir(c.dirName, dir)) {
+            Check(false, "create temp dir for " + label);
+            continue;
+        }
+        const std::wstring path = dir + L"settings.ini";
+        const std::string ini =
+            std::string("[Hotkeys]\r\nSchemaVersion=2\r\nSquadSplitMerge=71\r\nSquadSplitMergeModifiers=") +
+            c.fixtureValue + "\r\n";
+        Check(WriteRawFile(path, ini), "write fixture for " + label);
+
+        config::ResetDefaults();
+        Check(config::Load(dir), "Load() succeeds for " + label);
+        Check(config::Get().splitMergeModifiers == c.expected, label);
+        Check(config::Get().vkSquadSplitMerge == 0x47, "sanitized load keeps SquadSplitMerge=71 for " + label);
+    }
+
+    std::wstring dir;
+    if (!env.MakeDir(L"mods_save_mask", dir)) {
+        Check(false, "create mods_save_mask temp dir");
+        return;
+    }
+    const std::wstring path = dir + L"settings.ini";
+    config::ResetDefaults();
+    config::Get().splitMergeModifiers = 0xFFu;
+    Check(config::Save(dir), "Save() succeeds for out-of-range splitMergeModifiers=0xFF");
+    Check(GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMergeModifiers", -1, path.c_str()) == 7,
+          "Save() masks out-of-range splitMergeModifiers to 7");
+}
+
+void TestSplitMergeRoundTrip(TestEnv& env) {
+    struct RoundTripCase {
+        const wchar_t* dirName;
+        const char* label;
+        uint32_t mods;
+        int vk;
+    };
+    const RoundTripCase cases[] = {
+        {L"roundtrip_alt_h", "Alt+H", ModConfig::kModAlt, 0x48},
+        {L"roundtrip_bare_f6", "Bare F6", 0u, 0x75},
+        {L"roundtrip_ctrl_shift_b", "Ctrl+Shift+B", ModConfig::kModCtrl | ModConfig::kModShift, 0x42},
+    };
+    for (const auto& c : cases) {
+        const std::string label(c.label);
+        std::wstring dir;
+        if (!env.MakeDir(c.dirName, dir)) {
+            Check(false, "create temp dir for " + label);
+            continue;
+        }
+        const std::wstring path = dir + L"settings.ini";
+        config::ResetDefaults();
+        auto& cfg = config::Get();
+        cfg.splitMergeModifiers = c.mods;
+        cfg.vkSquadSplitMerge = c.vk;
+        Check(config::Save(dir), "Save() succeeds for " + label);
+        Check(static_cast<int>(GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMergeModifiers", -1, path.c_str())) ==
+                  static_cast<int>(c.mods),
+              "Save() writes " + label + " modifier mask to settings.ini");
+        Check(static_cast<int>(GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMerge", -1, path.c_str())) == c.vk,
+              "Save() writes " + label + " key to settings.ini");
+
+        config::ResetDefaults();
+        Check(config::Get().splitMergeModifiers == ModConfig::kModCtrl,
+              "ResetDefaults() restores modifier before loading " + label);
+        Check(config::Get().vkSquadSplitMerge == 0x47, "ResetDefaults() restores key before loading " + label);
+        Check(config::Load(dir), "Load() succeeds for " + label);
+        Check(config::Get().splitMergeModifiers == c.mods, "Load() round-trips " + label + " modifier mask");
+        Check(config::Get().vkSquadSplitMerge == c.vk, "Load() round-trips " + label + " key");
+    }
 }
 
 void TestSaveRoundTrip(TestEnv& env) {
@@ -229,8 +357,11 @@ int main() {
 
     TestDefaults();
     TestLegacyDefaultMigration(env);
+    TestLegacyMigrationResetsModifiers(env);
     TestLegacyCustomPreserved(env);
     TestMigratedBindingPreserved(env);
+    TestSplitMergeModifierSanitization(env);
+    TestSplitMergeRoundTrip(env);
     TestSaveRoundTrip(env);
     TestMissingConfigGraceful(env);
 

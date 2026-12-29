@@ -123,7 +123,11 @@ struct ModConfig {
     int vkSpeedToggle = 0x6A;     // VK_MULTIPLY (Numpad *)
     int vkQuickSavePlan = 0x79;   // F10
     int vkQuickLoadPlan = 0x7A;   // F11
-    int vkSquadSplitMerge = 0x47; // Ctrl+G
+    static constexpr uint32_t kModCtrl = 1u << 0;
+    static constexpr uint32_t kModShift = 1u << 1;
+    static constexpr uint32_t kModAlt = 1u << 2;
+    uint32_t splitMergeModifiers = kModCtrl; // 0=None, 1=Ctrl, 2=Shift, 4=Alt (combinable)
+    int vkSquadSplitMerge = 0x47;            // Ctrl+G
     int vkSquadModifier = 0x12;   // VK_MENU (Alt) — rebindable: Alt(0x12) / Ctrl(0x11) / Shift(0x10)
     int vkUndo = 0x5A;            // Ctrl+Z
     int vkRedo = 0x59;            // Ctrl+Y

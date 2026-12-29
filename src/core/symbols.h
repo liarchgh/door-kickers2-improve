@@ -31,6 +31,7 @@ extern dk2ml::Fn<void*(void* client, bool reliable, int cmd, int mask, uint8_t* 
 extern dk2ml::Fn<void(void* client, int cmd, uint32_t id, const void* packer, char arg4)> GameClient_Net_ProcessCommand;
 extern dk2ml::Fn<void(void* client, int goCode)> GameClient_ExecuteGoCode;
 extern dk2ml::Fn<void(void* client)> GameClient_AdvanceSnapshot;
+extern dk2ml::Fn<void(void* input)> GameInput_CheckKeyboardEvents;
 
 // GameServer functions
 extern dk2ml::Fn<void(void* server, uint64_t dt)> GameServer_Update;

@@ -5,8 +5,8 @@
 	tags="UI,Other,Native DLL code"
 	ugcId="3864232066"
 	languageMod=""
-	changeNotes="v1.2.5（测试版）：分兵/汇合同步点默认快捷键由冲突且难单手按下的 Ctrl+Shift+M（会触发原版 Ctrl+M 快速重开）优化为左手单手无冲突的 Ctrl+G，支持老配置自动迁移与 Modloader 自定义改键，并新增操作成功提示（Toast）；本项目采用 MIT 许可证开源，源码地址：https://github.com/liarchgh/door-kickers2-improve 。&#10;v1.2.5 (Beta): Changed the default Split/Merge sync hotkey from Ctrl+Shift+M (which conflicted with vanilla Ctrl+M Quick Restart and was hard to reach one-handed) to conflict-free left-hand Ctrl+G, with automatic legacy config migration, Modloader rebinding, and status toast feedback; open-sourced under the MIT License: https://github.com/liarchgh/door-kickers2-improve"
-	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.5 测试版 / Beta)[/h1]
+	changeNotes="v1.2.6（测试版）：F9 面板新增分兵/汇合快捷键游戏内一键改键——点击「修改快捷键」后直接按下任意按键，支持自定义修饰键组合（Ctrl / Shift / Alt 可任意搭配）+ 主按键，立即生效并自动保存；支持 Esc 取消、一键恢复默认 Ctrl+G，绑定 Ctrl+M 时提示与原版开发者模式「快速重开任务」冲突；Modloader 修饰键 + 主按键同步。本项目采用 MIT 许可证开源，源码地址：https://github.com/liarchgh/door-kickers2-improve 。&#10;v1.2.6 (Beta): Full in-game F9 one-click rebinding for the Split/Merge hotkey—click Rebind and press any key with optional custom modifiers (Ctrl / Shift / Alt in any combination) for instant effect and automatic saving, with Esc cancel, one-click Reset to Ctrl+G, a Ctrl+M conflict warning for vanilla DevMode Quick Restart Mission, and Modloader modifier + key sync. Open-sourced under the MIT License: https://github.com/liarchgh/door-kickers2-improve&#10;v1.2.5（测试版）：分兵/汇合同步点默认快捷键由冲突且难单手按下的 Ctrl+Shift+M（会触发原版 Ctrl+M 快速重开）优化为左手单手无冲突的 Ctrl+G，支持老配置自动迁移与 Modloader 自定义改键，并新增操作成功提示（Toast）；本项目采用 MIT 许可证开源，源码地址：https://github.com/liarchgh/door-kickers2-improve 。&#10;v1.2.5 (Beta): Changed the default Split/Merge sync hotkey from Ctrl+Shift+M (which conflicted with vanilla Ctrl+M Quick Restart and was hard to reach one-handed) to conflict-free left-hand Ctrl+G, with automatic legacy config migration, Modloader rebinding, and status toast feedback; open-sourced under the MIT License: https://github.com/liarchgh/door-kickers2-improve"
+	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.6 测试版 / Beta)[/h1]
 [b]⚠️【测试版声明】本 Mod 目前为测试版，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。[/b]
 [b]📦 开源源码（MIT 许可证）[/b]：https://github.com/liarchgh/door-kickers2-improve
 
@@ -27,7 +27,7 @@
 [*] [b]F9[/b] 或暂停菜单（Esc）中的 [b]TPS[/b] 按钮：开关战术规划主面板（支持中英文切换、自由调大小与透明度）。
 [*] [b]Ctrl + Z / Ctrl + Y[/b]：规划阶段撤销 / 重做（最多 50 步）。
 [*] [b]F10 / F11[/b]：快速暂存 / 读取当前快速槽位路线。
-[*] [b]Alt + 左键点击干员[/b]（可改键为 Alt / Ctrl / Shift）：编组并立即生成跟随路线；[b]Ctrl + G[/b]：在队长路线末端切换分兵/汇合点。
+[*] [b]Alt + 左键点击干员[/b]（可改键为 Alt / Ctrl / Shift）：编组并立即生成跟随路线；[b]Ctrl + G[/b]：在队长路线末端切换分兵/汇合点（可在 F9「倍速与设置」→「快捷键一览」中一键改键、恢复默认 Ctrl+G 或查看 Ctrl+M 冲突提醒）。
 [*] [b]小键盘 + / - / *[/b] 或顶部 HUD 倍速条：正常游玩时调节倍速 / 切换 1x 与自定义倍速（回放期间 HUD 与倍速快捷键自动隐藏/禁用）。
 [/list]
 
@@ -44,7 +44,7 @@ https://github.com/gabrweu/doorkickers-modloader
 
 [hr][/hr]
 
-[h1]Tactical Planning Suite (English, v1.2.5 Beta)[/h1]
+[h1]Tactical Planning Suite (English, v1.2.6 Beta)[/h1]
 [b]⚠️ [BETA / WIP NOTICE] This mod is currently a beta build under active development and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Feedback and bug reports are welcome.[/b]
 [b]📦 Open Source (MIT License)[/b]: https://github.com/liarchgh/door-kickers2-improve
 
@@ -65,7 +65,7 @@ Comprehensive tactical planning and control enhancements for Door Kickers 2: Tas
 [*] [b]F9[/b] or [b]TPS[/b] button in the pause menu (Esc): Toggle main tactical panel.
 [*] [b]Ctrl + Z / Ctrl + Y[/b]: Undo / Redo planning edits (up to 50 steps).
 [*] [b]F10 / F11[/b]: Quick-save / quick-load the active plan slot.
-[*] [b]Alt + Left Click Trooper[/b] (rebindable): Toggle squad member and generate follower path immediately; [b]Ctrl + G[/b]: Toggle Split / Merge point.
+[*] [b]Alt + Left Click Trooper[/b] (rebindable): Toggle squad member and generate follower path immediately; [b]Ctrl + G[/b]: Toggle Split / Merge point (fully rebindable in the F9 Speed &amp; Settings tab with Reset to Ctrl+G and a Ctrl+M conflict warning).
 [*] [b]Numpad + / - / *[/b] or HUD Speed Bar: Adjust or toggle simulation speed during normal gameplay (hidden/disabled during replay playback).
 [/list]
 

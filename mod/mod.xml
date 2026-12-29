@@ -5,9 +5,10 @@
 	tags="UI,Other,Native DLL code"
 	ugcId="3864232066"
 	languageMod=""
-	changeNotes="v1.2.4（测试版）：回放模式现在始终按原速播放（原版真实 1.0x），模组加速/减速仅对正常游玩过程生效，完整保留原版慢动作、任务结束慢动作以及原生回放倍速控制（0.5x/1x/2x/4x）与时间轴拖动；回放播放期间，模组 HUD 倍速条与场内叠加标记自动隐藏，倍速快捷键自动禁用，F9 倍速页显示双语原速提示。&#10;v1.2.4 (Beta): Replays now always play back at true original 1.0x speed; mod speed-up/slow-down only applies during normal live gameplay, preserving vanilla slow-mo, mission-end slow-mo, and native replay speed controls (0.5x/1x/2x/4x) with timeline scrubbing. During replay playback, the mod HUD speed bar and gameplay overlays automatically hide and speed hotkeys are disabled; the F9 Speed tab shows a bilingual notice that replay runs at native speed."
+	changeNotes="v1.2.4（测试版）：1) 回放模式现在始终按原速播放（原版真实 1.0x），模组加速/减速仅对正常游玩过程生效，完整保留原版慢动作、任务结束慢动作以及原生回放倍速控制（0.5x/1x/2x/4x）与时间轴拖动；回放期间模组 HUD 倍速条与场内叠加标记自动隐藏，倍速快捷键自动禁用，F9 倍速页显示双语原速提示；2) 本项目采用 MIT 许可证开源，源码地址：https://github.com/liarchgh/door-kickers2-improve 。&#10;v1.2.4 (Beta): 1) Replays now always play back at true original 1.0x speed; mod speed-up/slow-down only applies during normal live gameplay, preserving vanilla slow-mo, mission-end slow-mo, and native replay speed controls (0.5x/1x/2x/4x) with timeline scrubbing, while hiding mod HUD/overlays and disabling speed hotkeys during replays; 2) Open-sourced under the MIT License: https://github.com/liarchgh/door-kickers2-improve"
 	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.4 测试版 / Beta)[/h1]
 [b]⚠️【测试版声明】本 Mod 目前为测试版，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。[/b]
+[b]📦 开源源码（MIT 许可证）[/b]：https://github.com/liarchgh/door-kickers2-improve
 
 面向《破门而入2》（Door Kickers 2）的全方位战术规划与操作优化 Mod，全面支持联机同步与中英双语界面。
 
@@ -45,6 +46,7 @@ https://github.com/gabrweu/doorkickers-modloader
 
 [h1]Tactical Planning Suite (English, v1.2.4 Beta)[/h1]
 [b]⚠️ [BETA / WIP NOTICE] This mod is currently a beta build under active development and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Feedback and bug reports are welcome.[/b]
+[b]📦 Open Source (MIT License)[/b]: https://github.com/liarchgh/door-kickers2-improve
 
 Comprehensive tactical planning and control enhancements for Door Kickers 2: Task Force North (v1.16+), with full Co-op Multiplayer synchronization and Bilingual UI (Simplified Chinese / English).
 

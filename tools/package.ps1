@@ -16,6 +16,9 @@ if (Test-Path $pkgDir) { Remove-Item $pkgDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $pkgDir, $nativeDir | Out-Null
 
 Copy-Item (Join-Path $root "mod\*") -Destination $pkgDir -Recurse -Force
+if (Test-Path (Join-Path $root "LICENSE")) {
+    Copy-Item (Join-Path $root "LICENSE") -Destination (Join-Path $pkgDir "LICENSE") -Force
+}
 Copy-Item (Join-Path $root "build\tactical_planning_suite.dll") -Destination (Join-Path $nativeDir "tactical_planning_suite.dll") -Force
 
 $hash = (Get-FileHash (Join-Path $nativeDir "tactical_planning_suite.dll") -Algorithm SHA256).Hash

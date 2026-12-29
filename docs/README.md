@@ -5,6 +5,7 @@
 一款面向《破门而入2》（Door Kickers 2: Task Force North v1.16+）的原生战术规划与操作优化 Mod，基于 `dk2ml`（API v3）开发，全面支持联机同步与中英双语界面。
 
 - Steam 创意工坊页面：https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066
+- 开源源码地址（MIT 许可证）：https://github.com/liarchgh/door-kickers2-improve （[LICENSE](../LICENSE)）
 - 架构与设计文档：[DESIGN.md](./DESIGN.md)
 - 测试用例与验收清单：[TEST_CASES.md](./TEST_CASES.md)
 
@@ -66,6 +67,7 @@
 A native C++17 tactical planning and quality-of-life mod for **Door Kickers 2: Task Force North (v1.16+)** powered by **dk2ml (API v3)**, with full **Co-op Multiplayer** synchronization and **Simplified Chinese / English** UI.
 
 - Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066
+- Source Code (MIT License): https://github.com/liarchgh/door-kickers2-improve ([LICENSE](../LICENSE))
 - Architecture & Design: [DESIGN.md](./DESIGN.md)
 - Test Cases & Verification Matrix: [TEST_CASES.md](./TEST_CASES.md)
 

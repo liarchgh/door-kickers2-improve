@@ -220,3 +220,25 @@ door-kickers-mod/
 - **v1.2.5 Split/Merge Sync Hotkey Optimization (`Ctrl+Shift+M` -> `Ctrl+G`, English)**:
   - **Root cause**: `GameInput::CheckKeyboardEvents` (`0x140142809`) checks `Ctrl+M` for Quick Restart Map without checking `!Shift`, so `Ctrl+Shift+M` also triggers mission restart; additionally, `M` is on the right half of the keyboard and cannot be comfortably pressed with one left hand. Binary audit of `Options::LoadKeymapTemplate` (Default & WASD presets), `InputMap::JustDown`, `GameInput::CheckKeyboardEvents`, `GameGUI::Update`, `GameServer::DoCheats`, and `WndProc` (where `WM_SYSCHAR` falls through to `DefWindowProcW`, causing system beeps on `Alt+letter`) confirmed **`G` (`0x47`)** is the sole left-hand letter completely unbound across all gameplay, planning, replay, co-op, menu, and DevMode paths.
   - **Design**: Switch default `vkSquadSplitMerge` to `0x47` (`Ctrl+G` via `CheckCtrl`, ergonomic left-hand 2-key chord, mnemonic Group/Gather, zero conflicts and zero system beep), add idempotent `[Hotkeys] SchemaVersion=2` migration in `config::Load` that auto-upgrades legacy `0x4D` (`M`) to `0x47` (`G`) while preserving custom bindings, expose `vkSquadSplitMerge` as a `DK2ML_OPTION_KEY`, emit bilingual split/merge status toasts on trigger, and update F9/docs to show `Ctrl+G`.
+
+### 零打扰后台游戏内端到端测试框架（`tps_e2e_harness`，仅本地测试）
+- **背景与目标**：纯无头单测（CTest）与 `symtest` 无法覆盖真实引擎 Hook、OpenGL/ImGui 渲染排版及多状态机流转；传统外部 `SendInput` / `SetCursorPos` 会抢占用户鼠标与前台窗口。经反汇编确认 `DoorKickers2.exe` 不使用 DirectInput/RawInput，全部鼠标/键盘输入经 Win32 `WndProc` 入 `g_pInputQueueRef`，仅在 `WndProc` 鼠标分支调用 `GetForegroundWindow()`（4 处）且全二进制仅 1 处 `GetCursorPos()`；`dk2ml.dll` 仅导入 `GetForegroundWindow`/`GetAsyncKeyState`，`tactical_planning_suite.dll` 仅导入 `GetAsyncKeyState`。
+- **架构设计（零发行污染、双向隔离）**：
+  1. **本地测试专用驱动 DLL（`tests/e2e/tps_e2e_harness.cpp` + `tests/e2e/e2e_protocol.h/cpp` + `tests/e2e/mod.xml`）**：
+     - 通过 `CMakeLists.txt` 的 `TPS_BUILD_E2E` 选项独立编译为 `build/tps_e2e_harness.dll`，绝不被 `tools/package.ps1` / `tools/install.ps1` 打包进发布包或创意工坊；正式 Mod DLL 零修改。
+     - **进程内 IAT 输入/焦点隔离**：对进程内 `DoorKickers2.exe`、`dk2ml.dll`、`tactical_planning_suite.dll` 三个模块的 IAT 进行局部替换：
+       - `GetForegroundWindow` 返回游戏窗口句柄 `g_gameHwnd`；
+       - `GetCursorPos` 返回虚拟测试光标屏幕坐标 `(clientOrigin + virtualPos)`；
+       - `GetAsyncKeyState` 仅读取进程内虚拟键表 `g_virtKeys[256]`（用户真实打字与测试按键双向彻底隔离）；
+       - `SetForegroundWindow` / `SetFocus` / `SetCursorPos` / `ClipCursor` 置为空操作；`ShowWindow` / `SetWindowPos` 强制 `SW_SHOWNOACTIVATE` / `SWP_NOACTIVATE` 并维持置底/离屏；
+       - 窗口附加 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，优先调用 `DwmSetWindowAttribute(DWMWA_CLOAK, 1)` 隐形渲染（失败则自动降级移至屏幕外 `(-2800, 0)`）。
+     - **真实消息注入**：收到指令后更新虚拟坐标/键表并向 `g_gameHwnd` 投递真实 `WM_MOUSEMOVE` / `WM_LBUTTONDOWN` / `WM_LBUTTONUP` / `WM_RBUTTONDOWN` / `WM_RBUTTONUP` / `WM_MOUSEWHEEL`（带 `ClientToScreen` 屏幕坐标）/ `WM_KEYDOWN` / `WM_KEYUP`（带 `MapVirtualKeyW` 硬件扫描码 `lParam`），使 `DoorKickers2.exe`、`dk2ml` ImGui 与 `tactical_planning_suite.dll` 100% 走真实生产路径。
+     - **GPU 显存直采截屏**：IAT Hook `DoorKickers2.exe` 的 `GDI32.dll!SwapBuffers`，在每帧游戏世界与 ImGui 绘制完毕、缓冲区交换前，通过 `glReadPixels(..., GL_BGR_EXT, GL_UNSIGNED_BYTE)` 直接导出 24-bit BMP（零翻转、零第三方库依赖），不受遮挡或隐形状态影响。
+     - **AppContainer 安全通道**：复用 `api->GetConfigDir()` 下的文件指令队列（`cmd_<seq>.txt` → `ack_<seq>.json` + `shot_<seq>.bmp` + `ready.json`），零权限/ACL 障碍；同步提供可选引擎状态遥测（`frameCount`、`clientSize`、`isReplaying`、`gameTime`、`gameSpeed` 等）。
+  2. **零打扰编排脚本（`tools/e2e_driver.py` + `tools/e2e.ps1`）**：
+     - 运行前备份宿主机与沙盒 AC 两处 `options.xml`（`try/finally` 保证异常也 100% 还原并清理临时 `mods_upload/tps_e2e_harness`），临时切为窗口化 `1280x720`（`mode="0"`）、`skipLogo="true"`、`muteInBackground="true"`、`lockCursorInBorderless="false"`。
+     - 窗口隐藏在宿主机与进程内双端均优先尝试 `DWMWA_CLOAK`，降级离屏坐标按 `SM_XVIRTUALSCREEN` / `SM_YVIRTUALSCREEN` + `SM_CYVIRTUALSCREEN` 动态计算（适配左侧多屏并保持在 `int16_t` 范围内）；全程记录运行前后用户光标坐标（`initialCursor` / `finalCursor` / `cursorDelta`）及零物理输入计数（`physicalInputCalls == 0`，支持 `--assert-cursor-still` 严格零位移断言），将 BMP 转存 PNG 并校验画面非全黑，同时监控全部候选 `dk2ml` 目录确保新增崩溃日志为 0。
+  3. **协议单测（`tests/e2e/test_e2e_protocol.cpp`）**：覆盖指令解析、归一化坐标映射、扫描码 `lParam` 打包、虚拟键/修饰符状态机与 BMP 编码校验。
+
+- **Zero-Disturbance Background In-Game E2E Test Harness (`tps_e2e_harness`, Local-Only, English)**:
+  - Builds a separate test-only `dk2ml` plugin (`build/tps_e2e_harness.dll`, excluded from `dist/` and Workshop) that patches process-local Win32 IAT entries across `DoorKickers2.exe`, `dk2ml.dll`, and `tactical_planning_suite.dll` (`GetForegroundWindow`, `GetCursorPos`, `GetAsyncKeyState`, `SetForegroundWindow`, `SetFocus`, `SetCursorPos`, `ClipCursor`, `ShowWindow`, `SetWindowPos`, and `GDI32!SwapBuffers`) while cloaking/off-screening the windowed muted game (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` + `DWMWA_CLOAK` / off-screen fallback). Commands flow over an AppContainer-safe file channel in `api->GetConfigDir()`, injecting real Win32 mouse/keyboard messages (with hardware scan codes and `ClientToScreen` wheel coords) and capturing true GPU frames via `glReadPixels` before `SwapBuffers`, leaving the user's physical mouse, keyboard, and foreground focus 100% untouched.

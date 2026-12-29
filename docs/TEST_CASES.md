@@ -169,6 +169,12 @@
 5. `TestSaveRoundTrip`：校验 `Save()` 写入 `SchemaVersion=2` 及任意键位双向读写往返无损。
 6. `TestMissingConfigGraceful`：校验空路径、空目录与不存在目录优雅回落默认值且不误创建文件。
 
+### 2.9 `test_e2e_protocol` — 零打扰后台 E2E 驱动协议与图形编码单测
+1. 指令行解析（`move`/`click [left|right|middle]`/`drag`/`wheel`/`key`/`chord`/`mod_click`/`wait_frames`/`shot <.bmp>`/`state`/`ping`/`quit`）与非法参数/非 `.bmp` 路径穿越容错。
+2. 归一化坐标 `[0,1]` 到客户端像素坐标钳制映射、鼠标 `wParam` 修饰标志合成、`WM_KEYDOWN`/`WM_KEYUP` 扫描码 `lParam` 打包。
+3. 虚拟键状态机（含 `VK_CONTROL`/`VK_LCONTROL`、`VK_SHIFT`/`VK_LSHIFT`、`VK_MENU`/`VK_LMENU` 聚合查询）。
+4. 24-bit BGR BMP 文件头、4 字节行对齐 stride 与像素写出完整性校验。
+
 ---
 
 ## 3. 全功能实机与端到端测试用例清单（按功能模块）
@@ -252,6 +258,7 @@
 | TC-G-02 | F9 面板自由缩放与透明度调节 | 拖拽缩小 F9 面板至 ~500px，调节透明度至 0.41 并保存 | 控件自动换行无裁切，背景半透清晰可见地图，文字锐利不透明，重启后记住尺寸与透明度 | **PASS（v1.1 实机）** |
 | TC-G-03 | 中英双语实时切换 | 局内切换简体中文 / English | 所有标签、按钮、Tooltip、Toast 即时切换，零乱码 | **PASS（单测 1,019 断言 + 实机）** |
 | TC-G-04 | 联机协议与零崩溃脱敏 | 运行 `test_net_bus` 27 用例 + 全仓脱敏扫描 + 检查 `dk2ml-crash-*.log` | 单测 100% 通过、脱敏 0 命中、实机全程 0 崩溃日志 | **PASS（v1.1.1 实机 0 崩溃）** |
+| TC-G-05 | **零打扰后台游戏内 E2E 跑测框架验证（`tps_e2e_harness`）** | 运行 `.\tools\e2e.ps1 -Scenario v125`：后台静音隐形启动 `DoorKickers2_sandbox.exe`，通过虚拟输入完成主菜单→任务→规划模式→`Alt+左键` 组队→拖线→两次 `Ctrl+G`（分兵→汇合同步屏障）→ `F9` 快捷键页校验，并通过 `glReadPixels` 采集 PNG 截图与引擎状态 | 1) 驱动全程 `physicalInputCalls == 0` 且记录 `initialCursor`/`finalCursor`/`cursorDelta`（实测 `(0,0)`，`cloakMode=dwm_cloak`，`foregroundRestoreAttempted=false`）；2) 15.1s 内通过 `glReadPixels` 采集 7 张 1280×720 PNG（`meanLuma 60~180`），清晰实证主菜单、规划模式、Alt+左键编队、悬停图标提示、虚拟拖线、`已标记分兵点。`、蓝色同步屏障 `S1 0/2` + `已标记汇合点并创建自动同步屏障。` 与 F9 面板；3) `options.xml` 100% 自动字节还原、临时 `tps_e2e_harness` 目录自动清理、`dist/` 零污染、0 新增崩溃日志 | **PASS（10/10 CTest + 独立审查全量修复 + 15.1s 零打扰真机闭环通过）** |
 
 ---
 

@@ -18,6 +18,8 @@ if(NOT EXISTS "${DK2ML_INCLUDE}/dk2ml.hpp")
     message(FATAL_ERROR "dk2ml.h/dk2ml.hpp not found in ${DK2ML_INCLUDE}")
 endif()
 
+option(TPS_BUILD_E2E "Build local-only zero-disturbance in-game E2E test harness" ON)
+
 set(TPS_CORE_SOURCES
     src/core/symbols.cpp
     src/core/i18n.cpp
@@ -55,6 +57,27 @@ if(MINGW)
 elseif(MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE /W4 /utf-8)
     target_link_libraries(${PROJECT_NAME} PRIVATE user32 gdi32)
+endif()
+
+if(TPS_BUILD_E2E)
+    add_library(tps_e2e_harness SHARED
+        tests/e2e/tps_e2e_harness.cpp
+        tests/e2e/e2e_protocol.cpp
+    )
+    set_target_properties(tps_e2e_harness PROPERTIES PREFIX "")
+    target_include_directories(tps_e2e_harness PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e"
+        "${DK2ML_INCLUDE}"
+    )
+    target_compile_definitions(tps_e2e_harness PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    if(MINGW)
+        target_compile_options(tps_e2e_harness PRIVATE -Wall -Wextra -Wno-unused-parameter)
+        target_link_options(tps_e2e_harness PRIVATE -static -static-libgcc -static-libstdc++)
+        target_link_libraries(tps_e2e_harness PRIVATE user32 gdi32 opengl32)
+    elseif(MSVC)
+        target_compile_options(tps_e2e_harness PRIVATE /W4 /utf-8)
+        target_link_libraries(tps_e2e_harness PRIVATE user32 gdi32 opengl32)
+    endif()
 endif()
 
 option(TPS_BUILD_TESTS "Build standalone C++17 unit tests" ON)
@@ -103,5 +126,9 @@ if(TPS_BUILD_TESTS)
     endif()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_config.cpp")
         tps_add_unit_test(test_config tests/test_config.cpp src/core/config.cpp)
+    endif()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e/test_e2e_protocol.cpp")
+        tps_add_unit_test(test_e2e_protocol tests/e2e/test_e2e_protocol.cpp tests/e2e/e2e_protocol.cpp)
+        target_include_directories(test_e2e_protocol PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e")
     endif()
 endif()

@@ -1,0 +1,8 @@
+<Mod
+    title="TPS E2E Test Harness (Local Only)"
+    gameVersion="116"
+    author="TacticalOps"
+    tags="Other,Native DLL code"
+    languageMod=""
+    description="Local-only zero-disturbance E2E test harness. Not distributed."
+/>

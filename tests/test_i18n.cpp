@@ -490,8 +490,13 @@ void TestV11UiAndHotkeyStrings() {
         SetLanguagePreference(lang);
         std::string undoLine = Format(KeyText("hotkey_line_undo_fmt").c_str(), "Ctrl+Z");
         std::string redoLine = Format(KeyText("hotkey_line_redo_fmt").c_str(), "Ctrl+Y");
+        std::string splitMergeLine = Format(KeyText("hotkey_line_squad_split_merge_fmt").c_str(), "Ctrl+G");
         Check(undoLine.find("Ctrl+Z") != std::string::npos, "undo hotkey line includes Ctrl+Z");
         Check(redoLine.find("Ctrl+Y") != std::string::npos, "redo hotkey line includes Ctrl+Y");
+        Check(splitMergeLine.find("Ctrl+G") != std::string::npos,
+              "split/merge hotkey line includes Ctrl+G");
+        Check(splitMergeLine.find("%s") == std::string::npos && splitMergeLine.find("Shift") == std::string::npos,
+              "split/merge hotkey line leaves no raw placeholder or legacy Shift modifier");
         std::string history = Format(KeyText("plan_history_status_fmt").c_str(), 3, 2);
         Check(history.find('3') != std::string::npos && history.find('2') != std::string::npos,
               "history status renders undo and redo counts");

@@ -2689,7 +2689,7 @@ void RenderSpeedSettingsTab(float currentSpeed, bool isCoop, bool isHost, float 
         hotkeyLine("hotkey_line_quick_save_fmt", VirtualKeyName(cfg.vkQuickSavePlan), kColNormal);
         hotkeyLine("hotkey_line_quick_load_fmt", VirtualKeyName(cfg.vkQuickLoadPlan), kColNormal);
         hotkeyLine("hotkey_line_squad_split_merge_fmt",
-                   "Ctrl+Shift+" + VirtualKeyName(cfg.vkSquadSplitMerge), kColNormal);
+                   ctrlPrefix + VirtualKeyName(cfg.vkSquadSplitMerge), kColNormal);
         hotkeyLine("hotkey_line_squad_toggle_fmt", SquadModifierLabel(currentMod), kColNormal);
         hotkeyLine("hotkey_line_undo_fmt", ctrlPrefix + VirtualKeyName(cfg.vkUndo), kColCyan);
         hotkeyLine("hotkey_line_redo_fmt", ctrlPrefix + VirtualKeyName(cfg.vkRedo), kColCyan);

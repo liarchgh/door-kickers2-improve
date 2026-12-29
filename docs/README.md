@@ -1,4 +1,4 @@
-# 战术规划增强套件 / Tactical Planning Suite (v1.2.4 Beta)
+# 战术规划增强套件 / Tactical Planning Suite (v1.2.5 Beta)
 
 > **⚠️ 测试版声明**：本 Mod 目前为**测试版**，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。
 
@@ -20,6 +20,11 @@
 
 ## 更新日志
 
+### v1.2.5（测试版）
+
+- **分兵/汇合同步点快捷键调整**：默认快捷键由 `Ctrl+Shift+M`（会触发原版 `Ctrl+M` 快速重开，且难以单手按下）优化为左手单手无冲突的 `Ctrl+G`；老配置自动迁移，并支持通过 Modloader 自定义改键。
+- **操作状态提示**：分兵/汇合操作结果新增 Toast 提示反馈。
+
 ### v1.2.4（测试版）
 
 - **回放始终按原速 `1.0x` 播放**：模组的加速/减速仅对正常游玩过程生效，完整保留原版慢动作、任务结束慢动作，以及原生回放倍速控制（`0.5x` / `1x` / `2x` / `4x`）与时间轴拖动。
@@ -30,7 +35,7 @@
 - `F9` 或暂停菜单（Esc）中的 **TPS** 按钮：开关战术主面板（支持中英文切换、自由调大小与透明度）。
 - `Ctrl + Z` / `Ctrl + Y`：规划阶段撤销 / 重做（最多 50 步；顶部 HUD 倍速条亦提供快捷「撤销」按钮）。
 - `F10` / `F11`：快速暂存 / 读取当前快速槽位路线。
-- `Alt + 左键点击干员`（可修改为 `Alt` / `Ctrl` / `Shift`）：编组并立即生成跟随路线；`Ctrl + Shift + M`：在领队路线末端切换分兵/汇合点。
+- `Alt + 左键点击干员`（可修改为 `Alt` / `Ctrl` / `Shift`）：编组并立即生成跟随路线；`Ctrl + G`：在领队路线末端切换分兵/汇合点。
 - `小键盘 + / - / *` 或顶部 HUD 倍速条：正常游玩时调整倍速 / 切换 1x 与自定义倍速（回放期间 HUD 与倍速快捷键自动隐藏/禁用）。
 
 ## 安装前置（内置一键图形安装器）
@@ -51,7 +56,7 @@
 # 编译 Release DLL（支持 MinGW-w64 GCC / Clang / MSVC x64）
 .\tools\build.ps1
 
-# 运行全部 8 套 C++17 单元测试
+# 运行全部 9 套 C++17 单元测试
 .\tools\test.ps1
 
 # 针对真实 DoorKickers2.pdb 运行干跑校验
@@ -60,7 +65,7 @@
 
 ---
 
-## Tactical Planning Suite (English, v1.2.4 Beta)
+## Tactical Planning Suite (English, v1.2.5 Beta)
 
 > **⚠️ BETA / WIP NOTICE**: This mod is currently a **beta build under active development** and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Bug reports and feedback are welcome.
 
@@ -81,6 +86,11 @@ A native C++17 tactical planning and quality-of-life mod for **Door Kickers 2: T
 6. **Path Hover State Tooltip with Icons & Resizable/Translucent F9 Panel** — Hover any path segment to inspect predicted stance, concealment, sprint, silent/wait/speed-sync, ROE, look mode, queued actions, sync status, and ETA with aligned native/vector icons right next to each line; resize the F9 panel freely (min `460x400`, adaptive wrapping) and tune background opacity (`25%–100%`).
 
 ### Changelog
+
+#### v1.2.5 (Beta)
+
+- **Split/Merge sync hotkey**: Changed the default Split/Merge sync point hotkey from `Ctrl+Shift+M` (which conflicted with vanilla `Ctrl+M` Quick Restart and was hard to reach one-handed) to conflict-free left-hand `Ctrl+G`. Legacy configs migrate automatically, and the hotkey can be rebound through Modloader.
+- **Status toast feedback**: Split/Merge actions now report their result with a status toast.
 
 #### v1.2.4 (Beta)
 

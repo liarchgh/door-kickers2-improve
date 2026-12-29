@@ -154,12 +154,20 @@
 - **倍速模块（25 项）**：7 档预设升降与首尾钳制、目标倍率钳制、`1x <-> 自定义倍速` 一键切换、暂停/回放/原版 `L` 慢动作优先级覆盖、联机 3 种权限策略（仅房主/房主主导/任意玩家）、NetBus 倍速编解码与越界拒绝，以及 `ComputeReplayInterpDurationMs` 全工况回放原速归一化（`0.25x..4.0x`、原版 `GAMEFLAG_SLOWMO` 保留、`GAMESTATE_ENDED` 原版慢动作保留与旧版快放尾帧归一、暂停/部署跳过及越界/极值保护）。
 - **悬停状态模块（22 项）**：屏幕空间点到线段精确命中与超出半径未命中、多干员多路段最近段选择、投影失败保护、结合 `currentWpIndex` 跳过已走过路段与已执行切换、蹲伏/奔跑互斥切换、静音/等待/速度同步切换、`ACTION_HIDE` 隐蔽恢复与破门/投雷等大噪音动作破隐、朝向模式、GoCode、多操作队列徽章、自定义同步点 ID 关联，以及按命中参数 `t` 精确插值距离与姿态相关 ETA。
 
-### 2.7 `test_i18n` — 中英双语本地化（5 用例 / 789 断言）
-1. `TestCompleteness`：校验全部 269 条词条在英文与简体中文中均非空、无重复键且为合法 UTF-8。
+### 2.7 `test_i18n` — 中英双语本地化（5 用例 / 1,118 断言）
+1. `TestCompleteness`：校验全部词条在英文与简体中文中均非空、无重复键且为合法 UTF-8。
 2. `TestOverlayWiringStrings`：验证所有面板、按钮、悬浮提示、命名槽位与警告提示键存在且中英文区分明确。
 3. `TestAutoLanguageAndSwitching`：验证 `Auto` 模式跟随游戏中文环境检测及手动 `ZhCN <-> EnUS` 切换。
 4. `TestActionTypeLabels`：验证 `eActionType` 全枚举区间（`0..50`）双语标签及未知值回退。
-5. `TestFormationAndSyncLabels`：验证全部 5 种队形与 2 种同步模式双语标签。
+5. `TestFormationAndSyncLabels`：验证全部 5 种队形、2 种同步模式及快捷键行（含 `Ctrl+G` / `Ctrl+Z` / `Ctrl+Y`）双语标签。
+
+### 2.8 `test_config` — 配置文件读写与快捷键 Schema 迁移（6 用例 / 41 断言）
+1. `TestDefaults`：校验默认 `vkSquadSplitMerge == 0x47`（`G`）及 `ResetDefaults()` 恢复默认。
+2. `TestLegacyDefaultMigration`：校验无 `SchemaVersion` 且 `SquadSplitMerge=77`（旧默认 `M`）的旧配置加载后自动迁移为 `71`（`G`）并立即写回 `SchemaVersion=2` 与 `SquadSplitMerge=71`，二次加载幂等。
+3. `TestLegacyCustomPreserved`：校验无 `SchemaVersion` 但用户已自定义非 `M` 键（如 `81` `Q`）时原样保留不被覆盖。
+4. `TestMigratedBindingPreserved`：校验已有 `SchemaVersion=2` 时即使用户主动改回 `77` 也被完整尊重。
+5. `TestSaveRoundTrip`：校验 `Save()` 写入 `SchemaVersion=2` 及任意键位双向读写往返无损。
+6. `TestMissingConfigGraceful`：校验空路径、空目录与不存在目录优雅回落默认值且不误创建文件。
 
 ---
 
@@ -210,6 +218,7 @@
 | TC-F3-07 | 单人交互自动择优与手动指定 | 在门/炸药点应用自动择优与手动指定执行干员 | 自动按装备/距离选人或按手动指定挂载交互动作并正确执行 | **PASS（单测 + v1.1 实机）** |
 | TC-F3-08 | 单独微调队员路径不被误覆盖 | 仅拖动某一名非队长队员的路径 | 队长哈希未变，该队员手动微调被完整保留 | **PASS（v1.1.1 逻辑+实机）** |
 | TC-F3-09 | **空路径组队后首次拖拽队长即同步队员（v1.1.3 回归）** | 全员清空路径（0 节点）→ `Alt+左键` 将干员 1 与干员 2 编为小队 → **第一次**按下左键拖动干员 1 路线（不松手抓拍 + 松手后抓拍） | **第一次拖拽队长路径过程中与松手瞬间**，队员即立即生成跟随路线，无需重复拖拽 2~3 次才生效 | **PASS（v1.1.3 实机通过）** |
+| TC-F3-10 | **分兵/汇合同步点左手快捷键 `Ctrl+G` 无冲突与旧配置自动迁移（v1.2.5）** | 1) 旧版 `settings.ini`（无 `SchemaVersion`、`SquadSplitMerge=77`）启动加载后核验自动迁移为 `SquadSplitMerge=71` + `SchemaVersion=2`；2) F9 设置页与 Modloader 选项核验显示 `Ctrl+G`；3) 关卡内编队并规划队长路线，按 `Ctrl+G` 标记分兵点，验证**不会触发 `Ctrl+M` 重开任务**且弹出 Toast | `test_config` 41/41 + `test_i18n` 1118/1118 全通过；实机 `DoorKickers2_sandbox.exe` 启动后宿主机与沙盒 `settings.ini` 均自动由 `77` 迁移为 `71` + `SchemaVersion=2`；F9 设置页清晰显示 `标记分兵 / 汇合点：Ctrl+G`；局内按 `Ctrl+G` 成功弹出 `已标记分兵点。` 且不触发任务重开、0 新增崩溃日志 | **PASS（v1.2.5 单测 + 实机截屏与迁移验证通过）** |
 
 ### F4 — 多种自定义同步点
 

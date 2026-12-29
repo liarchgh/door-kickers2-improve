@@ -5,8 +5,8 @@
 	tags="UI,Other,Native DLL code"
 	ugcId="3864232066"
 	languageMod=""
-	changeNotes="v1.2.4（测试版）：1) 回放模式现在始终按原速播放（原版真实 1.0x），模组加速/减速仅对正常游玩过程生效，完整保留原版慢动作、任务结束慢动作以及原生回放倍速控制（0.5x/1x/2x/4x）与时间轴拖动；回放期间模组 HUD 倍速条与场内叠加标记自动隐藏，倍速快捷键自动禁用，F9 倍速页显示双语原速提示；2) 本项目采用 MIT 许可证开源，源码地址：https://github.com/liarchgh/door-kickers2-improve 。&#10;v1.2.4 (Beta): 1) Replays now always play back at true original 1.0x speed; mod speed-up/slow-down only applies during normal live gameplay, preserving vanilla slow-mo, mission-end slow-mo, and native replay speed controls (0.5x/1x/2x/4x) with timeline scrubbing, while hiding mod HUD/overlays and disabling speed hotkeys during replays; 2) Open-sourced under the MIT License: https://github.com/liarchgh/door-kickers2-improve"
-	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.4 测试版 / Beta)[/h1]
+	changeNotes="v1.2.5（测试版）：分兵/汇合同步点默认快捷键由冲突且难单手按下的 Ctrl+Shift+M（会触发原版 Ctrl+M 快速重开）优化为左手单手无冲突的 Ctrl+G，支持老配置自动迁移与 Modloader 自定义改键，并新增操作成功提示（Toast）；本项目采用 MIT 许可证开源，源码地址：https://github.com/liarchgh/door-kickers2-improve 。&#10;v1.2.5 (Beta): Changed the default Split/Merge sync hotkey from Ctrl+Shift+M (which conflicted with vanilla Ctrl+M Quick Restart and was hard to reach one-handed) to conflict-free left-hand Ctrl+G, with automatic legacy config migration, Modloader rebinding, and status toast feedback; open-sourced under the MIT License: https://github.com/liarchgh/door-kickers2-improve"
+	description="[h1]战术规划增强套件 / Tactical Planning Suite (v1.2.5 测试版 / Beta)[/h1]
 [b]⚠️【测试版声明】本 Mod 目前为测试版，正在积极开发中，尚未经过充分测试，部分功能可能不稳定或暂时不可用，欢迎反馈问题与建议。[/b]
 [b]📦 开源源码（MIT 许可证）[/b]：https://github.com/liarchgh/door-kickers2-improve
 
@@ -27,7 +27,7 @@
 [*] [b]F9[/b] 或暂停菜单（Esc）中的 [b]TPS[/b] 按钮：开关战术规划主面板（支持中英文切换、自由调大小与透明度）。
 [*] [b]Ctrl + Z / Ctrl + Y[/b]：规划阶段撤销 / 重做（最多 50 步）。
 [*] [b]F10 / F11[/b]：快速暂存 / 读取当前快速槽位路线。
-[*] [b]Alt + 左键点击干员[/b]（可改键为 Alt / Ctrl / Shift）：编组并立即生成跟随路线；[b]Ctrl + Shift + M[/b]：在队长路线末端切换分兵/汇合点。
+[*] [b]Alt + 左键点击干员[/b]（可改键为 Alt / Ctrl / Shift）：编组并立即生成跟随路线；[b]Ctrl + G[/b]：在队长路线末端切换分兵/汇合点。
 [*] [b]小键盘 + / - / *[/b] 或顶部 HUD 倍速条：正常游玩时调节倍速 / 切换 1x 与自定义倍速（回放期间 HUD 与倍速快捷键自动隐藏/禁用）。
 [/list]
 
@@ -44,7 +44,7 @@ https://github.com/gabrweu/doorkickers-modloader
 
 [hr][/hr]
 
-[h1]Tactical Planning Suite (English, v1.2.4 Beta)[/h1]
+[h1]Tactical Planning Suite (English, v1.2.5 Beta)[/h1]
 [b]⚠️ [BETA / WIP NOTICE] This mod is currently a beta build under active development and has not been thoroughly tested. Some features may be unstable or temporarily unavailable. Feedback and bug reports are welcome.[/b]
 [b]📦 Open Source (MIT License)[/b]: https://github.com/liarchgh/door-kickers2-improve
 
@@ -65,7 +65,7 @@ Comprehensive tactical planning and control enhancements for Door Kickers 2: Tas
 [*] [b]F9[/b] or [b]TPS[/b] button in the pause menu (Esc): Toggle main tactical panel.
 [*] [b]Ctrl + Z / Ctrl + Y[/b]: Undo / Redo planning edits (up to 50 steps).
 [*] [b]F10 / F11[/b]: Quick-save / quick-load the active plan slot.
-[*] [b]Alt + Left Click Trooper[/b] (rebindable): Toggle squad member and generate follower path immediately; [b]Ctrl + Shift + M[/b]: Toggle Split / Merge point.
+[*] [b]Alt + Left Click Trooper[/b] (rebindable): Toggle squad member and generate follower path immediately; [b]Ctrl + G[/b]: Toggle Split / Merge point.
 [*] [b]Numpad + / - / *[/b] or HUD Speed Bar: Adjust or toggle simulation speed during normal gameplay (hidden/disabled during replay playback).
 [/list]
 

@@ -27,7 +27,7 @@
 
 DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION,
                       "Tactical Planning Suite",
-                      "1.2.4",
+                      "1.2.5",
                       "TacticalOps",
                       "https://steamcommunity.com/sharedfiles/filedetails/?id=3864232066",
                       116);
@@ -115,19 +115,6 @@ struct KeyEdge {
         bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
         bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
         bool fired = allowFire && down && !wasDown && ctrl && !alt && !shift;
-        wasDown = down;
-        return fired;
-    }
-    bool CheckCtrlShift(const DK2ML_API* api, int vk, bool allowFire) {
-        if (vk <= 0) {
-            wasDown = false;
-            return false;
-        }
-        bool down = api->IsGameFocused() && (GetAsyncKeyState(vk) & 0x8000) != 0;
-        bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-        bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-        bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-        bool fired = allowFire && down && !wasDown && ctrl && shift && !alt;
         wasDown = down;
         return fired;
     }
@@ -1000,8 +987,8 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
         }
     }
 
-    // Ctrl+Shift+M toggles Split/Merge point at active squad leader's last waypoint
-    if (g_keySplitMerge.CheckCtrlShift(g_api, cfg.vkSquadSplitMerge, cfg.enableSquadFormation && allowGameplayHotkeys)) {
+    // Ctrl+G (configurable Ctrl+<key>) toggles Split/Merge point at active squad leader's last waypoint
+    if (g_keySplitMerge.CheckCtrl(g_api, cfg.vkSquadSplitMerge, cfg.enableSquadFormation && allowGameplayHotkeys)) {
         uint32_t sid = tps::squad_formation::GetActiveSquadId();
         if (const auto* sq = tps::squad_formation::FindSquad(sid); sq && !sq->memberIds.empty()) {
             EnsureCurrentBaseline(troopers, "hotkey_split_merge");
@@ -1067,12 +1054,17 @@ void HandleHotkeysAndSquadClick(const std::vector<tps::TrooperSnapshot>& trooper
                     tps::net::Broadcast(tps::net::MsgType::SquadSync, tps::squad_formation::EncodeAllSquads());
                     RegenerateSquadPaths(sid, troopers, false, "hotkey_split_merge");
                     CommitCurrentState("hotkey_split_merge");
+                    tps::ui::SetStatusToast(tps::i18n::Tr(mergeSyncId != 0 ? "toast_merge_barrier_created" : "toast_merge_marked"));
                 }
             } else {
-                tps::squad_formation::MarkSplitPoint(sid, wpIdx);
-                tps::net::Broadcast(tps::net::MsgType::SquadSync, tps::squad_formation::EncodeAllSquads());
-                RegenerateSquadPaths(sid, troopers, false, "hotkey_split_merge");
-                CommitCurrentState("hotkey_split_merge");
+                if (tps::squad_formation::MarkSplitPoint(sid, wpIdx)) {
+                    tps::net::Broadcast(tps::net::MsgType::SquadSync, tps::squad_formation::EncodeAllSquads());
+                    RegenerateSquadPaths(sid, troopers, false, "hotkey_split_merge");
+                    CommitCurrentState("hotkey_split_merge");
+                    tps::ui::SetStatusToast(tps::i18n::Tr("toast_split_marked"));
+                } else {
+                    tps::ui::SetStatusToast(tps::i18n::Tr("toast_split_failed"));
+                }
             }
         }
     }
@@ -1611,6 +1603,14 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     }
     {
         DK2ML_Option o{};
+        o.type = DK2ML_OPTION_KEY;
+        o.label = "分兵/汇合键 (Ctrl+键) / Split/Merge (Ctrl+Key)";
+        o.value = &cfg.vkSquadSplitMerge;
+        o.onChange = OnOptionChanged;
+        addOpt(o);
+    }
+    {
+        DK2ML_Option o{};
         o.type = DK2ML_OPTION_BUTTON;
         o.label = "恢复默认设置 / Reset Defaults";
         o.onChange = OnResetOptionsClicked;
@@ -1662,7 +1662,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     {
         char symBuf[448];
         std::snprintf(symBuf, sizeof(symBuf),
-                      "Tactical Planning Suite v1.2.4 initialized (OnDelete=%d SetProj=%d PathUIScale=%d SetTransform=%d GRCam=%d CamPos=%d ActPos=%d Scale=%d RO2D=%d/%d/%d CamFields=%d/%d/%d/%d/%d/%d AdvSnap=%d Replay=%d/%d/%d/%d/%d/%d ReplayEnums=%d/%d/%d/%d).",
+                      "Tactical Planning Suite v1.2.5 initialized (OnDelete=%d SetProj=%d PathUIScale=%d SetTransform=%d GRCam=%d CamPos=%d ActPos=%d Scale=%d RO2D=%d/%d/%d CamFields=%d/%d/%d/%d/%d/%d AdvSnap=%d Replay=%d/%d/%d/%d/%d/%d ReplayEnums=%d/%d/%d/%d).",
                       tps::sym::ActionWP_Client_OnDelete.Resolved() ? 1 : 0,
                       tps::sym::Camera_SetProjectionPerspective.Resolved() ? 1 : 0,
                       tps::sym::GameRenderer_GetPathUIScale.Resolved() ? 1 : 0,

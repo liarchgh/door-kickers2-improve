@@ -9,6 +9,7 @@ namespace tps::config {
 
 namespace {
 ModConfig g_config;
+constexpr int kHotkeySchemaVersion = 2;
 
 std::wstring IniPath(const std::wstring& dir) {
     if (dir.empty()) return L"";
@@ -74,6 +75,7 @@ bool Load(const std::wstring& configDir) {
     g_config.showHudSpeedBar = GetPrivateProfileIntW(L"UI", L"ShowHudSpeedBar", 1, path.c_str()) != 0;
     g_config.showOverlayBadges = GetPrivateProfileIntW(L"UI", L"ShowOverlayBadges", 1, path.c_str()) != 0;
 
+    const int hotkeySchema = GetPrivateProfileIntW(L"Hotkeys", L"SchemaVersion", 1, path.c_str());
     g_config.vkTogglePanel = GetPrivateProfileIntW(L"Hotkeys", L"TogglePanel", g_config.vkTogglePanel, path.c_str());
     g_config.vkSpeedUp = GetPrivateProfileIntW(L"Hotkeys", L"SpeedUp", g_config.vkSpeedUp, path.c_str());
     g_config.vkSpeedDown = GetPrivateProfileIntW(L"Hotkeys", L"SpeedDown", g_config.vkSpeedDown, path.c_str());
@@ -81,6 +83,12 @@ bool Load(const std::wstring& configDir) {
     g_config.vkQuickSavePlan = GetPrivateProfileIntW(L"Hotkeys", L"QuickSavePlan", g_config.vkQuickSavePlan, path.c_str());
     g_config.vkQuickLoadPlan = GetPrivateProfileIntW(L"Hotkeys", L"QuickLoadPlan", g_config.vkQuickLoadPlan, path.c_str());
     g_config.vkSquadSplitMerge = GetPrivateProfileIntW(L"Hotkeys", L"SquadSplitMerge", g_config.vkSquadSplitMerge, path.c_str());
+    // Pre-v1.2.5 files without SchemaVersion: migrate only the old Ctrl+Shift+M default once.
+    if (hotkeySchema < kHotkeySchemaVersion && g_config.vkSquadSplitMerge == 0x4D) {
+        g_config.vkSquadSplitMerge = 0x47;
+        WriteInt(L"Hotkeys", L"SquadSplitMerge", g_config.vkSquadSplitMerge, path);
+        WriteInt(L"Hotkeys", L"SchemaVersion", kHotkeySchemaVersion, path);
+    }
     g_config.vkSquadModifier = GetPrivateProfileIntW(L"Hotkeys", L"SquadModifier", g_config.vkSquadModifier, path.c_str());
     g_config.vkUndo = GetPrivateProfileIntW(L"Hotkeys", L"Undo", g_config.vkUndo, path.c_str());
     g_config.vkRedo = GetPrivateProfileIntW(L"Hotkeys", L"Redo", g_config.vkRedo, path.c_str());
@@ -111,6 +119,7 @@ bool Save(const std::wstring& configDir) {
     WriteInt(L"UI", L"ShowHudSpeedBar", g_config.showHudSpeedBar ? 1 : 0, path);
     WriteInt(L"UI", L"ShowOverlayBadges", g_config.showOverlayBadges ? 1 : 0, path);
 
+    WriteInt(L"Hotkeys", L"SchemaVersion", kHotkeySchemaVersion, path);
     WriteInt(L"Hotkeys", L"TogglePanel", g_config.vkTogglePanel, path);
     WriteInt(L"Hotkeys", L"SpeedUp", g_config.vkSpeedUp, path);
     WriteInt(L"Hotkeys", L"SpeedDown", g_config.vkSpeedDown, path);
